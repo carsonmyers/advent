@@ -332,8 +332,8 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 1g go-sdk | todo | |
 | 2a cli | todo | |
 | 2b app-core | todo | |
-| 2c viz-tui | todo | |
-| 2d viz-egui | todo | |
+| 2c viz-tui | in progress | started early (needs only adv-viz) |
+| 2d viz-egui | in progress | started early (needs only adv-viz) |
 | 3a tui | todo | |
 | 3b gui | todo | |
 | 3c custom-viz | todo | |

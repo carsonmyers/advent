@@ -209,3 +209,5 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
 
 ## 2026-11-27 · main
 - Merged `wp/1e` (adv-viz): 28 tests pass (+1 ignored perf: 1M patches in 519 ms release, scene_at ~2 ms), clippy clean. Note for 2c/2d/2b: state fields are private, so use the accessors; renderers should cache the last scrubbed scene.
+- Started WP 2c (viz-tui) and WP 2d (viz-egui) early, since they depend only on the merged adv-viz. Sent both
+  the same fixed style-color table (named styles + 12-color FNV-hashed list) so the TUI and GUI look consistent.
