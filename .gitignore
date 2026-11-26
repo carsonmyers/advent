@@ -1,0 +1,8 @@
+/target
+target/
+node_modules/
+__pycache__/
+*.pyc
+# adv project state: cache holds AoC inputs/descriptions (not redistributable), state holds submissions
+/.adv/*
+!/.adv/config.toml
