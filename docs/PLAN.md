@@ -326,7 +326,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 1a core | todo | |
 | 1b watch | merged | 20 tests; lenient canonicalization; missing roots watched via parent |
 | 1c auth | merged | 23 tests; keyring 4.2 default features; BaseDirs config dir |
-| 1d provider | todo | |
+| 1d provider | merged | 34 tests; process-wide throttle; invented-HTML fixtures |
 | 1e viz | todo | |
 | 1f rust-sdk | todo | |
 | 1g go-sdk | todo | |
