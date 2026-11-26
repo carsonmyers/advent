@@ -18,9 +18,10 @@ keyring.workspace = true
 rpassword.workspace = true
 open.workspace = true
 tracing.workspace = true
+# spawn_blocking for the rpassword read in `TerminalIo`.
+tokio.workspace = true
 wry = { workspace = true, optional = true }
 tao = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio.workspace = true
