@@ -160,3 +160,52 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
 
 ## 2026-11-27 · main
 - Merged `wp/1d` (adv-provider): 34 tests pass, clippy clean. Interpretations accepted: refresh re-fetches unless the page is complete; WrongLevel also invalidates caches; part-2 samples reuse part-1 input unless the example paragraph is new. Open item: days_in_year is hardcoded, not confirmed from the calendar.
+
+# wp/1e — adv-viz action log
+
+## 2026-11-27 · wp/1e
+- Created branch `wp/1e` from `wave-0`. Read `docs/WP.md`, the PLAN "Visualization" section, `adv-protocol/GUIDE.md` and `views.rs`.
+- **Primitives:** split `src/primitives.rs` into child modules under `src/primitives/`. There is one per kind (text, grid, array, map, tree, graph, code, memory, series), plus `common.rs`.
+  - Every state struct is public with private fields and accessor methods, so the internal invariants (interner, adjacency) cannot be broken by renderers.
+  - Added `FnKind`, a function-backed `ViewKind`, together with `BUILTIN` and `register_builtin`.
+  - Added `state_to_json` and a per-state `to_json()` to give a canonical comparison and debug dump.
+- **Grid representation:**
+  - Cells are stored as `Vec<u32>` symbol ids plus an interned symbol table, so each cell takes 4 bytes and has no per-cell `String`. Single ASCII characters go through a 128-entry table and need no hashing.
+  - `get(x,y) -> &str` stays O(1) and borrows from the table. Renderers can also map ids to styles in one pass.
+  - The table is compacted once it grows past about 2× the cell count. Without this, a grid of changing counters would leak symbols.
+- **Highlights:** I wrote a generic `Highlights<K>` with a sequence number per `add`. `style_of` returns the most recently applied style, which implements the brief's "most recently added wins" rule. Lookups take `Borrow` keys, so `&str` works on `String` sets.
+- **Fx hasher:** I wrote a small Fx hasher locally rather than add a dependency (`rustc-hash`), because WP rules discourage new deps. It is used for the per-cell highlight maps and the interner.
+- **Patch error policy:** each op is applied independently. A bad op is skipped, leaving the state unchanged for that op, and the first error is returned with an `op #i` prefix. Snapshots are parse-then-swap, so a bad snapshot changes nothing.
+  - Rationale: one bad op from an SDK shouldn't freeze the whole view.
+- **Smaller semantic decisions:** each one is documented in GUIDE.md.
+  - Tree `add_node` with a duplicate id is an error.
+  - Graph `add_node` on an existing id is an upsert, and `add_edge` auto-creates missing endpoints.
+  - An undirected graph treats `(a,b)` and `(b,a)` as the same edge.
+  - Code insert and delete shift annotations and highlights, but not `pc`.
+  - Memory `set` past the end grows the block, up to a cap.
+  - Array pointers and highlights are positional.
+  - A snapshot clears highlights, markers, pointers and annotations.
+- **Scene::apply:**
+  - Implemented per the brief.
+  - An `init` error still declares the view, with `state: None`, and returns the error.
+  - The fallback is the snapshot data, with patches appended to `"patches"`. It is capped at 1000 entries and counts the rest in `patches_dropped`. Non-object data is wrapped as `{"data": …}`.
+  - Added `Scene::{view, state, state_as, approx_bytes, to_json}`.
+- **Timeline:**
+  - **Segments:** history is stored as segments, each a keyframe `Scene` plus a log of encoded messages (`Box<str>` compact JSON) and the offsets where each frame ends. Storing encoded JSON instead of `Message` clones makes memory about 5× smaller and makes the size accounting exact.
+  - **Adaptive keyframes:** a new keyframe is taken every `keyframe_every` frames, or early once the segment log exceeds `max_bytes/16`.
+  - **Thinning:** the oldest segments are dropped (never the newest), and `first_available` moves forward.
+  - **Errors:** the first 1000 errors are kept, and `errors_dropped()` counts the rest.
+  - **Added public API:** `with_builtins`, `registry`, `config`, `frame_label`, `is_available`, `first_available`, `approx_bytes`, `keyframe_count`, `values_at`, `errors_dropped`. `values_at` replays only `value` messages.
+- **Tests:** 19 primitive tests and 9 timeline/scene tests, plus 1 ignored perf test.
+  - A first run failed: `adaptive_keyframes_when_log_is_large` also triggered thinning. I fixed the test to use a cap that is large enough.
+  - The property test took 20 s at first because of an O(n²) single-segment config. I changed the config, and it now takes about 5.5 s in debug.
+- **Commands run:**
+  - `cargo test -p adv-viz`: 28 passed, 1 ignored.
+  - `cargo test -p adv-viz --release --test timeline -- --ignored --nocapture`: push of 1M patches took 519 ms, an average `scene_at` took 1.98 ms, about 128 MiB was tracked, and there were 313 keyframes.
+  - `cargo clippy -p adv-viz --all-targets`: there were initially 4 warnings (`chunks_exact` → `as_chunks`, `sort_by_key`, and the `from_*` naming). I fixed them and it is now clean.
+  - `cargo doc -p adv-viz --no-deps`: I fixed one redundant-link warning.
+- **Deviations:** none to contract signatures. I removed only the `_private` field of `Timeline`, as instructed.
+- **Requests for integration:** none.
+
+## 2026-11-27 · main
+- Merged `wp/1e` (adv-viz): 28 tests pass (+1 ignored perf: 1M patches in 519 ms release, scene_at ~2 ms), clippy clean. Note for 2c/2d/2b: state fields are private, so use the accessors; renderers should cache the last scrubbed scene.
