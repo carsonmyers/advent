@@ -70,3 +70,50 @@ Work-package agents write to `docs/log/<wp-id>.md`; entries are folded in here a
 
 ## 2026-11-27 · main
 - Merged `wp/1c` (adv-auth): 23 tests pass, clippy clean. No integration requests. Note: non-Invalid validator errors pass through unchanged (by design), and tokio is now a normal dependency of adv-auth.
+
+# WP 1b — adv-watch log
+
+## 2026-11-27 · wp/1b
+**Created / changed**
+- `crates/adv-watch/src/lib.rs`: implemented `Watcher::start`, `Watcher::set_registry` and `Drop`,
+  plus the notify plumbing. The private field of `Watcher` was replaced; no public signature changed.
+  Added public items: `pub mod filter` and re-exports `PathFilter`, `ChangeKind`, `Hit` and
+  `ALWAYS_IGNORED_DIRS`. Fixed a mojibake arrow in the `set_registry` doc comment.
+- `crates/adv-watch/src/filter.rs`: the pure path → solution mapping (`PathFilter::classify`)
+  and its unit tests.
+- `crates/adv-watch/src/path.rs`: Windows-aware normalization (`\\?\` stripping, per-component
+  case-insensitive keys, lenient canonicalization).
+- `crates/adv-watch/tests/watch.rs`: 8 integration tests with real files.
+- `crates/adv-watch/GUIDE.md`, this log.
+
+**Decisions**
+- Owner lookup is implemented locally over `registry.solutions` (deepest strict-ancestor dir),
+  not with `Registry::owner_of`, which is still `todo!()` in WP 1a. Integration could switch to it,
+  but the local version also handles Windows case and prefixes.
+- A missing root is watched through its nearest existing ancestor **non-recursively**, by a helper
+  thread, so the notify thread never touches the debouncer. Once the root appears it is watched
+  recursively and `ManifestsChanged` is sent. Failing to watch an *existing* root is a hard `Err`
+  from `start`.
+- Renames are split into Removed(old) and Created(new). Editor temp files are dropped by name.
+- `ManifestsChanged` also fires on create/remove of a solution dir or one of its ancestors, on
+  creation of any directory outside solutions (folders moved in produce only one event), and on
+  notify rescan. Over-reporting is cheap (rediscovery); under-reporting would miss solutions.
+- Globs use `literal_separator(true)` (standard semantics: `*` stays within one component).
+- Drop uses `Debouncer::stop()` (joins the thread), so no events arrive after drop.
+- The debounce is clamped to at least 10 ms, because the debouncer rejects a zero tick rate.
+
+**Commands**
+- `git switch -c wp/1b`: ok.
+- `cargo build -p adv-watch`: ok.
+- `cargo test -p adv-watch`: 12 unit and 8 integration tests pass. The integration suite was run
+  5 more times, all passing in about 2 s each, with one run at 5 s.
+- `cargo clippy -p adv-watch --all-targets`: no warnings.
+- `cargo fmt -p adv-watch`: applied.
+
+**Deviations:** none to the contract.
+
+**Requests for integration:** none required. Optional: once WP 1a lands, `Registry::owner_of`
+could delegate to the same semantics (deepest strict ancestor, case-insensitive on Windows).
+
+## 2026-11-27 · main
+- Merged `wp/1b` (adv-watch): 12 unit + 8 integration tests pass, clippy clean. Follow-up for 1a merge: align `Registry::owner_of` with the watcher's rule (deepest strict ancestor, case-insensitive on Windows).

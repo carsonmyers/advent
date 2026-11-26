@@ -324,7 +324,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 |---|---|---|
 | 0 skeleton/contracts | merged (`wave-0`) | protocol complete; contracts in place; kit spec + 92 conformance cases |
 | 1a core | todo | |
-| 1b watch | todo | |
+| 1b watch | merged | 20 tests; lenient canonicalization; missing roots watched via parent |
 | 1c auth | merged | 23 tests; keyring 4.2 default features; BaseDirs config dir |
 | 1d provider | todo | |
 | 1e viz | todo | |
