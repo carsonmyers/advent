@@ -1,0 +1,17 @@
+[package]
+name = "adv-tui"
+description = "Terminal UI (ratatui), launched by bare adv"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adv-app.workspace = true
+adv-core.workspace = true
+adv-viz.workspace = true
+adv-viz-tui.workspace = true
+adv-viz-custom = { workspace = true, features = ["tui"] }
+ratatui.workspace = true
+crossterm.workspace = true
+anyhow.workspace = true
+tokio.workspace = true

@@ -1,0 +1,14 @@
+{
+  "suite": "collections",
+  "description": "Counter, Interval, IntervalSet, UnionFind",
+  "cases": [
+    {"name": "counter most_common", "fn": "counter_most_common", "input": "b a c a b a d", "expect": [["a", 3], ["b", 2], ["c", 1], ["d", 1]]},
+    {"name": "interval merge overlapping and adjacent", "fn": "interval_merge", "args": {"intervals": [[10, 14], [3, 5], [16, 20], [12, 18], [6, 7], [30, 30]]}, "expect": [[3, 7], [10, 20], [30, 30]]},
+    {"name": "interval total", "fn": "interval_total", "args": {"intervals": [[3, 5], [10, 14], [16, 20], [12, 18]]}, "expect": 14},
+    {"name": "interval intersect", "fn": "interval_intersect", "args": {"a": [1, 10], "b": [5, 20]}, "expect": [5, 10]},
+    {"name": "interval intersect none", "fn": "interval_intersect", "args": {"a": [1, 4], "b": [5, 20]}, "expect": null},
+    {"name": "interval len", "fn": "interval_len", "args": {"a": [-2, 2]}, "expect": 5},
+    {"name": "intervalset add remove", "fn": "intervalset_ops", "args": {"ops": [["add", 1, 10], ["add", 20, 30], ["remove", 5, 22], ["add", 8, 8]]}, "expect": {"intervals": [[1, 4], [8, 8], [23, 30]], "total": 13}},
+    {"name": "union find", "fn": "union_find", "args": {"n": 8, "unions": [[0, 1], [2, 3], [1, 3], [4, 5], [3, 0], [6, 6]]}, "expect": {"groups": 4, "sizes": [4, 2, 1, 1], "merges": [true, true, true, true, false, false]}}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "suite": "geometry",
+  "description": "Point, Dir, manhattan",
+  "cases": [
+    {"name": "manhattan", "fn": "manhattan", "args": {"a": [1, -2], "b": [-3, 4]}, "expect": 10},
+    {"name": "dir delta ^", "fn": "dir_delta", "args": {"c": "^"}, "expect": [0, -1]},
+    {"name": "dir delta R", "fn": "dir_delta", "args": {"c": "R"}, "expect": [1, 0]},
+    {"name": "dir delta v", "fn": "dir_delta", "args": {"c": "v"}, "expect": [0, 1]},
+    {"name": "dir delta w lowercase", "fn": "dir_delta", "args": {"c": "w"}, "expect": [-1, 0]},
+    {"name": "dir delta D", "fn": "dir_delta", "args": {"c": "D"}, "expect": [0, 1]},
+    {"name": "turn right from N", "fn": "dir_turn", "args": {"c": "N", "turn": "right"}, "expect": "E"},
+    {"name": "turn left from N", "fn": "dir_turn", "args": {"c": "^", "turn": "left"}, "expect": "W"},
+    {"name": "reverse E", "fn": "dir_turn", "args": {"c": ">", "turn": "reverse"}, "expect": "W"},
+    {"name": "arrow of S", "fn": "dir_arrow", "args": {"c": "S"}, "expect": "v"},
+    {"name": "point neighbors4", "fn": "point_neighbors4", "args": {"p": [0, 0]}, "expect": [[0, -1], [1, 0], [0, 1], [-1, 0]]},
+    {"name": "point sort row-major", "fn": "point_sort", "args": {"points": [[2, 1], [0, 2], [5, 0], [1, 1]]}, "expect": [[5, 0], [1, 1], [2, 1], [0, 2]]}
+  ]
+}

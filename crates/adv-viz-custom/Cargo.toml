@@ -1,0 +1,21 @@
+[package]
+name = "adv-viz-custom"
+description = "Custom (non-primitive) view kinds and their renderers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["tui", "egui"]
+tui = ["dep:adv-viz-tui", "dep:ratatui"]
+egui = ["dep:adv-viz-egui", "dep:egui"]
+
+[dependencies]
+adv-viz.workspace = true
+adv-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+adv-viz-tui = { workspace = true, optional = true }
+ratatui = { workspace = true, optional = true }
+adv-viz-egui = { workspace = true, optional = true }
+egui = { workspace = true, optional = true }

@@ -1,6 +1,92 @@
-[package]
-name = "adv"
+[workspace]
+resolver = "3"
+members = [
+    "crates/adv-protocol",
+    "crates/adv-core",
+    "crates/adv-provider",
+    "crates/adv-auth",
+    "crates/adv-watch",
+    "crates/adv-viz",
+    "crates/adv-viz-tui",
+    "crates/adv-viz-egui",
+    "crates/adv-viz-custom",
+    "crates/adv-app",
+    "crates/adv-tui",
+    "crates/adv-sdk",
+    "apps/adv",
+    "apps/adv-gui",
+    "xtask",
+]
+# Solutions and templates are independent projects (any language); never workspace members.
+exclude = ["solutions", "templates", "lib"]
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.90"
 
-[dependencies]
+[workspace.dependencies]
+# --- internal ---
+adv-protocol = { path = "crates/adv-protocol" }
+adv-core = { path = "crates/adv-core" }
+adv-provider = { path = "crates/adv-provider" }
+adv-auth = { path = "crates/adv-auth" }
+adv-watch = { path = "crates/adv-watch" }
+adv-viz = { path = "crates/adv-viz" }
+adv-viz-tui = { path = "crates/adv-viz-tui" }
+adv-viz-egui = { path = "crates/adv-viz-egui" }
+adv-viz-custom = { path = "crates/adv-viz-custom", default-features = false }
+adv-app = { path = "crates/adv-app" }
+adv-tui = { path = "crates/adv-tui" }
+adv-sdk = { path = "crates/adv-sdk" }
+
+# --- general ---
+anyhow = "1.0.105"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+toml = "1.2.3"
+regex = "1.13.2"
+indexmap = { version = "2.14.2", features = ["serde"] }
+dyn-clone = "1.0.20"
+async-trait = "0.1.92"
+chrono = { version = "0.4.45", features = ["serde"] }
+chrono-tz = "0.10.4"
+directories = "6.0.0"
+
+# --- async / processes / fs ---
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time", "fs"] }
+process-wrap = { version = "11.0.0", features = ["tokio1"] }
+ignore = "0.4.35"
+globset = "0.4.22"
+notify = "9.0.0"
+notify-debouncer-full = "0.8.0"
+
+# --- network / html / auth ---
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "cookies"] }
+scraper = "0.29.0"
+keyring = "4.2.0"
+rpassword = "7.5.5"
+open = "5.4.5"
+wry = "0.58.2"
+tao = "0.38.0"
+
+# --- cli / tui / gui ---
+clap = { version = "4.6.10", features = ["derive", "env"] }
+inquire = "0.9.5"
+ratatui = "0.30.2"
+crossterm = { version = "0.29.0", features = ["event-stream"] }
+eframe = "0.37.0"
+egui = "0.37.0"
+egui_extras = "0.37.0"
+egui_dock = "0.22.0"
+
+# --- testing ---
+httpmock = "0.9.0"
+tempfile = "3.27.0"
+
+[profile.dev.package."*"]
+opt-level = 2

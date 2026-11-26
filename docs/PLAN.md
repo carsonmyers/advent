@@ -316,3 +316,34 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 - **Manual checks:**
   - Bare `adv` (TUI) and `adv-gui`: open the demo grid solution, scrub the timeline and confirm live updates on save.
   - Against the real site, with the user's token: `adv auth status`, `adv fetch`, `adv challenge` and `adv progress`. Submitting and browser login are only tested by the user.
+
+---
+
+## Status (updated at each merge)
+| WP | status | notes |
+|---|---|---|
+| 0 skeleton/contracts | merged (`wave-0`) | protocol complete; contracts in place; kit spec + 92 conformance cases |
+| 1a core | todo | |
+| 1b watch | todo | |
+| 1c auth | todo | |
+| 1d provider | todo | |
+| 1e viz | todo | |
+| 1f rust-sdk | todo | |
+| 1g go-sdk | todo | |
+| 2a cli | todo | |
+| 2b app-core | todo | |
+| 2c viz-tui | todo | |
+| 2d viz-egui | todo | |
+| 3a tui | todo | |
+| 3b gui | todo | |
+| 3c custom-viz | todo | |
+| 4a python | todo | |
+| 4b typescript | todo | |
+| 4c webview-login | todo | |
+
+### Deviations from the plan
+- Kit conformance cases are **JSON** (`sdk/spec/kit/*.json`), not TOML: Go and Node have no TOML in their
+  standard libraries and the SDKs are dependency-free.
+- The TUI hook in `apps/adv/src/main.rs` was wired in wave 0 (`adv_tui::run`), so WP 3a does not need to touch
+  `apps/adv`.
+- `adv-app` receives the view-kind registry through `AppOptions::kinds`, so it does not depend on `adv-viz-custom`.

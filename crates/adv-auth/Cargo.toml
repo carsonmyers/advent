@@ -1,0 +1,26 @@
+[package]
+name = "adv-auth"
+description = "Credential acquisition and storage for puzzle providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Optional embedded-browser login (WP 4c).
+webview-login = ["dep:wry", "dep:tao"]
+
+[dependencies]
+thiserror.workspace = true
+async-trait.workspace = true
+directories.workspace = true
+keyring.workspace = true
+rpassword.workspace = true
+open.workspace = true
+tracing.workspace = true
+wry = { workspace = true, optional = true }
+tao = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

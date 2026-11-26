@@ -1,0 +1,19 @@
+[package]
+name = "adv-watch"
+description = "Debounced file watching mapped to solutions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adv-core.workspace = true
+notify.workspace = true
+notify-debouncer-full.workspace = true
+globset.workspace = true
+ignore.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

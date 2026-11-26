@@ -1,0 +1,22 @@
+[package]
+name = "adv-app"
+description = "Shared core for interactive front ends (TUI/GUI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adv-core.workspace = true
+adv-protocol.workspace = true
+adv-provider.workspace = true
+adv-auth.workspace = true
+adv-watch.workspace = true
+adv-viz.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

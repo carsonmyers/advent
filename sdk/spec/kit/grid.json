@@ -1,0 +1,27 @@
+{
+  "suite": "grid",
+  "description": "Grid parsing and operations. Coordinates are [x, y]; grids are serialized with to_string() unless noted.",
+  "cases": [
+    {"name": "dims padded", "fn": "grid_dims", "input": "abc\nd\nef\n", "expect": [3, 3]},
+    {"name": "to_string pads short rows", "fn": "grid_to_string", "input": "abc\nd\n", "expect": "abc\nd  "},
+    {"name": "get in bounds", "fn": "grid_get", "args": {"x": 2, "y": 1}, "input": "abc\ndef\n", "expect": "f"},
+    {"name": "get out of bounds", "fn": "grid_get", "args": {"x": 3, "y": 0}, "input": "abc\ndef\n", "expect": null},
+    {"name": "get negative", "fn": "grid_get", "args": {"x": -1, "y": 0}, "input": "abc\n", "expect": null},
+    {"name": "get_wrap", "fn": "grid_get_wrap", "args": {"x": -1, "y": 5}, "input": "abc\ndef\n", "expect": "f"},
+    {"name": "find", "fn": "grid_find", "args": {"v": "S"}, "input": "..#\n.S.\nS..\n", "expect": [1, 1]},
+    {"name": "find missing", "fn": "grid_find", "args": {"v": "E"}, "input": "..#\n", "expect": null},
+    {"name": "find_all row-major", "fn": "grid_find_all", "args": {"v": "#"}, "input": "#.#\n.#.\n", "expect": [[0, 0], [2, 0], [1, 1]]},
+    {"name": "count", "fn": "grid_count", "args": {"v": "."}, "input": "#.#\n.#.\n", "expect": 3},
+    {"name": "neighbors4 order N E S W", "fn": "grid_neighbors4", "args": {"x": 1, "y": 1}, "input": "...\n...\n...\n", "expect": [[1, 0], [2, 1], [1, 2], [0, 1]]},
+    {"name": "neighbors4 corner", "fn": "grid_neighbors4", "args": {"x": 0, "y": 0}, "input": "...\n...\n", "expect": [[1, 0], [0, 1]]},
+    {"name": "neighbors8 order", "fn": "grid_neighbors8", "args": {"x": 1, "y": 1}, "input": "...\n...\n...\n", "expect": [[1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1], [0, 0]]},
+    {"name": "neighbors8 edge", "fn": "grid_neighbors8", "args": {"x": 2, "y": 0}, "input": "...\n...\n", "expect": [[2, 1], [1, 1], [1, 0]]},
+    {"name": "transpose", "fn": "grid_transpose", "input": "abc\ndef\n", "expect": "ad\nbe\ncf"},
+    {"name": "rotate_cw", "fn": "grid_rotate_cw", "input": "abc\ndef\n", "expect": "da\neb\nfc"},
+    {"name": "rotate_ccw", "fn": "grid_rotate_ccw", "input": "abc\ndef\n", "expect": "cf\nbe\nad"},
+    {"name": "rows", "fn": "grid_rows", "input": "ab\ncd\n", "expect": [["a", "b"], ["c", "d"]]},
+    {"name": "cols", "fn": "grid_cols", "input": "ab\ncd\n", "expect": [["a", "c"], ["b", "d"]]},
+    {"name": "set then to_string", "fn": "grid_set", "args": {"x": 1, "y": 0, "v": "#"}, "input": "...\n...\n", "expect": ".#.\n..."},
+    {"name": "digit_grid", "fn": "digit_grid", "input": "123\n4x6\n", "expect": [[1, 2, 3], [4, -1, 6]]}
+  ]
+}

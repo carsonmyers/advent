@@ -1,0 +1,28 @@
+[package]
+name = "adv"
+description = "adv — puzzle companion: TUI (no args) and CLI (verbs)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "adv"
+path = "src/main.rs"
+
+[dependencies]
+adv-core.workspace = true
+adv-protocol.workspace = true
+adv-provider.workspace = true
+adv-auth.workspace = true
+adv-watch.workspace = true
+adv-tui.workspace = true
+clap.workspace = true
+inquire.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

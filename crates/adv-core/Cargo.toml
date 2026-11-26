@@ -1,0 +1,28 @@
+[package]
+name = "adv-core"
+description = "Core services: manifests, discovery, registry, runner, verdicts, state, provider contract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adv-protocol.workspace = true
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+regex.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+directories.workspace = true
+tokio.workspace = true
+process-wrap.workspace = true
+ignore.workspace = true
+globset.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

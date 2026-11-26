@@ -1,0 +1,11 @@
+[package]
+name = "adv-sdk"
+description = "Rust SDK for writing adv puzzle solutions: protocol helpers + `kit` utilities"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adv-protocol.workspace = true
+serde_json.workspace = true
+regex.workspace = true

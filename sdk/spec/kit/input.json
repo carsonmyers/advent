@@ -1,0 +1,31 @@
+{
+  "suite": "input",
+  "description": "Input shaping: lines, blocks, words, chars, ints, uints, floats, int_rows, parse, parse_lines",
+  "cases": [
+    {"name": "lines basic", "fn": "lines", "input": "a\nb\nc\n", "expect": ["a", "b", "c"]},
+    {"name": "lines crlf and interior blank", "fn": "lines", "input": "a\r\n\r\nb\r\n\n\n", "expect": ["a", "", "b"]},
+    {"name": "lines no trailing newline", "fn": "lines", "input": "x y", "expect": ["x y"]},
+    {"name": "lines empty", "fn": "lines", "input": "", "expect": []},
+    {"name": "blocks", "fn": "blocks", "input": "1\n2\n\n3\n\n\n\n4\n5\n", "expect": ["1\n2", "3", "4\n5"]},
+    {"name": "blocks crlf blank", "fn": "blocks", "input": "a\r\nb\r\n\r\nc\r\n", "expect": ["a\nb", "c"]},
+    {"name": "blocks leading blanks", "fn": "blocks", "input": "\n\nx\n", "expect": ["x"]},
+    {"name": "words", "fn": "words", "input": "  one two\tthree\nfour  ", "expect": ["one", "two", "three", "four"]},
+    {"name": "chars", "fn": "chars", "input": "a#.b", "expect": ["a", "#", ".", "b"]},
+    {"name": "ints signs", "fn": "ints", "input": "p=-3,4 v=10,-25", "expect": [-3, 4, 10, -25]},
+    {"name": "ints range hyphen is not a sign", "fn": "ints", "input": "5-8 a-1 x 1--2", "expect": [5, 8, 1, 1, -2]},
+    {"name": "ints at start", "fn": "ints", "input": "-7 and 12", "expect": [-7, 12]},
+    {"name": "ints big", "fn": "ints", "input": "123456789012 -9007199254740991", "expect": [123456789012, -9007199254740991]},
+    {"name": "ints none", "fn": "ints", "input": "no numbers", "expect": []},
+    {"name": "uints", "fn": "uints", "input": "p=-3,4 5-8", "expect": [3, 4, 5, 8]},
+    {"name": "floats", "fn": "floats", "input": "1.5 -2 x=-0.25 3.", "expect": [1.5, -2.0, -0.25, 3.0]},
+    {"name": "int_rows", "fn": "int_rows", "input": "1 2 3\n\n-4,5\n", "expect": [[1, 2, 3], [], [-4, 5]]},
+    {"name": "parse unnamed", "fn": "parse", "args": {"pattern": "{:d},{:d} -> {:d},{:d}"}, "input": "0,9 -> 5,9", "expect": [0, 9, 5, 9]},
+    {"name": "parse named", "fn": "parse", "args": {"pattern": "{name:w} can fly {speed:d} km/s for {time:d} seconds"}, "input": "Comet can fly 14 km/s for 10 seconds", "expect": {"name": "Comet", "speed": 14, "time": 10}},
+    {"name": "parse lazy string", "fn": "parse", "args": {"pattern": "{} bags contain {}."}, "input": "light red bags contain 1 bright white bag.", "expect": ["light red", "1 bright white bag"]},
+    {"name": "parse float and literal braces", "fn": "parse", "args": {"pattern": "{{{:f}}}"}, "input": "{-1.25}", "expect": [-1.25]},
+    {"name": "parse no match", "fn": "parse", "args": {"pattern": "{:d} x {:d}"}, "input": "3 y 4", "expect": null},
+    {"name": "parse whole string only", "fn": "parse", "args": {"pattern": "{:d}"}, "input": "12 apples", "expect": null},
+    {"name": "parse regex metachars literal", "fn": "parse", "args": {"pattern": "({:d}+{:d})*"}, "input": "(1+2)*", "expect": [1, 2]},
+    {"name": "parse_lines", "fn": "parse_lines", "args": {"pattern": "{:w} {:d}"}, "input": "R 4\nU 12\nbad\n", "expect": [["R", 4], ["U", 12], null]}
+  ]
+}

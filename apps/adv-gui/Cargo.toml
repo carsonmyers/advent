@@ -1,0 +1,17 @@
+[package]
+name = "adv-gui"
+description = "adv — puzzle companion GUI (egui)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+adv-app.workspace = true
+adv-core.workspace = true
+adv-viz.workspace = true
+adv-viz-egui.workspace = true
+adv-viz-custom = { workspace = true, features = ["egui"] }
+eframe.workspace = true
+egui.workspace = true
+egui_dock.workspace = true
+anyhow.workspace = true
