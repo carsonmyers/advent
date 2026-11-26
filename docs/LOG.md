@@ -34,3 +34,39 @@ Work-package agents write to `docs/log/<wp-id>.md`; entries are folded in here a
 - Tagged `wave-0` (commit 87b29b8). Launched the 7 Wave-1 work packages as parallel sub-agents in isolated worktrees
   (branches `wp/1a`..`wp/1g`): core, watch, auth, provider, viz, rust-sdk, go-sdk. Each was told to stay within its
   owned paths and to report any requests for integration.
+
+# WP 1c (adv-auth) log
+
+## 2026-11-27 · wp/1c
+**Created / changed**
+- `crates/adv-auth/src/lib.rs`: implemented all `todo!()`s (`DefaultStore::{load,save,clear,default_file}`, `login_paste`, `login_with_token`, `normalize_token`, `manual_instructions`).
+- Added public items: `KEYRING_SERVICE`, `env_var_name`, `file_env_var_name`, `DefaultStore::token_file`, `PromptIo` trait, `TerminalIo`, `login_paste_with`, `auth_status`.
+- `crates/adv-auth/src/tests.rs`: 23 unit tests.
+- `crates/adv-auth/Cargo.toml`: `tokio` moved from dev-dependencies to dependencies (for `spawn_blocking`); the workspace features (`rt-multi-thread`, `macros`, `sync`, and so on) are enough.
+- `crates/adv-auth/GUIDE.md`.
+- Ran `rustfmt --edition 2024` on `lib.rs`/`tests.rs` only. The wave-0 code was not rustfmt-clean and the repo has no rustfmt config.
+
+**Decisions**
+- keyring 4.2.0: I read the source in `~/.cargo/registry`. 4.x splits into `keyring-core` plus per-platform stores. The default `v1` feature wires up Windows Credential Manager, macOS Keychain and zbus Secret Service, and exposes `keyring::Entry::new(service, user)` with `get_password/set_password/delete_credential` and `keyring::Error::NoEntry`. **No extra feature flags are needed.** `Entry::new` returns `NoDefaultStore` if platform init failed, which is treated as unavailable.
+- Config dir: `directories::BaseDirs::config_dir()`, not `ProjectDirs`, which would give `%APPDATA%\adv\config` on Windows. This makes the path literally `<config dir>/adv/<service>-session`. Fallback is `.` if there is no home dir.
+- `SaveTarget::File(None)` writes to `token_file`, which honours `ADV_<S>_SESSION_FILE`, so save and load agree. `default_file` stays the pure config-dir path.
+- If `ADV_<S>_SESSION_FILE` is set but the file is missing, load does not fall back to the default file (the explicit override wins). It continues to the keyring.
+- An empty env var or empty file counts as absent (fall through).
+- `clear` removes token_file, default_file (if different) and the keyring entry. An unavailable keyring counts as absent.
+- `login_with_token`: validator `Err(Invalid)` → `Invalid`. Other validator errors (network) pass through unchanged instead of being collapsed into `Invalid`, so callers can still tell "rejected" from "couldn't check". Empty token → `Validation("token is empty")`. The paste flow maps empty input and EOF to `Cancelled` before that point.
+- Paste IO: `PromptIo` is an `async_trait` (`Send`). `TerminalIo::read_secret` runs `rpassword::prompt_password` on `tokio::task::spawn_blocking`.
+- `normalize_token` also strips a trailing `;` and matches `session=` case-insensitively.
+- Keyring error messages are mapped so that `BadEncoding`/`BadDataFormat`, which carry secret bytes, are never formatted.
+- Test env lock: a static `tokio::sync::Mutex`, which avoids clippy's `await_holding_lock`.
+
+**Commands**
+- `cargo test -p adv-auth` → 23 passed.
+- `cargo clippy -p adv-auth --all-targets` → no warnings.
+- The first commit attempt was refused by the worktree guard (compound command); I re-ran it as separate commands.
+
+**Deviations:** none to contract signatures (additions only).
+
+**Requests for integration:** none required. At merge, `Cargo.lock` will pick up tokio as a normal dependency of adv-auth.
+
+## 2026-11-27 · main
+- Merged `wp/1c` (adv-auth): 23 tests pass, clippy clean. No integration requests. Note: non-Invalid validator errors pass through unchanged (by design), and tokio is now a normal dependency of adv-auth.
