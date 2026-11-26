@@ -31,3 +31,6 @@ Work-package agents write to `docs/log/<wp-id>.md`; entries are folded in here a
 - Added `xtask sdk-test` (it skips SDKs whose runner file does not exist yet) and the `.cargo/config.toml` alias.
 - Wrote `docs/WP.md` (rules for WP agents) and GUIDE.md files for adv-protocol and sdk/spec.
 - Added `/.idea/` to .gitignore (personal IDE files) and a `.gitattributes` normalizing line endings to LF.
+- Tagged `wave-0` (commit 87b29b8). Launched the 7 Wave-1 work packages as parallel sub-agents in isolated worktrees
+  (branches `wp/1a`..`wp/1g`): core, watch, auth, provider, viz, rust-sdk, go-sdk. Each was told to stay within its
+  owned paths and to report any requests for integration.
