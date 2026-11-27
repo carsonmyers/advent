@@ -716,3 +716,77 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
 
 ## 2026-11-27 · main
 - Merged `wp/4b` (TypeScript SDK): 92/92 conformance, 27/27 protocol tests (`node --test "sdk/typescript/tests/*.test.ts"`; Node 25 needs the glob). Added `solutions/examples/ts-demo` and the `check_ts_demo` e2e test. Exit codes: a throw gives 1 here vs. Rust's 101 (Go uses 1); left as is, documented.
+
+# WP 4a · python-sdk — log
+
+## 2026-11-27 · wp/4a
+
+### Created
+- `sdk/python/adv/`: the protocol layer.
+  - `__init__.py`: `run`, `run_with`, `Ctx`, `Input`, `layout`, the exit codes, and the `lib/python` path hook.
+  - `_invocation.py`: a port of `invocation.rs`.
+  - `_emit.py`: `Emitter`, `Marks` and the per-kind shadows.
+  - `_views.py`: the view handles and `NULL_VIEW`.
+- `sdk/python/adv/kit/`: all of KIT.md.
+  - `text.py`, `grids.py`, `geom.py`, `colls.py`, `search.py`, `mathx.py`, `viz.py`.
+- `sdk/python/conformance.py`: the runner for all adapters in `sdk/spec/GUIDE.md`.
+- `sdk/python/tests/test_protocol.py`: 37 unittest cases.
+- `sdk/python/examples/demo.py`: the same invented puzzle as the Go demo. Part 1 sums the ints with a grid starred line by line, one frame per line. Part 2 sums the per-line maxima.
+- `sdk/python/GUIDE.md`.
+- `templates/python/{adv.toml.tmpl, main.py.tmpl}`.
+- `lib/python/user/__init__.py`: the user library docstring and an example helper, `chunks`.
+
+### Decisions
+- **PYTHONPATH.** `crates/adv-core/src/manifest.rs::expand` knows only `${ADV_ROOT}`, `${ADV_SOLUTION_DIR}` and `${ENV:NAME}`. There is no path-separator variable, so two entries cannot be joined portably.
+  - The manifest sets `PYTHONPATH = "${ADV_ROOT}/sdk/python"`.
+  - Importing `adv` appends `lib/python` to `sys.path`: `$ADV_ROOT/lib/python` (`run.rs` exports `ADV_ROOT`), or else the path relative to the SDK file.
+  - `main.py` falls back to `{{sdk_rel}}/sdk/python` relative to itself when `adv` is not importable, so manual runs need no env.
+  - `python` stays as `command[0]`, with a comment showing `python3` / `py -3`.
+- **Module names.** The kit package uses `grids.py`, not `grid.py`, because the submodule would shadow the `kit.grid()` function attribute. Likewise `colls.py` and `mathx.py` avoid any confusion with the stdlib modules.
+- **Shadows and decorations** follow the Rust model exactly (`shadow.rs`): latest style per target, data changes resend snapshot + decorations, and decoration-only changes resend clear + current. Pointers, `pc` and annotations count as data. The final flush happens before `answer`.
+- **Output.** Messages are written into `sys.stdout`'s own buffer, after reconfiguring it to utf-8 with `newline="\n"`, rather than through a separate writer. This keeps a stray `print()` in order with SDK messages.
+  - Flushes happen at most every 50 ms and at the end.
+  - Patch ops are kept as pre-encoded strings and joined when the line closes (cap 1024).
+  - `grid_set` is hand-formatted.
+- **Thread stack.** Windows CPython rejects `threading.stack_size` ≥ 256 MiB (`size not valid`), so `run` tries 1 GiB → 512 MiB → 256 MiB − 64 KiB → 64 MiB. The recursion limit is 1,000,000.
+- **`memoize` deviates from "wrap functools.cache".** Measured on 3.14 / Windows: the C `functools.cache` wrapper uses about 2.6 KB of native stack per level, so it hit `RecursionError: Stack overflow` at depth 100k even with a 256 MiB stack.
+  - A pure-Python dict wrapper keeps the recursion on the interpreter's frame stack: depth 3M worked in the probe.
+  - It is about 1.5× slower on hits.
+  - `memoize(maxsize=n)` still uses `functools.lru_cache`.
+- **Exit codes.** 0 ok, 1 exception or `None` result, 2 usage or unknown part, 3 `NotImplementedError` / `NotImplemented` / omitted `part2`.
+  - Rust uses 101 for a panic, and Go uses 1 for everything. Documented in the GUIDE.
+- **RecursionError tracebacks** are printed with `limit=-40`. Formatting a million-frame traceback took more than 2 minutes.
+- **Plain mode** sends logs to stderr; values are dropped (the Rust behavior).
+
+### Commands
+- `python -I sdk/python/conformance.py`: 92 passed on the first full run.
+- `python -m unittest discover -s sdk/python/tests`: 37 OK.
+- `py -3.12` for both: also pass. 3.10 is not installed.
+- `cargo xtask sdk-test python`: `[ ok ] python`, 92 passed, 0 failed.
+- Recursion probes (scratch script):
+  - `functools.cache` at depth 100k: stack overflow with a 64 MiB stack (the first run, when the 1 GiB / 256 MiB sizes were silently rejected) and also with 256 MiB − 64 KiB.
+  - Python wrapper at depth 100k: OK.
+  - Plain recursion at depth 990k: OK.
+- Performance probe, 1M `g[p] = v` on a shown 1000×1000 grid:
+  - v0: 0.43 s.
+  - v3: 0.84 s / 37 MB.
+  - v2 with 1000 frames: 35 s / 1 GB (whole snapshots; a known limitation shared with the other SDKs).
+  - 1M `ctx.frame()` + `ctx.log()` at v0: 0.11 s.
+- Template check: rendered into `solutions/_tmp_check/` with a scratch script.
+  - `python main.py --part 1 --verbosity 1` printed `2` with the log on stderr.
+  - `--part=2 --format ndjson` gave exit 3 with an `error` message.
+  - With `ADV_ROOT` and `PYTHONPATH` set, `import user` resolved.
+  - `adv.toml` parsed with `tomllib`.
+  - The directory was deleted afterwards.
+
+### Deviations
+- `memoize` is a Python dict wrapper, not `functools.cache` (see Decisions).
+- Exit code 1 (not Rust's 101) for exceptions.
+- The demo follows the Go demo (part 2 = sum of the per-line maxima), not the Rust one (part 2 = BFS reachability).
+
+### Requests for integration
+- None required.
+- Optional: `${PATHSEP}` (or a list-valued env) in `manifest::expand` would let manifests set multi-entry `PYTHONPATH`/`NODE_PATH`. The Python SDK does not need it.
+
+## 2026-11-27 · main
+- Merged `wp/4a` (Python SDK): 92/92 conformance, 37 unit tests. `cargo xtask sdk-test` now runs **all four SDKs green**. Accepted the custom pure-Python memoize, which avoids native stack overflow on Windows. Added `solutions/examples/py-demo` and the `check_py_sdk_demo` e2e test, which passes. Launching WP 4c (webview login).

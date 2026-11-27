@@ -1,0 +1,18 @@
+# Example solution (Python SDK) used by apps/adv/tests/e2e.rs. Invented puzzle: see main.py.
+# The SDK path is relative to this solution (not ${ADV_ROOT}) because the e2e tests use temporary project roots.
+name = "py-demo"
+language = "python"
+description = "Python SDK demo: sum of ints (part 1, with a grid view), sum of line maxima (part 2)"
+
+[run]
+command = ["python", "main.py"]
+env = { PYTHONPATH = "${ADV_SOLUTION_DIR}/../../../sdk/python", PYTHONDONTWRITEBYTECODE = "1" }
+
+[watch]
+include = ["**/*.py"]
+
+[[solves]]
+event = "aoc"
+year = 2015
+day = 1
+parts = [1, 2]

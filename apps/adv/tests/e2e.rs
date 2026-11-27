@@ -402,6 +402,27 @@ fn check_ts_demo() {
 }
 
 #[test]
+fn check_py_sdk_demo() {
+    if !has("python") {
+        eprintln!("skipping: python not on PATH");
+        return;
+    }
+    let demo = repo_root().join("solutions/examples/py-demo");
+    let p = project(&[slash(&demo)]);
+    write_samples(
+        p.path(),
+        "[[part1]]\ninput = \"12 3\\n45 6\\n\"\nexpected = \"66\"\nsource = \"user\"\n\n[[part2]]\ninput = \"12 3\\n45 6\\n\"\nexpected = \"57\"\nsource = \"user\"\n",
+    );
+    let o = adv(p.path(), &["check", "-y", "2015", "-d", "1", "-p", "1", "-vv"]);
+    assert_code(&o, 0);
+    let (out, _) = text(&o);
+    assert!(out.contains("PASS  66") && out.contains("(grid)"), "{out}");
+    let o = adv(p.path(), &["check", "-p", "2"]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("PASS  57"));
+}
+
+#[test]
 fn check_plain_python_demo() {
     if !has("python") {
         eprintln!("skipping: python not on PATH");
