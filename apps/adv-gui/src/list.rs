@@ -231,10 +231,18 @@ pub fn list_ui(ui: &mut egui::Ui, rows: &[RowView], cx: &ListCtx<'_>) -> Vec<Act
     out
 }
 
-/// Stars, the clickable title and the part chip.
+/// Stars, the part chip and the clickable title.
 fn header_ui(ui: &mut egui::Ui, r: &RowView, cx: &ListCtx<'_>, out: &mut Vec<Action>) {
     let dim = |t: RichText| if r.locked { t.weak() } else { t };
     ui.label(dim(RichText::new(&r.stars).color(tone_color(ui, Tone::Warn))));
+    // The chip comes before the (variable-width) day label so chips line up in a column.
+    if r.locked {
+        badge_ui(ui, &Badge { text: "locked".into(), tone: Tone::Neutral, hint: Some("not unlocked yet".into()) });
+    } else {
+        let tone = if r.part_solved { Tone::Good } else { Tone::Neutral };
+        let hint = if r.part_solved { "solved; pick another part in the tab" } else { "the part to solve next" };
+        badge_ui(ui, &Badge { text: r.chip.clone(), tone, hint: Some(hint.into()) });
+    }
     let resp = ui.selectable_label(cx.active == Some(&r.id), dim(RichText::new(&r.label)));
     if resp.clicked() && !r.locked {
         out.push(Action::Send(Command::Open(r.id.clone())));
@@ -251,11 +259,6 @@ fn header_ui(ui: &mut egui::Ui, r: &RowView, cx: &ListCtx<'_>, out: &mut Vec<Act
             ui.close();
         }
     });
-    if !r.locked {
-        let tone = if r.part_solved { Tone::Good } else { Tone::Neutral };
-        let hint = if r.part_solved { "solved; pick another part in the tab" } else { "the part to solve next" };
-        badge_ui(ui, &Badge { text: r.chip.clone(), tone, hint: Some(hint.into()) });
-    }
 }
 
 #[cfg(test)]
