@@ -10,8 +10,9 @@
 use crate::logic::{Badge, Tone, verdict_badge};
 use crate::{Action, badge_ui, tone_color};
 use adv_app::days::{self, DayRow, SetEntry};
-use adv_app::{Command, TreeModel, TreeSolution};
+use adv_app::{Command, ProgressStatus, TreeModel, TreeSolution};
 use adv_core::{PuzzleId, SolutionId};
+use chrono::{DateTime, Utc};
 use egui::RichText;
 use std::collections::BTreeMap;
 
@@ -21,22 +22,74 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq)]
 pub struct YearEntry {
     pub set: u32,
-    /// `2024 · 11★` (the combo's closed text).
+    /// `2024 · 11★`, or `2024 · ?★` while the stars are unknown (the combo's closed text).
     pub short: String,
-    /// `2024 · 11★ · 5 with solutions` (the dropdown entry).
+    /// `2024 · 11★ · 5 with solutions`, with ` · …` appended while loading and ` · ⚠` after a
+    /// failed fetch (the dropdown entry).
     pub long: String,
+    /// The set's progress is being fetched: a spinner replaces the ⟳ button.
+    pub loading: bool,
+    /// The last fetch failed: ⚠ is shown with this message as its tooltip.
+    pub failed: Option<String>,
+    /// Tooltip of the ⟳ button: `Check for new challenges and refresh stars for 2024`, then
+    /// `updated 3 h ago` or `never updated` on a second line.
+    pub refresh_hint: String,
 }
 
-/// The picker entries, newest first (the tree's order).
-pub fn year_entries(tree: &TreeModel) -> Vec<YearEntry> {
-    days::sets(tree).iter().map(year_entry).collect()
+/// The picker entries, newest first (the tree's order). `now` is used for the relative
+/// "updated … ago" in the refresh tooltip.
+pub fn year_entries(tree: &TreeModel, now: DateTime<Utc>) -> Vec<YearEntry> {
+    days::sets(tree)
+        .iter()
+        .map(|e| {
+            let fetched_at = tree.sets.iter().find(|s| s.set == e.set).and_then(|s| s.fetched_at);
+            year_entry(e, fetched_at, now)
+        })
+        .collect()
 }
 
-fn year_entry(e: &SetEntry) -> YearEntry {
-    let short = format!("{} · {}★", e.label, e.stars.unwrap_or(0));
-    let long = format!("{short} · {} with solutions", e.with_solutions);
-    YearEntry { set: e.set, short, long }
+/// `11★`, or `?★` when the total is unknown.
+pub fn total_stars_text(stars: Option<u32>) -> String {
+    match stars {
+        Some(n) => format!("{n}★"),
+        None => "?★".into(),
+    }
 }
+
+fn year_entry(e: &SetEntry, fetched_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> YearEntry {
+    let short = format!("{} · {}", e.label, total_stars_text(e.stars));
+    let mut long = format!("{short} · {} with solutions", e.with_solutions);
+    let loading = e.progress == ProgressStatus::Loading;
+    let failed = match &e.progress {
+        ProgressStatus::Failed(m) => Some(m.clone()),
+        _ => None,
+    };
+    if loading {
+        long.push_str(" · …");
+    } else if failed.is_some() {
+        long.push_str(" · ⚠");
+    }
+    let updated = match fetched_at {
+        Some(t) => format!("updated {}", relative_time(t, now)),
+        None => "never updated".into(),
+    };
+    let refresh_hint = format!("Check for new challenges and refresh stars for {}\n{updated}", e.label);
+    YearEntry { set: e.set, short, long, loading, failed, refresh_hint }
+}
+
+/// `just now`, `5 min ago`, `3 h ago`, `2 d ago`. Times in the future count as "just now".
+pub fn relative_time(then: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let secs = (now - then).num_seconds();
+    match secs {
+        ..60 => "just now".into(),
+        60..3600 => format!("{} min ago", secs / 60),
+        3600..86400 => format!("{} h ago", secs / 3600),
+        _ => format!("{} d ago", secs / 86400),
+    }
+}
+
+/// Size of the small spinners in the list.
+const SPINNER: f32 = 12.0;
 
 /// The years before and after `year` for ◀ (older) and ▶ (newer). `entries` are newest first.
 pub fn neighbours(entries: &[YearEntry], year: u32) -> (Option<u32>, Option<u32>) {
@@ -46,23 +99,31 @@ pub fn neighbours(entries: &[YearEntry], year: u32) -> (Option<u32>, Option<u32>
     (older, newer)
 }
 
-/// Draw `◀ [2024 · 11★ ▾] ▶`. Returns the newly chosen year, if the user changed it.
-pub fn year_picker_ui(ui: &mut egui::Ui, entries: &[YearEntry], year: Option<u32>) -> Option<u32> {
-    let mut chosen = None;
+/// Draw `◀ [2024 · 11★ ▾] ▶ ⟳`: a spinner replaces ⟳ while the year loads, and ⚠ follows after a
+/// failed fetch. Returns [`Action::SelectSet`] when the user changed the year and
+/// `Action::Send(Command::RefreshSet(year))` when they clicked ⟳.
+pub fn year_picker_ui(ui: &mut egui::Ui, entries: &[YearEntry], year: Option<u32>) -> Vec<Action> {
+    let mut out = Vec::new();
     let Some(year) = year else {
         ui.weak("No years yet.");
-        return None;
+        return out;
     };
     let (older, newer) = neighbours(entries, year);
+    let shown = entries.iter().find(|e| e.set == year);
     ui.horizontal(|ui| {
+        let mut chosen = None;
         if ui.add_enabled(older.is_some(), egui::Button::new("◀")).on_hover_text("previous year").clicked() {
             chosen = older;
         }
-        let current =
-            entries.iter().find(|e| e.set == year).map(|e| e.short.clone()).unwrap_or_else(|| year.to_string());
+        let current = shown.map(|e| e.short.clone()).unwrap_or_else(|| year.to_string());
         egui::ComboBox::from_id_salt("adv-year").selected_text(RichText::new(current).strong()).show_ui(ui, |ui| {
             for e in entries {
-                if ui.selectable_label(e.set == year, &e.long).clicked() && e.set != year {
+                let r = ui.selectable_label(e.set == year, &e.long);
+                let r = match &e.failed {
+                    Some(m) => r.on_hover_text(m),
+                    None => r,
+                };
+                if r.clicked() && e.set != year {
                     chosen = Some(e.set);
                 }
             }
@@ -70,8 +131,24 @@ pub fn year_picker_ui(ui: &mut egui::Ui, entries: &[YearEntry], year: Option<u32
         if ui.add_enabled(newer.is_some(), egui::Button::new("▶")).on_hover_text("next year").clicked() {
             chosen = newer;
         }
+        if let Some(e) = shown {
+            if e.loading {
+                ui.add(egui::Spinner::new().size(SPINNER)).on_hover_text(format!("Refreshing {}…", e.set));
+                // The spinner repaints itself while visible; this keeps frames coming even if it
+                // is clipped, so the list updates as soon as the fetch lands.
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            } else if ui.button("⟳").on_hover_text(&e.refresh_hint).clicked() {
+                out.push(Action::Send(Command::RefreshSet(year)));
+            }
+            if let Some(m) = &e.failed {
+                ui.label(RichText::new("⚠").color(tone_color(ui, Tone::Warn))).on_hover_text(m);
+            }
+        }
+        if let Some(y) = chosen {
+            out.push(Action::SelectSet(y));
+        }
     });
-    chosen
+    out
 }
 
 // ------------------------------------------------------------------ day rows
@@ -95,15 +172,39 @@ pub enum RowBody {
     Many(Vec<SolutionView>),
 }
 
+/// What a day row shows in its stars column.
+#[derive(Debug, Clone, PartialEq)]
+pub enum StarsView {
+    /// Known stars (`★☆`, `☆☆` for a known zero), possibly cached while a refresh runs; `🔒` when
+    /// locked.
+    Glyphs(String),
+    /// Never fetched: a dim `?`.
+    Unknown,
+    /// Unknown and being fetched: a small spinner.
+    Loading,
+}
+
+/// The stars cell of a day. Known stars stay visible while the set refreshes; only unknown stars
+/// turn into a spinner.
+pub fn stars_view(stars: Option<u8>, parts: u8, locked: bool, status: &ProgressStatus) -> StarsView {
+    match stars {
+        _ if locked => StarsView::Glyphs(stars_text(0, parts, true)),
+        Some(n) => StarsView::Glyphs(stars_text(n, parts, false)),
+        None if *status == ProgressStatus::Loading => StarsView::Loading,
+        None => StarsView::Unknown,
+    }
+}
+
 /// One displayed day.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RowView {
     pub id: PuzzleId,
-    /// `★☆`, `🔒` when locked.
-    pub stars: String,
-    /// `Day 1: Title`
+    pub stars: StarsView,
+    /// `Day 1: Title` once downloaded; just `Day 1` while unread.
     pub label: String,
     pub locked: bool,
+    /// Unlocked but the description was never downloaded: italic label and a `new` pill.
+    pub unread: bool,
     /// The part the row represents.
     pub part: u8,
     pub part_solved: bool,
@@ -132,9 +233,11 @@ fn solution_view(s: &TreeSolution) -> SolutionView {
     }
 }
 
-fn row_view(r: &DayRow, puzzle_label: &str) -> RowView {
+fn row_view(r: &DayRow, puzzle_label: &str, status: &ProgressStatus) -> RowView {
+    let unread = !r.downloaded && !r.locked;
     let mut label = format!("{puzzle_label} {}", r.puzzle.puzzle);
-    if let Some(t) = r.title.as_deref().filter(|t| !t.is_empty()) {
+    // An unread puzzle has no known title; ignore any stale one so read and unread rows differ.
+    if let Some(t) = r.title.as_deref().filter(|t| !t.is_empty() && r.downloaded) {
         label.push_str(": ");
         label.push_str(t);
     }
@@ -145,9 +248,10 @@ fn row_view(r: &DayRow, puzzle_label: &str) -> RowView {
     };
     RowView {
         id: r.puzzle.clone(),
-        stars: stars_text(r.stars.unwrap_or(0), r.parts, r.locked),
+        stars: stars_view(r.stars, r.parts, r.locked, status),
         label,
         locked: r.locked,
+        unread,
         part: r.part,
         part_solved: r.part_solved,
         chip: format!("part {}", r.part),
@@ -162,7 +266,8 @@ pub fn list_view(
     puzzle_label: &str,
     part_override: impl Fn(&PuzzleId) -> Option<u8>,
 ) -> Vec<RowView> {
-    days::day_rows(tree, year, part_override).iter().map(|r| row_view(r, puzzle_label)).collect()
+    let status = tree.sets.iter().find(|s| s.set == year).map(|s| s.progress.clone()).unwrap_or_default();
+    days::day_rows(tree, year, part_override).iter().map(|r| row_view(r, puzzle_label, &status)).collect()
 }
 
 /// Per-frame inputs of the list UI.
@@ -231,10 +336,23 @@ pub fn list_ui(ui: &mut egui::Ui, rows: &[RowView], cx: &ListCtx<'_>) -> Vec<Act
     out
 }
 
-/// Stars, the part chip and the clickable title.
+/// Tooltip of unread rows and their `new` pill.
+const UNREAD_HINT: &str = "not read yet: open it to download the description";
+
+/// Stars, the part chip, the clickable title and (unread) the `new` pill.
 fn header_ui(ui: &mut egui::Ui, r: &RowView, cx: &ListCtx<'_>, out: &mut Vec<Action>) {
     let dim = |t: RichText| if r.locked { t.weak() } else { t };
-    ui.label(dim(RichText::new(&r.stars).color(tone_color(ui, Tone::Warn))));
+    match &r.stars {
+        StarsView::Glyphs(g) => {
+            ui.label(dim(RichText::new(g).color(tone_color(ui, Tone::Warn))));
+        }
+        StarsView::Unknown => {
+            ui.label(RichText::new("?").weak()).on_hover_text("stars unknown: progress not fetched yet");
+        }
+        StarsView::Loading => {
+            ui.add(egui::Spinner::new().size(SPINNER)).on_hover_text("fetching stars…");
+        }
+    }
     // The chip comes before the (variable-width) day label so chips line up in a column.
     if r.locked {
         badge_ui(ui, &Badge { text: "locked".into(), tone: Tone::Neutral, hint: Some("not unlocked yet".into()) });
@@ -243,12 +361,23 @@ fn header_ui(ui: &mut egui::Ui, r: &RowView, cx: &ListCtx<'_>, out: &mut Vec<Act
         let hint = if r.part_solved { "solved; pick another part in the tab" } else { "the part to solve next" };
         badge_ui(ui, &Badge { text: r.chip.clone(), tone, hint: Some(hint.into()) });
     }
-    let resp = ui.selectable_label(cx.active == Some(&r.id), dim(RichText::new(&r.label)));
+    let text = if r.unread { RichText::new(&r.label).italics().strong() } else { dim(RichText::new(&r.label)) };
+    let resp = ui.selectable_label(cx.active == Some(&r.id), text);
+    if r.unread {
+        badge_ui(ui, &Badge { text: "new".into(), tone: Tone::Busy, hint: Some(UNREAD_HINT.into()) });
+    }
     if resp.clicked() && !r.locked {
         out.push(Action::Send(Command::Open(r.id.clone())));
         out.push(Action::Focus(r.id.clone()));
     }
-    if r.locked { resp.on_hover_text("locked: not unlocked yet") } else { resp }.context_menu(|ui| {
+    let resp = if r.locked {
+        resp.on_hover_text("locked: not unlocked yet")
+    } else if r.unread {
+        resp.on_hover_text(UNREAD_HINT)
+    } else {
+        resp
+    };
+    resp.context_menu(|ui| {
         if ui.button("Open").clicked() {
             out.push(Action::Send(Command::Open(r.id.clone())));
             out.push(Action::Focus(r.id.clone()));
@@ -367,9 +496,186 @@ mod tests {
         assert_eq!(stars_text(2, 2, true), "🔒");
     }
 
+    fn glyphs(s: &str) -> StarsView {
+        StarsView::Glyphs(s.into())
+    }
+
+    /// A 2022 set with `status`: day 1 unread with unknown stars, day 2 read with a known 0 (and
+    /// a title), day 3 read with cached stars, day 4 locked.
+    fn status_model(status: ProgressStatus, fetched_at: Option<DateTime<Utc>>) -> TreeModel {
+        let mk = |day: u32, stars: Option<u8>, downloaded: bool, locked: bool, title: Option<&str>| {
+            let id = PuzzleId::aoc(2022, day);
+            TreePuzzle {
+                id: id.clone(),
+                title: title.map(Into::into),
+                locked,
+                stars,
+                downloaded,
+                parts: (1..=2).map(|p| TreePart { part: id.part(p), solved: false, solutions: vec![] }).collect(),
+            }
+        };
+        TreeModel {
+            sets: vec![TreeSet {
+                set: 2022,
+                label: "2022".into(),
+                puzzles: vec![
+                    mk(1, None, false, false, Some("Stale Title")),
+                    mk(2, Some(0), true, false, Some("Known Zero")),
+                    mk(3, Some(1), true, false, Some("Cached One")),
+                    mk(4, None, false, true, None),
+                ],
+                progress: status,
+                fetched_at,
+            }],
+        }
+    }
+
+    #[test]
+    fn unknown_stars_differ_from_zero() {
+        let k = ProgressStatus::Known;
+        assert_eq!(stars_view(None, 2, false, &k), StarsView::Unknown);
+        assert_eq!(stars_view(Some(0), 2, false, &k), glyphs("☆☆"));
+        assert_eq!(stars_view(None, 2, false, &ProgressStatus::Unknown), StarsView::Unknown);
+        assert_eq!(stars_view(None, 2, false, &ProgressStatus::Failed("x".into())), StarsView::Unknown);
+        // Loading: only unknown stars become a spinner; cached stars stay.
+        assert_eq!(stars_view(None, 2, false, &ProgressStatus::Loading), StarsView::Loading);
+        assert_eq!(stars_view(Some(1), 2, false, &ProgressStatus::Loading), glyphs("★☆"));
+        assert_eq!(stars_view(None, 2, true, &ProgressStatus::Loading), glyphs("🔒"));
+
+        assert_eq!(total_stars_text(None), "?★");
+        assert_eq!(total_stars_text(Some(0)), "0★");
+
+        let rows = list_view(&status_model(ProgressStatus::Unknown, None), 2022, "Day", |_| None);
+        assert_eq!(rows[0].stars, StarsView::Unknown);
+        assert_eq!(rows[1].stars, glyphs("☆☆"));
+        let texts = draw(&rows, &BTreeMap::new());
+        assert!(texts.iter().any(|t| t == "?") && has(&texts, "☆☆"), "{texts:?}");
+
+        let rows = list_view(&status_model(ProgressStatus::Loading, None), 2022, "Day", |_| None);
+        assert_eq!(
+            rows.iter().map(|r| r.stars.clone()).collect::<Vec<_>>(),
+            vec![StarsView::Loading, glyphs("☆☆"), glyphs("★☆"), glyphs("🔒")]
+        );
+        let texts = draw(&rows, &BTreeMap::new());
+        assert!(!texts.iter().any(|t| t == "?"), "a spinner replaces the ?: {texts:?}");
+        assert!(has(&texts, "★☆") && has(&texts, "☆☆"), "cached stars stay visible: {texts:?}");
+    }
+
+    #[test]
+    fn unread_rows_are_marked() {
+        let rows = list_view(&status_model(ProgressStatus::Known, None), 2022, "Day", |_| None);
+        let summary: Vec<_> = rows.iter().map(|r| (r.label.as_str(), r.unread)).collect();
+        assert_eq!(
+            summary,
+            vec![("Day 1", true), ("Day 2: Known Zero", false), ("Day 3: Cached One", false), ("Day 4", false)]
+        );
+        let texts = draw(&rows, &BTreeMap::new());
+        assert_eq!(texts.iter().filter(|t| *t == "new").count(), 1, "{texts:?}");
+        assert!(!has(&texts, "Stale Title") && has(&texts, "Day 2: Known Zero"), "{texts:?}");
+    }
+
+    #[test]
+    fn year_entries_follow_status() {
+        let now = Utc::now();
+        let e = &year_entries(&status_model(ProgressStatus::Known, Some(now - chrono::Duration::hours(3))), now)[0];
+        assert_eq!((e.short.as_str(), e.loading, e.failed.as_deref()), ("2022 · 1★", false, None));
+        assert_eq!(e.refresh_hint, "Check for new challenges and refresh stars for 2022\nupdated 3 h ago");
+
+        // Unknown set: no star known at all → ?★.
+        let mut t = status_model(ProgressStatus::Unknown, None);
+        t.sets[0].puzzles.iter_mut().for_each(|p| p.stars = None);
+        let e = &year_entries(&t, now)[0];
+        assert_eq!((e.short.as_str(), e.long.as_str()), ("2022 · ?★", "2022 · ?★ · 0 with solutions"));
+        assert!(e.refresh_hint.ends_with("never updated"));
+
+        t.sets[0].progress = ProgressStatus::Loading;
+        let e = &year_entries(&t, now)[0];
+        assert!(e.loading && e.long.ends_with(" · …"), "{e:?}");
+
+        t.sets[0].progress = ProgressStatus::Failed("HTTP 500".into());
+        let e = &year_entries(&t, now)[0];
+        assert_eq!((e.failed.as_deref(), e.loading), (Some("HTTP 500"), false));
+        assert!(e.long.ends_with(" · ⚠"));
+    }
+
+    #[test]
+    fn relative_times() {
+        let now = Utc::now();
+        let ago = |s: i64| relative_time(now - chrono::Duration::seconds(s), now);
+        assert_eq!(ago(-5), "just now");
+        assert_eq!(ago(59), "just now");
+        assert_eq!(ago(5 * 60), "5 min ago");
+        assert_eq!(ago(3 * 3600 + 10), "3 h ago");
+        assert_eq!(ago(2 * 86400), "2 d ago");
+    }
+
+    /// Run frames of the year picker with `events` per frame; returns (texts of the last frame,
+    /// the actions of all frames, where the `⟳` glyph was painted in the first frame).
+    fn picker_frames(
+        entries: &[YearEntry],
+        year: u32,
+        frames: &[Vec<egui::Event>],
+    ) -> (Vec<String>, Vec<Action>, Option<egui::Rect>) {
+        let ctx = egui::Context::default();
+        let mut actions = Vec::new();
+        let mut texts = Vec::new();
+        let mut refresh_rect = None;
+        for (i, events) in frames.iter().enumerate() {
+            let input = egui::RawInput { events: events.clone(), ..Default::default() };
+            let mut out = ctx.run_ui(input, |ui| actions.extend(year_picker_ui(ui, entries, Some(year))));
+            out.textures_delta.clear();
+            texts = crate::shape_texts(&out.shapes);
+            if i == 0 {
+                refresh_rect = out.shapes.iter().find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "⟳" => Some(t.visual_bounding_rect()),
+                    _ => None,
+                });
+            }
+        }
+        (texts, actions, refresh_rect)
+    }
+
+    #[test]
+    fn picker_shows_refresh_spinner_and_warning() {
+        let now = Utc::now();
+        let e = year_entries(&status_model(ProgressStatus::Known, None), now);
+        let (texts, _, rect) = picker_frames(&e, 2022, &[vec![]]);
+        assert!(has(&texts, "2022 · 1★") && has(&texts, "⟳") && rect.is_some(), "{texts:?}");
+        assert!(!has(&texts, "⚠"));
+
+        let e = year_entries(&status_model(ProgressStatus::Loading, None), now);
+        let (texts, _, _) = picker_frames(&e, 2022, &[vec![]]);
+        assert!(!has(&texts, "⟳"), "a spinner replaces ⟳ while loading: {texts:?}");
+
+        let e = year_entries(&status_model(ProgressStatus::Failed("boom".into()), None), now);
+        let (texts, _, _) = picker_frames(&e, 2022, &[vec![]]);
+        assert!(has(&texts, "⚠") && has(&texts, "⟳"), "{texts:?}");
+    }
+
+    #[test]
+    fn refresh_button_sends_refresh_set_for_the_shown_year() {
+        let mut t = model();
+        t.sets.push(status_model(ProgressStatus::Known, None).sets.remove(0));
+        let e = year_entries(&t, Utc::now());
+        let (_, _, rect) = picker_frames(&e, 2024, &[vec![]]);
+        let pos = rect.expect("⟳ painted").center();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (_, actions, _) = picker_frames(
+            &e,
+            2024,
+            &[vec![], vec![egui::Event::PointerMoved(pos)], vec![button(true)], vec![button(false)]],
+        );
+        assert!(matches!(actions.as_slice(), [Action::Send(Command::RefreshSet(2024))]), "{actions:?}");
+    }
+
     #[test]
     fn year_picker_entries_and_neighbours() {
-        let e = year_entries(&model());
+        let e = year_entries(&model(), Utc::now());
         assert_eq!(e.iter().map(|e| e.set).collect::<Vec<_>>(), vec![2025, 2024, 2023]);
         assert_eq!(e[1].short, "2024 · 1★");
         assert_eq!(e[1].long, "2024 · 1★ · 2 with solutions");
@@ -395,7 +701,7 @@ mod tests {
 
         let rows = list_view(&t, 2025, "Day", |_| None);
         assert_eq!(rows.len(), 2);
-        assert_eq!((rows[1].stars.as_str(), rows[1].label.as_str(), rows[1].locked), ("🔒", "Day 9", true));
+        assert_eq!((&rows[1].stars, rows[1].label.as_str(), rows[1].locked), (&glyphs("🔒"), "Day 9", true));
         let texts = draw(&rows, &BTreeMap::new());
         assert!(has(&texts, "Day 1: Newer Puzzle") && has(&texts, "no solution"), "{texts:?}");
         assert!(!has(&texts, "Historian"), "{texts:?}");
@@ -406,7 +712,7 @@ mod tests {
         let t = model();
         let rows = list_view(&t, 2024, "Day", |_| None);
         let d1 = &rows[0];
-        assert_eq!((d1.stars.as_str(), d1.part, d1.chip.as_str(), d1.part_solved), ("★☆", 2, "part 2", false));
+        assert_eq!((&d1.stars, d1.part, d1.chip.as_str(), d1.part_solved), (&glyphs("★☆"), 2, "part 2", false));
         assert!(matches!(&d1.body, RowBody::Single(s) if s.label == "py-two (python)"));
         let texts = draw(&rows, &BTreeMap::new());
         assert!(has(&texts, "part 2") && has(&texts, "py-two (python)"), "{texts:?}");

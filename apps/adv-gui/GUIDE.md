@@ -18,8 +18,25 @@ in the library so the headless smoke test can drive it.
     `days::default_set(tree, persisted, None)`: the persisted year if it still exists, else the newest
     year with solutions, else the newest. Changing the year calls `core.select_set` (fetches progress) and
     is persisted (`adv.year`).
-  - **One row per day** (`days::day_rows`): stars (`★☆`, `🔒` when locked), `Day 1: Title`, a part chip
-    (`part 2`, green once that part is solved), then:
+  - **Progress status** (`TreeSet.progress`, driven by the engine):
+    - Unknown stars (`None`) are never shown as zero. The combo and its entries read `2024 · ?★`, and the
+      day's stars column shows a dim `?`. A known zero stays `☆☆` (and `0★` for the year).
+    - `Loading`: a small spinner replaces the ⟳ button, dropdown entries get ` · …`, and days with unknown
+      stars show a spinner in their stars column. Cached stars stay visible during the refresh. While the
+      shown year loads, the picker calls `request_repaint_after(100 ms)`. `egui::Spinner` also repaints itself,
+      and the engine's waker repaints when the fetch lands.
+    - `Failed(msg)`: a ⚠ after the picker, with `msg` as its tooltip (and ` · ⚠` plus the tooltip on the
+      dropdown entry). Cached stars still show.
+  - **⟳ (per-year refresh)** after ▶: sends `Command::RefreshSet(year)` for the shown year. Its tooltip is
+    "Check for new challenges and refresh stars for 2024", with "updated 3 h ago" (from `TreeSet.fetched_at`,
+    `list::relative_time`) or "never updated" below it. The top-bar **⟳ Refresh** is unchanged (`Command::Refresh`).
+  - **One row per day** (`days::day_rows`): stars (`★☆`, `?`, a spinner, or `🔒` when locked; see
+    `list::stars_view`), a part chip (`part 2`, green once that part is solved), the label, then:
+    - **Read vs unread:** a downloaded day reads `Day 1: Title`. An unlocked day whose description was never
+      downloaded (`downloaded == false`) is *unread*. Its label is just `Day 1` (no title is known, and any
+      stale title is ignored), drawn italic and strong (brighter), followed by a blue `new` pill. Both have the
+      tooltip "not read yet: open it to download the description". Opening the day downloads the description, and
+      the row becomes a normal read row. Locked days are never "unread"; they stay dimmed.
     - one solution: `name (language)` and its PASS/FAIL badge inline. The row never expands.
     - no solution: `no solution`.
     - several solutions: the row is collapsible (open by default) and says `N solutions`. Its body lists
@@ -65,7 +82,7 @@ in the library so the headless smoke test can drive it.
 | [src/main.rs](src/main.rs) | `main`: `NativeOptions` (title "adv", `persist_window`), and the creation callback that stores the `egui::Context` in a `OnceLock` read by the waker, starts `AppCore::start` with `kinds` = builtin + custom, restores the theme and checks the credential store once |
 | [src/lib.rs](src/lib.rs) | `Action` ([:27](src/lib.rs:27)), `tone_color`, `badge_ui`, `shape_texts` (test helper) |
 | [src/app.rs](src/app.rs) | `AdvApp` ([:56](src/app.rs:56)) with `new`, `with_core`, `load_settings`/`save_settings` ([:447](src/app.rs:447)), `year`/`set_year`, `show` ([:530](src/app.rs:530)); `THEME_KEY`, `YEAR_KEY` and the `eframe::App` impl; `CoreStarter`; `AuthStatus`; `egui_registry`/`kind_registry`; the private `Workspace` (`handle_events` [:150](src/app.rs:150), `sync_dock` [:198](src/app.rs:198), `ui` [:223](src/app.rs:223), `apply` [:349](src/app.rs:349); `year`, `fix_year`); `Viewer` (the `TabViewer`) |
-| [src/list.rs](src/list.rs) | pure `year_entries`/`neighbours` → `YearEntry`; `year_picker_ui` ([:50](src/list.rs:50)); pure `list_view` ([:159](src/list.rs:159)) → `RowView` + `RowBody::{None, Single, Many}`, `stars_text`; `list_ui` ([:177](src/list.rs:177)) |
+| [src/list.rs](src/list.rs) | pure `year_entries(tree, now)`/`neighbours` → `YearEntry` (`short`/`long`, `loading`, `failed`, `refresh_hint`), `total_stars_text`, `relative_time`; `year_picker_ui` → `Vec<Action>` (`SelectSet`, `Send(RefreshSet)`); pure `list_view` → `RowView` (`stars: StarsView::{Glyphs, Unknown, Loading}`, `unread`) + `RowBody::{None, Single, Many}`, `stars_view`, `stars_text`; `list_ui` |
 | [src/tab.rs](src/tab.rs) | `TabState` ([:43](src/tab.rs:43), `list_part`), `SampleEditor`, `tab_ui` ([:154](src/tab.rs:154)), `samples_ui`, `output_ui` ([:404](src/tab.rs:404)), `log_ui`, `tab_title` |
 | [src/doc.rs](src/doc.rs) | `segments` (pure grouping of inlines), `doc_ui` ([:99](src/doc.rs:99)), `em_color` |
 | [src/modals.rs](src/modals.rs) | `SubmitDialog`, `ScaffoldDialog` (`request()` validation), `LoginDialog`, `DialogResult` |
@@ -124,7 +141,7 @@ in the library so the headless smoke test can drive it.
 
 ## Testing
 `cargo test -p adv-gui` (about 1 s after the build) and `cargo clippy -p adv-gui --all-targets` (clean).
-- **Unit tests (21):**
+- **Unit tests (27):**
   - badges and durations
   - submit enablement for every verdict, running, no answer and solved
   - submit outcome texts
@@ -134,6 +151,10 @@ in the library so the headless smoke test can drive it.
   - the list (`list.rs`): year entries and ◀/▶ neighbours; only the chosen year's days are drawn;
     a row shows part 2 after part 1 is solved and follows a tab override; one solution inline vs. several listed;
     stars and locked rows
+  - progress status (`list.rs`): unknown `?` vs known `☆☆`; a spinner only for unknown stars while `Loading`, with cached stars kept;
+    `?★`, ` · …` and ` · ⚠` (and the failure message) in the year entries; "updated 3 h ago" / "never updated"; `relative_time`;
+    unread rows (`Day N` without the stale title, one `new` pill painted); ⟳ vs spinner vs ⚠ painted in the picker; a simulated
+    click on the painted ⟳ (pointer move, press and release through `run_ui`) yields exactly `Send(RefreshSet(2024))`
   - doc segment grouping, plus a headless doc render
   - scaffold dialog defaults and validation, the submit and login commands
   - toast expiry, cap and dismiss
@@ -153,6 +174,8 @@ in the library so the headless smoke test can drive it.
   No window is opened and nothing touches the network.
 
 ## Known limitations / TODO
+- The spinner, the `new` pill and the ⚠ were checked headlessly only; their look depends on 6a driving real `Loading`/`Failed` states.
+- The stars column has no fixed width, so `?`, a spinner, `★☆` and `🔒` differ slightly in width. Part chips can be off by a few pixels on those rows (as before with `🔒`).
 - Not verified interactively. Everything was checked headlessly only: dragging and splitting dock tabs, modal focus,
   toast clicks, and how the ★/☆/🔒/✔/⟳/☀/🌙 glyphs look in the default fonts.
 - The dock layout is not persisted. Tabs come back from the engine's `open_tabs` in one leaf.
