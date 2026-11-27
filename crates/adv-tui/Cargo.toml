@@ -7,7 +7,9 @@ license.workspace = true
 
 [dependencies]
 adv-app.workspace = true
+adv-auth.workspace = true
 adv-core.workspace = true
+adv-protocol.workspace = true
 adv-viz.workspace = true
 adv-viz-tui.workspace = true
 adv-viz-custom = { workspace = true, features = ["tui"] }
@@ -15,3 +17,17 @@ ratatui.workspace = true
 crossterm.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
+chrono.workspace = true
+
+# Helper child process for the integration test (tests/core.rs). Not shipped.
+[[bin]]
+name = "adv-tui-fake-solution"
+path = "tests/bin/fake.rs"
+test = false
+doc = false
+bench = false
+
+[dev-dependencies]
+tempfile.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true

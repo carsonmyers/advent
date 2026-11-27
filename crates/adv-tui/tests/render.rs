@@ -1,0 +1,289 @@
+//! Render tests with ratatui's `TestBackend`: main layout, a tab with a scene + timeline bar,
+//! the help overlay, the description and runs views. No engine: scenes and logs come from an
+//! in-memory `PuzzleSession` through a fake `CoreView`.
+
+use adv_app::*;
+use adv_core::doc::{Block, Doc, Inline};
+use adv_core::provider::{PartDescription, PuzzleDescription};
+use adv_core::run::{RunOutcome, RunStatus};
+use adv_core::samples::{Sample, SampleSet, SampleSource};
+use adv_core::verdict::Verdict;
+use adv_core::{PartRef, PuzzleId, SolutionId};
+use adv_tui::app::TabSnapshot;
+use adv_tui::*;
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+struct FakeCore {
+    session: PuzzleSession,
+}
+
+impl CoreView for FakeCore {
+    fn scene(&self, part: &PartRef, key: &RunKey, frame: Option<usize>, f: &mut dyn FnMut(&Scene)) -> bool {
+        let Some(r) = self.session.run(part.part, key) else { return false };
+        match frame {
+            None => f(r.timeline.live()),
+            Some(i) => match r.timeline.scene_at(i) {
+                Some(s) => f(&s),
+                None => return false,
+            },
+        }
+        true
+    }
+    fn record(&self, part: &PartRef, key: &RunKey, f: &mut dyn FnMut(&RunRecord)) -> bool {
+        self.session.run(part.part, key).map(f).is_some()
+    }
+}
+
+fn day1() -> PuzzleId {
+    PuzzleId::aoc(2025, 1)
+}
+
+fn sol() -> SolutionId {
+    SolutionId("solutions/2025/01/fast".into())
+}
+
+fn key() -> RunKey {
+    RunKey { solution: sol(), input: InputKindKey::Sample(0) }
+}
+
+fn tree() -> TreeModel {
+    let parts = |verdict: Option<Verdict>| {
+        (1..=2)
+            .map(|p| TreePart {
+                part: day1().part(p),
+                solved: p == 1,
+                solutions: vec![TreeSolution {
+                    id: sol(),
+                    name: "fast".into(),
+                    language: Some("rust".into()),
+                    sample_verdict: verdict.clone(),
+                }],
+            })
+            .collect()
+    };
+    TreeModel {
+        sets: vec![TreeSet {
+            set: 2025,
+            label: "2025".into(),
+            puzzles: vec![
+                TreePuzzle {
+                    id: day1(),
+                    title: Some("Secret Entrance".into()),
+                    locked: false,
+                    stars: 1,
+                    parts: parts(Some(Verdict::Pass)),
+                },
+                TreePuzzle { id: PuzzleId::aoc(2025, 2), title: None, locked: true, stars: 0, parts: vec![] },
+            ],
+        }],
+    }
+}
+
+fn msg(json: &str) -> adv_protocol::Message {
+    serde_json::from_str(json).unwrap()
+}
+
+fn session() -> PuzzleSession {
+    let mut rec = RunRecord::new(key(), adv_viz::KindRegistry::builtin());
+    rec.timeline.push(&msg(r#"{"$adv":"view","id":"acc","kind":"text","title":"Accumulator"}"#));
+    for (i, v) in [1, 3, 6].iter().enumerate() {
+        rec.timeline.push(&msg(&format!(r#"{{"$adv":"snapshot","id":"acc","data":{{"text":"total={v}"}}}}"#)));
+        rec.timeline.push(&msg(&format!(r#"{{"$adv":"frame","label":"step {i}"}}"#)));
+    }
+    rec.running = false;
+    rec.verdict = Some(Verdict::Pass);
+    rec.outcome = Some(RunOutcome {
+        status: RunStatus::Exited { code: Some(0) },
+        answer: Some("6".into()),
+        duration: Duration::from_millis(12),
+    });
+    rec.build_log.push("Compiling fast".into());
+    rec.log.push(LogLine::Stdout("plain output line".into()));
+    rec.log.push(LogLine::Stderr("fake stderr line".into()));
+    let doc = Doc {
+        blocks: vec![
+            Block::Heading { level: 2, inlines: vec![Inline::Text { text: "--- Day 1: Secret Entrance ---".into() }] },
+            Block::Para {
+                inlines: vec![
+                    Inline::Text { text: "Sum the numbers; the example gives ".into() },
+                    Inline::CodeEm { text: "6".into() },
+                    Inline::Text { text: ".".into() },
+                ],
+            },
+        ],
+    };
+    PuzzleSession {
+        id: day1(),
+        description: Some(PuzzleDescription {
+            id: day1(),
+            title: "Secret Entrance".into(),
+            parts: vec![PartDescription { part: 1, doc, answer: None }],
+            samples: SampleSet::default(),
+            fetched_at: chrono::Utc::now(),
+        }),
+        samples: SampleSet {
+            part1: vec![Sample {
+                input: "1\n2\n3\n".into(),
+                expected: Some("6".into()),
+                source: SampleSource::Extracted,
+            }],
+            part2: vec![],
+        },
+        input_shape: None,
+        has_real_input: false,
+        selected: BTreeMap::from([(1, sol())]),
+        runs: BTreeMap::from([((1, key()), rec)]),
+        last_error: None,
+    }
+}
+
+/// An app with the fake tree and day 1 open (snapshot from `session()`).
+fn setup() -> (App, FakeCore) {
+    let core = FakeCore { session: session() };
+    let mut app = App::new(adv_viz_tui::TuiRegistry::builtin(), 2);
+    app.set_tree(tree());
+    app.open_puzzle(day1());
+    app.take_effects();
+    let tab = app.tab_mut().unwrap();
+    tab.snap = TabSnapshot::from_session(&core.session);
+    tab.sync_shown();
+    (app, core)
+}
+
+fn render(app: &mut App, core: &FakeCore, w: u16, h: u16) -> String {
+    let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+    term.draw(|f| draw(f, app, core)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            out.push_str(buf[(x, y)].symbol());
+        }
+        out.push('\n');
+    }
+    out
+}
+
+#[test]
+fn main_layout_tree_tabs_and_status() {
+    let (mut app, core) = setup();
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("Advent of Code"), "{screen}");
+    assert!(screen.contains("▾ 2025"), "{screen}");
+    assert!(screen.contains("01 ★☆ Secret Entrance"), "{screen}");
+    assert!(screen.contains("02 locked"), "{screen}");
+    assert!(screen.contains("part 1 ★"), "{screen}");
+    assert!(screen.contains("✓ fast · rust"), "{screen}");
+    // Tab bar + view bar.
+    assert!(screen.contains("2025 01 Secret Entrance"), "{screen}");
+    assert!(screen.contains("1 Description"), "{screen}");
+    assert!(screen.contains("4 Runs"), "{screen}");
+    // Status line hints.
+    assert!(screen.lines().last().unwrap().contains("? help"), "{screen}");
+    // Hits were recorded for mouse handling.
+    assert_eq!(app.hits.tabs.len(), 1);
+    assert_eq!(app.hits.views.len(), 4);
+}
+
+#[test]
+fn output_tab_shows_scene_status_and_timeline() {
+    let (mut app, core) = setup();
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("part 1/1"), "{screen}");
+    assert!(screen.contains("fast (rust)"), "{screen}");
+    assert!(screen.contains("sample 1"), "{screen}");
+    assert!(screen.contains("✓ PASS"), "{screen}");
+    assert!(screen.contains("answer 6"), "{screen}");
+    assert!(screen.contains("12ms"), "{screen}");
+    assert!(screen.contains("Accumulator · text"), "{screen}");
+    assert!(screen.contains("total=6"), "following: the live (final) scene: {screen}");
+    assert!(screen.contains("3/3"), "timeline counter: {screen}");
+    assert!(screen.contains("step 2"), "frame label: {screen}");
+    assert_eq!(app.tab().unwrap().view_ids, vec!["acc".to_string()]);
+    // Scrub back two frames: the scene and the counter follow.
+    app.focus = Focus::Pane;
+    update(&mut app, Action::Scrub(-2));
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("total=1"), "{screen}");
+    assert!(screen.contains("1/3"), "{screen}");
+    assert!(screen.contains("step 0"), "{screen}");
+}
+
+#[test]
+fn help_overlay() {
+    let (mut app, core) = setup();
+    update(&mut app, Action::Help);
+    let screen = render(&mut app, &core, 120, 40);
+    assert!(screen.contains(" Keys "), "{screen}");
+    assert!(screen.contains("submit the latest real answer"), "{screen}");
+    assert!(screen.contains("Ctrl-← / Ctrl-→"), "{screen}");
+}
+
+#[test]
+fn description_log_and_runs_views() {
+    let (mut app, core) = setup();
+    update(&mut app, Action::SetView(View::Description));
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("--- Day 1: Secret Entrance ---"), "{screen}");
+    assert!(screen.contains("the example gives 6."), "{screen}");
+    assert!(screen.contains("Part 2 is locked"), "{screen}");
+
+    update(&mut app, Action::SetView(View::Log));
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("build │ Compiling fast"), "{screen}");
+    assert!(screen.contains("plain output line"), "{screen}");
+    assert!(screen.contains("fake stderr line"), "{screen}");
+
+    update(&mut app, Action::SetView(View::Runs));
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("extracted"), "{screen}");
+    assert!(screen.contains("✓ PASS"), "{screen}");
+    assert!(screen.contains("not fetched"), "{screen}");
+    assert!(screen.contains("nothing submitted yet"), "{screen}");
+    assert!(screen.contains("12ms"), "{screen}");
+}
+
+#[test]
+fn modals_render() {
+    let (mut app, core) = setup();
+    let mut real =
+        RunRecord::new(RunKey { solution: sol(), input: InputKindKey::Real }, adv_viz::KindRegistry::builtin());
+    real.running = false;
+    real.verdict = Some(Verdict::Unknown);
+    real.outcome = Some(RunOutcome {
+        status: RunStatus::Exited { code: Some(0) },
+        answer: Some("1234".into()),
+        duration: Duration::from_millis(3),
+    });
+    let mut s = session();
+    s.runs.insert((1, real.key.clone()), real);
+    app.tab_mut().unwrap().snap = TabSnapshot::from_session(&s);
+    update(&mut app, Action::Submit);
+    let screen = render(&mut app, &core, 100, 30);
+    assert!(screen.contains("Submit answer"), "{screen}");
+    assert!(screen.contains("Answer: 1234"), "{screen}");
+    assert!(screen.contains("aoc/2025/01 part 1"), "{screen}");
+    // Login modal masks the token.
+    update(&mut app, Action::ModalKey(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc)));
+    update(&mut app, Action::Core(Event::AuthRequired));
+    for c in "secret".chars() {
+        update(&mut app, Action::Key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Char(c))));
+    }
+    let screen = render(&mut app, &core, 100, 40);
+    assert!(screen.contains("••••••"), "{screen}");
+    assert!(!screen.contains("secret"), "{screen}");
+}
+
+#[test]
+fn tiny_terminal_does_not_panic() {
+    let (mut app, core) = setup();
+    for (w, h) in [(1, 1), (10, 3), (30, 5), (200, 2)] {
+        render(&mut app, &core, w, h);
+        update(&mut app, Action::Help);
+        render(&mut app, &core, w, h);
+        app.modal = None;
+    }
+}
