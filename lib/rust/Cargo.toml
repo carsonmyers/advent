@@ -1,0 +1,11 @@
+[package]
+name = "adv-user"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Your personal utility library, shared by every Rust solution in this project"
+
+# Its own workspace, so it builds standalone and never joins the adv workspace.
+[workspace]
+
+[dependencies]

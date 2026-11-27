@@ -1,15 +1,56 @@
 //! # adv-sdk
 //!
-//! Rust SDK for adv puzzle solutions. **Skeleton (wave 0); WP 1f.**
+//! Rust SDK for adv puzzle solutions.
 //!
-//! * Protocol layer: argument parsing (`adv_protocol::Invocation`), stdin input, a `Ctx` with
-//!   `log` / `progress` / `value` / view handles (`grid`, `array`, `map`, `tree`, `graph`, `code`,
-//!   `memory`, `series`, `text`, `custom`) / `frame`, and `run(part1, part2)`.
+//! * Protocol layer: [`run`] parses the invocation (`adv_protocol::Invocation`), reads stdin, and
+//!   calls `part1`/`part2` with an [`Input`] and a [`Ctx`]. `Ctx` provides `log` / `progress` /
+//!   `value`, view handles (`grid`, `array`, `map`, `tree`, `graph`, `code`, `memory`, `series`,
+//!   `text`, `custom`), `layout` and `frame`, all gated on the verbosity.
 //! * [`kit`]: input shaping, data structures and algorithms — API defined by `sdk/spec/KIT.md`,
 //!   behavior pinned by `sdk/spec/kit/*.json` conformance cases.
+//!
+//! ```no_run
+//! use adv_sdk::{run, Ctx, Input, kit::*};
+//!
+//! fn part1(inp: &Input, ctx: &mut Ctx) -> usize {
+//!     let mut g = inp.grid();
+//!     g.show(ctx, "map");
+//!     let start = g.find(&'S').unwrap();
+//!     let r = bfs_viz(start, |&p| g.neighbors4(p).filter(|&q| g[q] != '#'), |_| false, (&*ctx, "map"));
+//!     r.dist.len()
+//! }
+//!
+//! fn part2(inp: &Input, _ctx: &mut Ctx) -> i64 {
+//!     inp.ints().iter().sum()
+//! }
+//!
+//! fn main() {
+//!     run(part1, part2);
+//! }
+//! ```
 
 pub use adv_protocol as protocol;
 
-pub mod kit {
-    //! Puzzle utility kit. **WP 1f.**
+mod ctx;
+mod emit;
+mod input;
+pub mod kit;
+mod run;
+mod shadow;
+mod views;
+
+pub use adv_protocol::{LayoutNode, LogLevel};
+pub use ctx::{layout, Ctx};
+pub use emit::Emitter;
+pub use input::Input;
+pub use run::{exit, run, run_with, STACK_SIZE};
+pub use views::{ArrayView, CodeView, CustomView, GraphView, GridView, MapView, MemoryView, SeriesView, TextView, TreeView};
+
+/// Everything a solution usually needs: `use adv_sdk::prelude::*;`.
+pub mod prelude {
+    pub use crate::kit::*;
+    pub use crate::{layout, run, Ctx, Input};
 }
+
+#[cfg(test)]
+mod tests;
