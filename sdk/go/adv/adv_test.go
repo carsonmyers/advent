@@ -60,9 +60,9 @@ func TestFlagsWinOverEnvAndLastWins(t *testing.T) {
 }
 
 func TestInvocationErrors(t *testing.T) {
-	_, err := ParseInvocation([]string{"--day", "1"}, noEnv)
-	if err == nil || err.Error() != "missing required option --year" {
-		t.Fatalf("%v", err)
+	manual, err := ParseInvocation([]string{"--part", "2"}, noEnv)
+	if err != nil || manual.Year != 0 || manual.Day != 0 || manual.Part != 2 {
+		t.Fatalf("manual run: %+v %v", manual, err)
 	}
 	_, err = ParseInvocation([]string{"--year", "x", "--day", "1"}, noEnv)
 	var ie *InvocationError
@@ -376,8 +376,8 @@ func TestErrorsAndMissingParts(t *testing.T) {
 	if code != 1 || !strings.Contains(out, `{"$adv":"error","msg":"bad input"}`) {
 		t.Fatalf("%d %q", code, out)
 	}
-	_, errOut, code := runCapture(t, []string{"--day", "1"}, "", sumInts, nil)
-	if code != 2 || !strings.Contains(errOut, "missing required option --year") {
+	_, errOut, code := runCapture(t, []string{"--year", "x"}, "", sumInts, nil)
+	if code != 2 || !strings.Contains(errOut, "--year") {
 		t.Fatalf("%d %q", code, errOut)
 	}
 }

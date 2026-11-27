@@ -68,7 +68,7 @@ as `go run . --event aoc --year 2025 --day 3 --part 1 --verbosity 2 --format ndj
 
 ## Data flow & concurrency model
 1. `Run` calls `RunWith(os.Args[1:], os.LookupEnv, stdin, stdout, stderr, …)` ([adv/run.go:37](adv/run.go#L37)).
-   - `ParseInvocation` ([adv/invocation.go:71](adv/invocation.go#L71)) uses the Rust rules: `--f v` or `--f=v`, last one wins, a trailing `--f` with no value counts as absent, unknown flags are ignored, `ADV_F` is the fallback, and `--year`/`--day` are required.
+   - `ParseInvocation` ([adv/invocation.go:71](adv/invocation.go#L71)) uses the Rust rules: `--f v` or `--f=v`, last one wins, a trailing `--f` with no value counts as absent, unknown flags are ignored, `ADV_F` is the fallback, and `--year`/`--day` default to 0 (unknown) for manual runs.
    - Bad arguments print `adv: …` to stderr and exit 2.
 2. `NewCtx` wraps stdout in a 64 KiB `bufio.Writer`. In ndjson mode, `hello` is sent first. Stdin is read fully, the part function runs, then dirty views and any pending progress are flushed, and finally comes `answer` (`fmt.Sprint(result)`) or plain `answer\n`. The deferred `Flush` always runs.
 3. **Errors:** a panic, a returned non-nil `error`, a `nil` result or a missing part produces an `error` message (in plain mode, `error: …` on stderr) and exit 1. Panics also print their stack to stderr.
@@ -118,7 +118,7 @@ as `go run . --event aoc --year 2025 --day 3 --part 1 --verbosity 2 --format ndj
 - The demo runs by hand: `printf '1 2 3\n10 -4\n' | go run ./examples/demo --year 2025 --day 1 --format ndjson --verbosity 2`.
 
 ## Known limitations / TODO
-- **`--year`/`--day` are required, as in `invocation.rs`.** Running a solution by hand without them exits 2 with `adv: missing required option --year`. The fix is to pass them or set `ADV_YEAR`/`ADV_DAY`.
+- **`--year`/`--day` default to 0**, as in `invocation.rs`, so `go run . < input.txt` works by hand. The companion always passes them.
 - **Answers use `fmt.Sprint`**, so floats print in `%v` form (`1e+06`). Return an int or a formatted string.
 - **Output from `fmt.Println` in a solution** bypasses the SDK buffer. In ndjson mode it can interleave out of order with SDK messages. It cannot replace the answer, because the explicit `answer` message wins. Prefer `ctx.Log`.
 - **The v2 decoration tracker is generic** and does not adjust indices on structural ops: highlights on an array do not shift after `Insert`/`Remove`, and `Resize` keeps out-of-range grid highlights. Styles are re-sent in order of last use. The renderer's handling of overlapping styles decides what is drawn.

@@ -5,14 +5,15 @@
 //! | flag          | env              | default  | meaning                                   |
 //! |---------------|------------------|----------|-------------------------------------------|
 //! | `--event`     | `ADV_EVENT`      | `aoc`    | event/provider id                         |
-//! | `--year`      | `ADV_YEAR`       | required | puzzle set (AoC: year)                    |
-//! | `--day`       | `ADV_DAY`        | required | puzzle within the set (AoC: day)          |
+//! | `--year`      | `ADV_YEAR`       | `0`      | puzzle set (AoC: year)                    |
+//! | `--day`       | `ADV_DAY`        | `0`      | puzzle within the set (AoC: day)          |
 //! | `--part`      | `ADV_PART`       | `1`      | part number                               |
 //! | `--verbosity` | `ADV_VERBOSITY`  | `0`      | 0 answer · 1 +logs · 2 +frame snapshots · 3 +all patches |
 //! | `--format`    | `ADV_FORMAT`     | `plain`  | `plain` (answer only on stdout) or `ndjson` |
 //! | `--input`     | `ADV_INPUT`      | `real`   | `sample` or `real` (informational)        |
 //!
-//! Flags take precedence over env vars. Unknown flags are ignored (forward compatibility).
+//! `0` for year/day means "unknown" (manual runs such as `prog < input.txt`); the companion
+//! always passes them. Flags take precedence over env vars. Unknown flags are ignored (forward compatibility).
 //! The puzzle input is always supplied on stdin.
 
 use std::fmt;
@@ -135,8 +136,14 @@ impl Invocation {
         fn num<T: std::str::FromStr>(flag: &'static str, v: String) -> Result<T, InvocationError> {
             v.trim().parse().map_err(|_| InvocationError::Invalid { flag, value: v })
         }
-        let year = num("year", get("year").ok_or(InvocationError::Missing("year"))?)?;
-        let day = num("day", get("day").ok_or(InvocationError::Missing("day"))?)?;
+        let year = match get("year") {
+            Some(v) => num("year", v)?,
+            None => 0,
+        };
+        let day = match get("day") {
+            Some(v) => num("day", v)?,
+            None => 0,
+        };
         let part = match get("part") {
             Some(v) => num("part", v)?,
             None => 1,
@@ -187,7 +194,8 @@ mod tests {
 
     #[test]
     fn errors() {
-        assert_eq!(Invocation::parse(["--day", "1"], |_| None), Err(InvocationError::Missing("year")));
+        let manual = Invocation::parse(["--part", "2"], |_| None).unwrap();
+        assert_eq!((manual.year, manual.day, manual.part), (0, 0, 2));
         assert!(matches!(
             Invocation::parse(["--year", "x", "--day", "1"], |_| None),
             Err(InvocationError::Invalid { flag: "year", .. })

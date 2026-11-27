@@ -328,7 +328,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 1c auth | merged | 23 tests; keyring 4.2 default features; BaseDirs config dir |
 | 1d provider | merged | 34 tests; process-wide throttle; invented-HTML fixtures |
 | 1e viz | merged | 28 tests; interned u32 grid cells; segment keyframes |
-| 1f rust-sdk | todo | |
+| 1f rust-sdk | merged | 92/92 conformance; 256 MiB stack thread; unique bin names |
 | 1g go-sdk | merged | 92/92 conformance; `go run .` template |
 | 2a cli | in progress | |
 | 2b app-core | in progress | |

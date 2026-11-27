@@ -66,7 +66,7 @@ func (e *InvocationError) Error() string {
 // ParseInvocation parses process args (without argv[0]) with env fallback, following
 // invocation.rs exactly: --flag value and --flag=value are accepted, the last occurrence wins,
 // a trailing "--flag" with no value counts as absent, unknown flags are ignored, and ADV_<FLAG>
-// env vars fill in missing flags. --year and --day are required; --event defaults to "aoc",
+// env vars fill in missing flags. --year and --day default to 0 (unknown, for manual runs); --event defaults to "aoc",
 // --part to 1, --verbosity to 0, --format to plain and --input to real.
 func ParseInvocation(args []string, env func(string) (string, bool)) (Invocation, error) {
 	get := func(flag string) (string, bool) {
@@ -110,10 +110,10 @@ func ParseInvocation(args []string, env func(string) (string, bool)) (Invocation
 	}
 	var inv Invocation
 	var err error
-	if inv.Year, err = num("year", 32, 0, true); err != nil {
+	if inv.Year, err = num("year", 32, 0, false); err != nil {
 		return inv, err
 	}
-	if inv.Day, err = num("day", 32, 0, true); err != nil {
+	if inv.Day, err = num("day", 32, 0, false); err != nil {
 		return inv, err
 	}
 	if inv.Part, err = num("part", 8, 1, false); err != nil {

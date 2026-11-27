@@ -18,7 +18,7 @@ SDK (`adv-sdk`) uses it directly, and the other SDKs reimplement it from this do
 ```
 <run command> --event aoc --year 2025 --day 3 --part 1 --verbosity 2 --format ndjson --input sample
 ```
-- The same values are also set as `ADV_EVENT`, `ADV_YEAR`, `ADV_DAY`, `ADV_PART`, `ADV_VERBOSITY`, `ADV_FORMAT` and `ADV_INPUT`. Flags win over env vars, and unknown flags must be ignored.
+- The same values are also set as `ADV_EVENT`, `ADV_YEAR`, `ADV_DAY`, `ADV_PART`, `ADV_VERBOSITY`, `ADV_FORMAT` and `ADV_INPUT`. Flags win over env vars, and unknown flags must be ignored. `--year`/`--day` default to `0` (unknown) so a solution can be run by hand (`prog < input.txt`); the companion always passes them.
 - **The puzzle input is on stdin.** The companion always uses `--format ndjson`. When a human runs a solution by hand, the defaults are `plain` and verbosity 0, so the solution just prints its answer.
 
 ### Output
