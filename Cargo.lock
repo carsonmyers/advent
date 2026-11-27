@@ -163,6 +163,7 @@ dependencies = [
  "adv-viz",
  "adv-watch",
  "anyhow",
+ "async-trait",
  "chrono",
  "tempfile",
  "thiserror 2.0.21",
