@@ -1,13 +1,42 @@
-//! CLI verbs. **Skeleton (wave 0); WP 2a owns everything under `apps/adv/src/cli/` and
-//! `apps/adv/tests/`.** `main.rs` only dispatches: no verb → TUI, verb → [`run`].
+//! CLI verbs. WP 2a owns everything under `apps/adv/src/cli/` and `apps/adv/tests/`.
+//! `main.rs` only dispatches: no verb → TUI, verb → [`run`].
+//!
+//! Each verb lives in its own module (`check`, `solve`, `challenge`, ...). Shared plumbing lives
+//! here: [`Ctx`] (runtime, project, registry, state, provider), error printing and exit codes.
+//! Pure formatting lives in `render`, `output`, `list` and `progress` and is unit-tested there.
 
+mod auth;
+mod challenge;
+mod check;
+mod fetch;
+mod init;
+mod list;
+mod new;
+mod output;
+mod progress;
+mod render;
+mod solve;
+mod style;
+mod target;
+
+use adv_core::cursor::CursorContext;
+use adv_core::provider::{Provider, ProviderError};
+use adv_core::state::State;
+use adv_core::{Project, Registry};
+use adv_provider::aoc::{AocProvider, TokenFn};
 use clap::{Args, Parser, Subcommand};
+use std::io::IsTerminal;
+use std::sync::Arc;
+use style::{Tone, paint};
 
 #[derive(Debug, Parser)]
 #[command(name = "adv", version, about = "Puzzle-solving companion (Advent of Code). Run without a verb for the TUI.")]
 pub struct Cli {
     #[command(flatten)]
     pub target: TargetArgs,
+    /// Disable colored output (also: a non-empty NO_COLOR env var, or stdout not a terminal).
+    #[arg(long, global = true)]
+    pub no_color: bool,
     #[command(subcommand)]
     pub command: Option<Verb>,
 }
@@ -53,7 +82,12 @@ pub enum Verb {
         sample: bool,
     },
     /// Submit an answer (default: the last real-run answer).
-    Submit { answer: Option<String> },
+    Submit {
+        answer: Option<String>,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
     /// List discovered solutions as a tree.
     List,
     /// Show stars for a year.
@@ -91,8 +125,206 @@ pub enum AuthAction {
     Logout,
 }
 
-/// Execute a verb. **WP 2a.**
+/// A silent, non-zero exit (the reason was already printed).
+#[derive(Debug)]
+pub struct Exit(pub i32);
+
+impl std::fmt::Display for Exit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "exit code {}", self.0)
+    }
+}
+impl std::error::Error for Exit {}
+
+/// Env var that makes the CLI never send a session token (no AoC request is ever made; cached
+/// data still works). Used by the e2e tests; handy when working offline.
+pub const OFFLINE_ENV: &str = "ADV_OFFLINE";
+
+/// Execute a verb. Never returns an `Err` to `main`: errors are printed here (with hints) and the
+/// process exits with code 1; verb-specific failures (e.g. a failing sample) exit with their own
+/// code.
 pub fn run(cli: Cli) -> anyhow::Result<()> {
-    let _ = cli;
-    anyhow::bail!("not implemented yet (WP 2a)")
+    style::init(cli.no_color);
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into()))
+        .with_writer(std::io::stderr)
+        .try_init();
+    match dispatch(cli) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            if let Some(Exit(code)) = e.downcast_ref::<Exit>() {
+                std::process::exit(*code);
+            }
+            print_error(&e);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn dispatch(cli: Cli) -> anyhow::Result<()> {
+    let Some(verb) = cli.command else {
+        anyhow::bail!("no verb given");
+    };
+    match verb {
+        Verb::Init => init::run(),
+        Verb::Auth { action } => auth::run(action),
+        verb => {
+            let mut ctx = Ctx::load(cli.target)?;
+            match verb {
+                Verb::Check { watch } => check::run(&mut ctx, watch),
+                Verb::Solve { submit } => solve::run(&mut ctx, submit),
+                Verb::Submit { answer, yes } => solve::submit_verb(&mut ctx, answer, yes),
+                Verb::Challenge { sample } => challenge::run(&mut ctx, sample),
+                Verb::List => list::run(&ctx),
+                Verb::Progress => progress::run(&mut ctx),
+                Verb::New { template, name } => new::run(&mut ctx, template, name).map(|_| ()),
+                Verb::Fetch => fetch::run(&mut ctx),
+                Verb::Init | Verb::Auth { .. } => unreachable!(),
+            }
+        }
+    }
+}
+
+/// Print an error with its cause chain and a hint for well-known failures.
+fn print_error(e: &anyhow::Error) {
+    eprintln!("{} {e}", paint(Tone::Bad, "error:"));
+    for cause in e.chain().skip(1) {
+        eprintln!("  {} {cause}", paint(Tone::Dim, "caused by:"));
+    }
+    if let Some(hint) = hint_for(e) {
+        eprintln!("{} {hint}", paint(Tone::Info, "hint:"));
+    }
+}
+
+/// A hint for errors the user can fix with a command.
+pub fn hint_for(e: &anyhow::Error) -> Option<String> {
+    for cause in e.chain() {
+        if let Some(p) = cause.downcast_ref::<ProviderError>() {
+            return provider_hint(p);
+        }
+        if let Some(adv_core::config::ProjectError::NotFound(_)) = cause.downcast_ref() {
+            return Some("run `adv init` in your puzzle folder to create a project".into());
+        }
+    }
+    None
+}
+
+pub fn provider_hint(p: &ProviderError) -> Option<String> {
+    match p {
+        ProviderError::NotAuthenticated | ProviderError::SessionExpired => {
+            Some(if std::env::var_os(OFFLINE_ENV).is_some_and(|v| !v.is_empty()) {
+                format!("{OFFLINE_ENV} is set, so adv works from the cache only")
+            } else {
+                "run `adv auth login` to store your adventofcode.com session cookie".into()
+            })
+        }
+        ProviderError::Locked(at) => Some(format!(
+            "it unlocks at {} (your local time)",
+            at.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M")
+        )),
+        ProviderError::Network(_) => Some("check your connection; cached data is used when available".into()),
+        _ => None,
+    }
+}
+
+/// Stdin and stdout are both terminals, so prompts are possible.
+pub fn interactive() -> bool {
+    std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
+}
+
+/// Make the AoC provider for a config; the token is read from `adv_auth::DefaultStore` on every
+/// request (so a re-login takes effect at once), or never when [`OFFLINE_ENV`] is set.
+pub fn make_provider(config: adv_core::config::AocConfig, cache_dir: std::path::PathBuf) -> Arc<AocProvider> {
+    let token: TokenFn = Arc::new(|| {
+        if std::env::var_os(OFFLINE_ENV).is_some_and(|v| !v.is_empty()) {
+            return None;
+        }
+        use adv_auth::CredentialStore;
+        match adv_auth::DefaultStore::default().load("aoc") {
+            Ok(c) => c.map(|c| c.token),
+            Err(e) => {
+                tracing::debug!(error = %e, "loading the aoc session failed");
+                None
+            }
+        }
+    });
+    Arc::new(AocProvider::new(config, cache_dir, token))
+}
+
+/// Everything a puzzle verb needs.
+pub struct Ctx {
+    pub rt: tokio::runtime::Runtime,
+    pub project: Project,
+    pub registry: Registry,
+    pub state: State,
+    pub provider: Arc<AocProvider>,
+    pub target: TargetArgs,
+}
+
+impl Ctx {
+    pub fn load(target: TargetArgs) -> anyhow::Result<Self> {
+        let cwd = std::env::current_dir()?;
+        let project = Project::find(&cwd)?;
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        let registry = Registry::discover(&project.root, &project.solution_roots());
+        let state = State::load(&project.state_path())?;
+        let provider = make_provider(project.config.aoc.clone(), project.cache_dir());
+        Ok(Self { rt, project, registry, state, provider, target })
+    }
+
+    pub fn cursor_ctx(&self) -> CursorContext {
+        CursorContext {
+            today: self.provider.current(chrono::Utc::now()),
+            puzzles_in_set: adv_provider::aoc::days_in_year,
+            parts_per_puzzle: 2,
+        }
+    }
+
+    pub fn save_state(&self) -> anyhow::Result<()> {
+        self.state.save(&self.project.state_path())?;
+        Ok(())
+    }
+
+    pub fn rediscover(&mut self) {
+        self.registry = Registry::discover(&self.project.root, &self.project.solution_roots());
+    }
+
+    /// Explicitly requested `-v` count wins over a configured verbosity when higher.
+    pub fn verbosity(&self, configured: u8) -> u8 {
+        configured.max(self.target.verbose).min(3)
+    }
+}
+
+/// "2025 day 3 part 1"
+pub fn part_label(part: &adv_core::PartRef) -> String {
+    format!("{} day {} part {}", part.puzzle.set, part.puzzle.puzzle, part.part)
+}
+
+/// "2025 day 3"
+pub fn puzzle_label(id: &adv_core::PuzzleId) -> String {
+    format!("{} day {}", id.set, id.puzzle)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hints() {
+        let e = anyhow::Error::from(ProviderError::NotAuthenticated).context("fetching input");
+        assert!(hint_for(&e).is_some());
+        let e = anyhow::Error::from(adv_core::config::ProjectError::NotFound(".".into()));
+        assert!(hint_for(&e).unwrap().contains("adv init"));
+        assert!(hint_for(&anyhow::anyhow!("x")).is_none());
+    }
+
+    #[test]
+    fn cli_parses() {
+        let c = Cli::try_parse_from(["adv", "check", "-y", "2015", "-d", "1", "-vv", "--no-color"]).unwrap();
+        assert_eq!(c.target.year, Some(2015));
+        assert_eq!(c.target.verbose, 2);
+        assert!(c.no_color);
+        let c = Cli::try_parse_from(["adv", "submit", "123", "--yes"]).unwrap();
+        assert!(matches!(c.command, Some(Verb::Submit { yes: true, .. })));
+    }
 }

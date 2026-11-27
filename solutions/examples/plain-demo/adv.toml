@@ -1,0 +1,17 @@
+# Example zero-SDK solution used by apps/adv/tests/e2e.rs: it ignores the protocol flags and just
+# prints the answer, which adv takes as the last non-empty stdout line.
+name = "plain-demo"
+language = "python"
+description = "No SDK: print(sum of ints) for part 1, the number of non-empty lines for part 2"
+
+[run]
+command = ["python", "main.py"]
+
+[watch]
+include = ["**/*.py"]
+
+[[solves]]
+event = "aoc"
+year = 2015
+day = 1
+parts = [1, 2]

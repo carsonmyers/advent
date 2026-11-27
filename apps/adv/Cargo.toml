@@ -9,20 +9,35 @@ license.workspace = true
 name = "adv"
 path = "src/main.rs"
 
+# Zero-SDK helper "solution" for the e2e tests (tests/e2e.rs finds it through
+# CARGO_BIN_EXE_adv-e2e-echo). `cargo test -p adv` builds it automatically. Not part of the product.
+[[bin]]
+name = "adv-e2e-echo"
+path = "tests/bin/echo.rs"
+test = false
+doc = false
+bench = false
+
 [dependencies]
 adv-core.workspace = true
 adv-protocol.workspace = true
 adv-provider.workspace = true
 adv-auth.workspace = true
 adv-watch.workspace = true
+adv-viz.workspace = true
 adv-tui.workspace = true
 clap.workspace = true
 inquire.workspace = true
 anyhow.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 chrono.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+crossterm.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+async-trait.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
