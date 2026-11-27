@@ -40,9 +40,11 @@ events each tick; the waker is optional.
 ### Reading
 * `tree()` clones the tree (a few hundred small nodes). Sets are **newest first**. Each set lists
   every puzzle `1..=puzzles_in_set` (locked ones have `locked = true`) plus any puzzle a solution
-  claims. Every puzzle lists parts `1..=parts_per_puzzle`. Parts without solutions have empty
-  `solutions`. `stars` is the higher of the provider's progress and the number of parts known solved
-  locally. `sample_verdict` is the **worst** verdict over the latest sample runs of that solution
+  claims. Every puzzle lists parts `1..=parts_per_puzzle`.  solutions. Parts without solutions have empty
+  `solutions`. `stars` is `None` while the set has no progress data (see "Progress" below), otherwise
+  the higher of the provider's progress and the number of parts known solved locally. `downloaded`
+  says whether the description is cached ("read"); `TreeSet.progress` / `fetched_at` describe the
+  set's progress data. `sample_verdict` is the **worst** verdict over the latest sample runs of that solution
   (Fail > KnownWrong > NoAnswer > Unknown > Pass).
 * `with_session(id, f)` locks one session; run tasks wait for that lock, so do not do slow work in
   `f`.
@@ -55,12 +57,12 @@ events each tick; the waker is optional.
 ### Events
 | event | meaning |
 |---|---|
-| `TreeChanged` | `tree()` changed (discovery, progress, titles, a badge, solved parts) |
+| `TreeChanged` | `tree()` changed: discovery, progress data **and every `ProgressStatus` transition** (Unknown/Known → Loading → Known/Failed), titles, `downloaded`, a badge, solved parts |
 | `SessionChanged(id)` | something in that session changed: description, samples, selection, `last_error`, run output. Also sent after `Close(id)` (the session is then gone) |
 | `Run { part, key, event }` | lifecycle of a run: `Started`, `BuildFinished`, `Spawned`, `Truncated`, `Finished`. The state is already applied. **Output events are not forwarded**: `Line`, `Stderr` and `BuildOutput` are folded into the record, and a `SessionChanged` is emitted at most every 30 ms while output keeps arriving (plus once when it stops). A queued input of a cancelled batch gets a synthetic `Finished(Cancelled)` |
 | `Submitted` | the provider answered; the state is already recorded |
 | `Scaffolded { dir }` | a new solution was created; the tree is rediscovered right away |
-| `AuthRequired` | the provider said not logged in / session expired. Emitted **once per occurrence**: not again until a `Login` succeeds or an authenticated call (submit, fetch) succeeds |
+| `AuthRequired` | the provider said not logged in / session expired, or a progress fetch was wanted (startup, `select_set`, `RefreshSet`) but there is no token. Emitted **once per occurrence**: not again until a `Login` succeeds or an authenticated call (submit, fetch, progress) succeeds |
 | `LoggedIn { user }` | `Login` validated and saved the token |
 | `Notice` / `Error` | user-facing messages (`Locked` provider errors and "nothing to run" are notices) |
 
@@ -77,8 +79,9 @@ events each tick; the waker is optional.
 | `PickSolution { part, solution }` | updates the selection and `state.last_solution`, re-runs the samples |
 | `SetSample` / `RemoveSample` | edits `.adv/puzzles/<event>/<set>/<dd>/samples.toml`. When that part has no user samples yet, it is first seeded from the session's merged samples, so extracted ones are kept. Set samples get `source = user`. Then the session samples are re-merged and re-run. Removing the last user sample of a part falls back to the extracted ones (`SampleSet::merged` rules) |
 | `Scaffold(req)` | `adv_core::scaffold::scaffold`, `Scaffolded`, immediate rediscovery |
-| `Login { token }` | `adv_auth::login_with_token` (keyring; if the keyring is unavailable, the default token file), then progress and missing descriptions are reloaded |
-| `Refresh` | rediscovery + forced progress re-fetch for the open sets |
+| `Login { token }` | `adv_auth::login_with_token` (keyring; if the keyring is unavailable, the default token file), then forced progress of the open sets, the startup fetches that needed a token (missing sets, the daily check) and missing descriptions |
+| `Refresh` | rediscovery + forced progress re-fetch (`refresh_progress`) for the sets of open puzzles |
+| `RefreshSet(set)` | manual per-set refresh: `Loading` at once (cached stars stay visible), a forced `refresh_progress` at the front of the fetch queue, then `Known` (new `fetched_at`) or `Failed(msg)`. The rebuild re-derives the set list (`provider.sets(now)`) and `locked` (`is_unlocked(now)`), so newly released puzzles appear. Offline: a `Notice`, nothing fetched |
 
 A new run in the same `(part, RunKey)` slot cancels the batch that owned the slot. Because a batch
 is cancelled as a whole, re-running sample 0 alone while all samples are running also cancels the
@@ -104,15 +107,56 @@ queued ones (they end `Cancelled`).
 * **Watcher.** `SolutionsChanged(ids)` re-runs the samples of every part whose selected solution is
   in `ids`. `ManifestsChanged` → rediscover → `watcher.set_registry` → fix selections (keep valid
   ones, else last used, else first) → `TreeChanged`. Manifest errors are reported once each.
-* **Progress.** Fetched in the background for the sets of opened puzzles and for `select_set(set)`,
-  at most once per set per run (forced after Correct submits, `Refresh` and `Login`), never offline,
-  and only when the credential store has a token (when it has none, the set isn't marked as tried).
-* **Titles.** At startup, puzzles whose `description.html` is in the cache are read through
-  `provider.description(id, false)` (no network for cached pages) to fill in titles.
+* **Progress.** See "Progress: cache, fetch and refresh policy" below.
+* **Read/unread.** `EngineState::downloaded` is filled at startup from
+  `provider.has_cached_description` for every puzzle in the tree, extended after each successful
+  `description()` (Open, Fetch, Login, Submit) and re-scanned for a set after its progress is fetched.
+  A change emits `TreeChanged`.
+* **Titles.** At startup, puzzles in `downloaded` are read through `provider.description(id, false)`
+  (no network for cached pages) to fill in titles.
 * **State.** Every mutation marks the state dirty; a saver task writes it 150 ms later (debounced),
   and it is flushed on shutdown. Restored `open_tabs` are reopened before `start` returns.
 * **Shutdown.** Dropping `AppCore` sends `Shutdown`, cancels all runs, drops the watcher, saves the
   state and shuts the runtime down (2 s), which kills any remaining process trees.
+
+## Progress: cache, fetch and refresh policy
+Implemented in [src/engine.rs](src/engine.rs) (`request_progress`, `enqueue`, `proactive_fetches`,
+`fetch_worker`, `run_fetch`).
+* **Startup (sync, in `start`):** `provider.cached_progress(set)` for every `provider.sets(now)` (no
+  network, no TTL; AoC reads `progress.toml`). Cached sets are `Known` with their `fetched_at`, the
+  rest `Unknown`. This also runs offline.
+* **Proactive fetch (background, not offline):** every set without cached data is queued, newest
+  first. Once per **local** day (`state.last_new_challenge_check != today`) the newest set is queued
+  first as a forced `refresh_progress` (new puzzles appear there; AoC's `sets(now)` reveals a new year
+  by itself); if that set is also missing it is fetched once, not twice. The date is recorded only after
+  that fetch succeeds, so a failed check is retried at the next start. No release schedule is modelled
+  beyond `sets(now)` / `is_unlocked`.
+* **No token:** nothing is fetched, one `AuthRequired` is emitted, the sets stay `Unknown` and the daily
+  check waits. A `Login` re-runs the proactive step.
+* **One at a time:** a single worker task runs the queue (the provider throttles anyway). User requests
+  (`RefreshSet`, `Refresh`, `select_set`/`Open` of an unknown set, a Correct/WrongLevel submit, Login) go
+  to the **front**; startup jobs to the back. A job for a set already queued is merged (force/daily
+  are or-ed) and moved; a request equivalent to the job in flight is dropped.
+* **Non-forced requests** (`select_set`, `Open`) fetch only sets **without data** (cache-first), at most
+  once per run. Known sets are refreshed only by `RefreshSet`, `Refresh` (open sets), a submit, or the
+  daily check (newest set).
+* **Failures:** the set becomes `Failed(msg)`, keeping cached stars and `fetched_at`; the error is
+  reported as usual (`Error`, `Notice` for `Locked`, `AuthRequired` once for auth errors). If a startup
+  job fails with a network or auth error, the remaining startup jobs are dropped (those sets stay
+  `Unknown`; `select_set`/`RefreshSet` retry) so a down site isn't hit once per year.
+
+| `ProgressStatus` | meaning | stars |
+|---|---|---|
+| `Unknown` | no data: never fetched, not cached (or waiting in the startup queue) | `None` (show `?`) |
+| `Loading` | a fetch is in flight; for user requests, also while queued | cached values if any, else `None` (spinner) |
+| `Known` | data from the cache or a fetch; `fetched_at` says when | `Some(n)`, `Some(0)` = really none |
+| `Failed(msg)` | the last fetch failed | cached values if any, else `None` |
+
+**Decision (local solves vs unknown stars):** while a set has no progress data, `stars` stays `None`
+even when parts are solved locally (`state.solved`); those parts still show `solved = true`. Showing
+the local count would turn "unknown" into a number that looks authoritative (e.g. `1` for a puzzle
+solved twice elsewhere) and break "unknown ≠ 0". Once data exists, local solves can raise the count
+(a Correct submit before the re-fetch lands). While a set is `Loading` (any refresh, including the daily check) its cached stars and `fetched_at` stay on the tree; UIs show `?`/a spinner only where `stars` is `None`.
 
 ## Extension points
 * **Another provider/event:** implement `adv_core::provider::Provider` and start with
@@ -125,9 +169,11 @@ queued ones (they end `Cancelled`).
 
 ## Testing
 `cargo test -p adv-app` (offline, ~1 s), `cargo clippy -p adv-app --all-targets` (clean).
-* `tests/app.rs` (15 tests) uses a fake `Provider` (days 1–3 unlocked, canned description with
-  samples, canned input written to the cache, scripted submit outcomes, authenticated iff the
-  in-memory store holds a token), a fake validator, and the real `adv-app-fake-solution` process
+* `tests/app.rs` (23 tests) uses a fake `Provider` (days 1–3 unlocked, canned description with
+  samples written as a cached `description.html`, canned input written to the cache, scripted submit
+  outcomes, authenticated iff the in-memory store holds a token; configurable sets, an in-memory
+  progress cache, counters for `progress`/`refresh_progress`, a fetch log, max concurrency, a delay and
+  a failure switch), a fake validator, and the real `adv-app-fake-solution` process
   (sum/max of stdin, a `text` view with one frame per number, stdout, stderr and log lines). Covered:
   * the tree (locked days, solutions, empty parts, labels)
   * Open → eager sample run → Pass, the timeline with frames, the log, scene scrubbing and its cache,
@@ -143,9 +189,20 @@ queued ones (they end `Cancelled`).
     token (no request is made), then Login (bad → Error, good → LoggedIn, descriptions reload)
   * offline mode makes no provider calls
   * PickSolution + `last_solution`, Cancel of a sleeping run, Close
+  * progress: cached sets `Known` with stars and `fetched_at` and no fetch (online and offline, also
+    after `select_set`); uncached sets `Unknown` → `Loading` → `Known` newest first, one at a time,
+    `stars: None` until known; no token → `Unknown`, one `AuthRequired`, nothing called, then Login
+    fetches and runs the daily check; the daily check once per local day (not on a second start, again
+    the next day, a missing newest set fetched once); `RefreshSet` `Loading` (cached stars kept) →
+    `Known` with a forced fetch; `Failed` keeps cached stars, and without a cache stays `None`;
+    `downloaded` flips after Open and is known at the next start
 * `src/tree.rs`: unit test for verdict aggregation.
 
 ## Known limitations / TODO
+* Known sets other than the newest are not refreshed automatically (cache-first by design). Stars
+  earned on another device show up after `RefreshSet`, `Refresh` (open sets) or the daily check.
+* The daily check uses the local date, not AoC's Eastern-time release; a puzzle released later the same
+  local day is picked up by `RefreshSet` (the unlock itself shows without a fetch, via `is_unlocked`).
 * Sets are shown newest first, and the set label is just the number. UIs can prepend
   `provider_labels().set`.
 * There is no "Select" command. Front ends call `select_set` so progress for a browsed set is
