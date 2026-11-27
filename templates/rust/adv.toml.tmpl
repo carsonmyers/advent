@@ -1,0 +1,24 @@
+# adv solution manifest (generated from templates/rust).
+# The solution is its own cargo workspace; all Rust solutions share one target dir under .adv/
+# so dependencies (adv-sdk, regex, serde_json) are compiled once.
+name = "{{name}}"
+language = "rust"
+
+[build]
+command = ["cargo", "build", "--release", "--quiet"]
+env = { CARGO_TARGET_DIR = "${ADV_ROOT}/.adv/target" }
+
+[run]
+# `cargo run` finds the binary (including `.exe` on Windows); after the build step it only does a
+# fast freshness check. Cargo's own messages go to stderr, so stdout is only the solution's.
+command = ["cargo", "run", "--release", "--quiet", "--"]
+env = { CARGO_TARGET_DIR = "${ADV_ROOT}/.adv/target" }
+
+[watch]
+exclude = ["target/**"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}

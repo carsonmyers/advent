@@ -1,0 +1,30 @@
+//! {{name}}: {{event}} {{year}} day {{day}}.
+//!
+//! Run by the companion, or by hand: `cargo run --release -- --part 1 < input.txt`
+
+use adv_sdk::prelude::*;
+#[allow(unused_imports)]
+use adv_user::*;
+
+fn part1(inp: &Input, ctx: &mut Ctx) -> i64 {
+    // The companion sniffed this input as: `{{parse_hint}}`. Matching kit calls:
+    //   lines        let lines = inp.lines();                  // Vec<&str>
+    //   grid         let g = inp.grid();                       // Grid<char>
+    //   digit_grid   let g = inp.digit_grid();                 // Grid<i64>
+    //   int_rows     let rows = inp.int_rows();                // Vec<Vec<i64>>
+    //   ints         let nums = inp.ints();                    // Vec<i64>
+    //   sections     let secs = inp.sections();                // Vec<String>
+    //   parse_lines  let recs = inp.parse_lines("{:w} {:d}");  // Vec<Option<Parsed>>
+    let lines = inp.lines();
+    ctx.log(format_args!("{} lines", lines.len()));
+    lines.len() as i64
+}
+
+fn part2(inp: &Input, ctx: &mut Ctx) -> i64 {
+    let _ = (inp, ctx);
+    todo!()
+}
+
+fn main() {
+    run(part1, part2);
+}

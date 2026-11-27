@@ -1,0 +1,19 @@
+[package]
+name = "{{name_snake}}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# All Rust solutions share one CARGO_TARGET_DIR, where binaries are named after the bin target
+# with no hash (target/release/<bin>[.exe]). Solutions of different puzzles may share a display
+# name, so the binary name includes the puzzle to keep it unique.
+[[bin]]
+name = "{{event}}_{{year}}_{{day2}}_{{name_snake}}"
+path = "src/main.rs"
+
+# An empty workspace table makes this solution its own workspace wherever it lives.
+[workspace]
+
+[dependencies]
+adv-sdk = { path = "{{sdk_rel}}/crates/adv-sdk" }
+adv-user = { path = "{{sdk_rel}}/lib/rust" }

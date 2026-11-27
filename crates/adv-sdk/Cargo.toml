@@ -9,3 +9,8 @@ license.workspace = true
 adv-protocol.workspace = true
 serde_json.workspace = true
 regex.workspace = true
+
+# The conformance runner prints one PASS/FAIL line per case and a summary, so it has its own main.
+[[test]]
+name = "conformance"
+harness = false
