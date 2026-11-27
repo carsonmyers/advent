@@ -1,0 +1,85 @@
+{"$adv":"hello","protocol":1,"sdk":"rust/0.1.0"}
+{"$adv":"view","id":"vm","kind":"asm","title":"toggle VM","props":{"registers":["a","b","c","d"],"radix":10,"arrows":true}}
+{"$adv":"snapshot","id":"vm","data":{"program":[{"op":"cpy","args":[3,"a"]},{"op":"cpy","args":[0,"b"]},{"op":"cpy","args":["a","c"]},{"op":"inc","args":["b"]},{"op":"dec","args":["c"]},{"op":"jnz","args":["c",-2]},{"op":"dec","args":["a"]},{"op":"out","args":["b"]},{"op":"jnz","args":["a",-6]},{"op":"tgl","args":[2]},{"op":"cpy","args":[5,"d"]},{"op":"jnz","args":[1,3]},{"op":"inc","args":["b"]},{"op":"cpy","args":["b","a"]}],"pc":0,"registers":{"a":0,"b":0,"c":0,"d":0}}}
+{"$adv":"frame","label":"start"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":1,"regs":{"a":3}}]}
+{"$adv":"frame","label":"step 1"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":2,"regs":{}}]}
+{"$adv":"frame","label":"step 2"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":3,"regs":{"c":3}}]}
+{"$adv":"frame","label":"step 3"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":4,"regs":{"b":1}}]}
+{"$adv":"frame","label":"step 4"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":5,"regs":{"c":2}}]}
+{"$adv":"frame","label":"step 5"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":3,"regs":{}}]}
+{"$adv":"frame","label":"step 6"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":4,"regs":{"b":2}}]}
+{"$adv":"frame","label":"step 7"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":5,"regs":{"c":1}}]}
+{"$adv":"frame","label":"step 8"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":3,"regs":{}}]}
+{"$adv":"frame","label":"step 9"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":4,"regs":{"b":3}}]}
+{"$adv":"frame","label":"step 10"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":5,"regs":{"c":0}}]}
+{"$adv":"frame","label":"step 11"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":6,"regs":{}}]}
+{"$adv":"frame","label":"step 12"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":7,"regs":{"a":2}}]}
+{"$adv":"frame","label":"step 13"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":8,"regs":{}},{"op":"out","value":3}]}
+{"$adv":"frame","label":"step 14"}
+{"$adv":"log","level":"info","msg":"out 3"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":2,"regs":{}}]}
+{"$adv":"frame","label":"step 15"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":3,"regs":{"c":2}}]}
+{"$adv":"frame","label":"step 16"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":4,"regs":{"b":4}}]}
+{"$adv":"frame","label":"step 17"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":5,"regs":{"c":1}}]}
+{"$adv":"frame","label":"step 18"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":3,"regs":{}}]}
+{"$adv":"frame","label":"step 19"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":4,"regs":{"b":5}}]}
+{"$adv":"frame","label":"step 20"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":5,"regs":{"c":0}}]}
+{"$adv":"frame","label":"step 21"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":6,"regs":{}}]}
+{"$adv":"frame","label":"step 22"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":7,"regs":{"a":1}}]}
+{"$adv":"frame","label":"step 23"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":8,"regs":{}},{"op":"out","value":5}]}
+{"$adv":"frame","label":"step 24"}
+{"$adv":"log","level":"info","msg":"out 5"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":2,"regs":{}}]}
+{"$adv":"frame","label":"step 25"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":3,"regs":{"c":1}}]}
+{"$adv":"frame","label":"step 26"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":4,"regs":{"b":6}}]}
+{"$adv":"frame","label":"step 27"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":5,"regs":{"c":0}}]}
+{"$adv":"frame","label":"step 28"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":6,"regs":{}}]}
+{"$adv":"frame","label":"step 29"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":7,"regs":{"a":0}}]}
+{"$adv":"frame","label":"step 30"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":8,"regs":{}},{"op":"out","value":6}]}
+{"$adv":"frame","label":"step 31"}
+{"$adv":"log","level":"info","msg":"out 6"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":9,"regs":{}}]}
+{"$adv":"frame","label":"step 32"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":10,"regs":{}},{"op":"edit","line":11,"opcode":"cpy"}]}
+{"$adv":"frame","label":"step 33"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":11,"regs":{"d":5}}]}
+{"$adv":"frame","label":"step 34"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":12,"regs":{}},{"op":"mark","line":11,"style":"bad"}]}
+{"$adv":"frame","label":"step 35"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":13,"regs":{"b":7}}]}
+{"$adv":"frame","label":"step 36"}
+{"$adv":"patch","id":"vm","ops":[{"op":"step","pc":14,"regs":{"a":7}}]}
+{"$adv":"frame","label":"step 37"}
+{"$adv":"patch","id":"vm","ops":[{"op":"halt","reason":"pc 14 left the program"}]}
+{"$adv":"frame","label":"halted"}
+{"$adv":"value","name":"steps","value":37}
+{"$adv":"answer","value":"7"}

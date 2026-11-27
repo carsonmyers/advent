@@ -15,7 +15,12 @@ adv-viz.workspace = true
 adv-protocol.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+indexmap.workspace = true
 adv-viz-tui = { workspace = true, optional = true }
 ratatui = { workspace = true, optional = true }
 adv-viz-egui = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Only to validate the example solution's adv.toml in tests/example_fixture.rs.
+adv-core.workspace = true
