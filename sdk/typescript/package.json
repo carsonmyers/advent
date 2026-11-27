@@ -1,0 +1,10 @@
+{
+  "name": "adv-sdk",
+  "private": true,
+  "description": "adv TypeScript SDK (no dependencies; run .ts directly with Node >= 23.6)",
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"tests/*.test.ts\"",
+    "conformance": "node conformance.ts"
+  }
+}

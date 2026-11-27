@@ -1,0 +1,18 @@
+# adv solution manifest (generated from templates/typescript).
+# Node >= 23.6 runs .ts files directly (type stripping), so there is no build step and no
+# dependencies: the SDK is imported by relative path from sdk/typescript.
+name = "{{name}}"
+language = "typescript"
+
+[run]
+command = ["node", "main.ts"]
+
+[watch]
+include = ["**/*.ts", "package.json"]
+exclude = ["node_modules/**"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}

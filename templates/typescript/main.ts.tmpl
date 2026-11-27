@@ -1,0 +1,35 @@
+// {{name}}: {{event}} {{year}} day {{day}}.
+//
+// Run by hand:  node main.ts --part 1 < input.txt
+// (Node >= 23.6 runs TypeScript directly: erasable syntax only, `import type` for types.)
+
+import { run, todo, type Ctx, type Input } from "{{sdk_rel}}/sdk/typescript/adv.ts";
+// import { bfs, Point, HashMap, Counter, lcm } from "{{sdk_rel}}/sdk/typescript/kit.ts";  // see sdk/typescript/GUIDE.md
+// import * as user from "{{sdk_rel}}/lib/typescript/user.ts";                          // your own helpers
+
+// Detected input shape: {{parse_hint}}
+//
+// Common ways to shape the input (see sdk/spec/KIT.md):
+//   lines        input.lines()                     string[]
+//   sections     input.blocks()                    blank-line separated blocks
+//   ints         input.ints()                      every integer, signs handled
+//   int_rows     input.intRows()                   number[] per line
+//   grid         input.grid()                      Grid<string>; g.show(ctx, "map") to visualize
+//   digit_grid   input.digitGrid()                 Grid<number>
+//   parse_lines  input.parseLines<{ name: string; x: number }>("{name:w} = {x:d}")
+//
+// Visualize (shown at verbosity >= 2, free otherwise): ctx.log, ctx.value, ctx.frame("label"),
+// g.show(ctx, "map"), bfs(start, nbrs, isGoal, { viz: [ctx, "map"] }).
+// Points are objects: key Maps/Sets with p.key() or use HashMap/HashSet from the kit.
+
+function part1(input: Input, ctx: Ctx): unknown {
+  const lines = input.lines();
+  ctx.log(`${lines.length} lines`);
+  return lines.length;
+}
+
+function part2(input: Input, ctx: Ctx): unknown {
+  return todo();
+}
+
+run(part1, part2);
