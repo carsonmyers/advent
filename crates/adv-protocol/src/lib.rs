@@ -14,7 +14,7 @@ pub mod invocation;
 pub mod message;
 pub mod views;
 
-pub use codec::{encode, parse_line, Line, OutputCollector};
+pub use codec::{Line, OutputCollector, encode, parse_line};
 pub use invocation::{Format, InputKind, Invocation, InvocationError};
 pub use message::{LayoutNode, LogLevel, Message, SplitDir};
 

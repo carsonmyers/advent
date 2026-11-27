@@ -9,7 +9,7 @@
  * As adv does:  node sdk/typescript/examples/demo.ts --year 2025 --day 1 --part 1 --format ndjson --verbosity 2 < input.txt
  */
 
-import { run, type Ctx, type Input } from "../../../sdk/typescript/adv.ts";
+import { run, type Ctx, type Input } from "../../sdk/typescript/adv.ts";
 
 function part1(input: Input, ctx: Ctx): number {
   const g = input.grid();

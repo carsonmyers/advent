@@ -1,8 +1,8 @@
-//! The example solution's recorded output (`solutions/examples/vm-toggle`, sample.txt, part 1)
+//! The example solution's recorded output (`examples/vm-toggle`, sample.txt, part 1)
 //! through `adv_viz::Timeline` with the custom kinds registered, then rendered in the TUI.
 //!
-//! Regenerate the fixtures (from `solutions/examples/vm-toggle`):
-//! `cargo run --release --quiet -- --year 2015 --day 25 --part 1 --format ndjson --verbosity 3 < sample.txt > ../../../crates/adv-viz-custom/tests/fixtures/vm-toggle.v3.ndjson`
+//! Regenerate the fixtures (from `examples/vm-toggle`):
+//! `cargo run --release --quiet -- --year 2015 --day 25 --part 1 --format ndjson --verbosity 3 < sample.txt > ../../crates/adv-viz-custom/tests/fixtures/vm-toggle.v3.ndjson`
 //! (and `--verbosity 2` for `vm-toggle.v2.ndjson`).
 
 use adv_protocol::{Line, Message, parse_line};
@@ -70,7 +70,7 @@ fn fixture_parses_and_replays() {
 
 #[test]
 fn example_manifest_is_valid() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../solutions/examples/vm-toggle/adv.toml");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/vm-toggle/adv.toml");
     let m = adv_core::manifest::Manifest::load(&path).unwrap();
     assert_eq!(m.name, "vm-toggle-example");
     let parts: Vec<String> = m.parts().iter().map(|p| p.to_string()).collect();

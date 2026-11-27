@@ -219,7 +219,8 @@ fn tree_rows_respect_collapsed() {
         s.apply(&reg, &serde_json::from_value::<Message>(m).unwrap()).unwrap();
     }
     let t = s.state_as::<TreeState>("t").unwrap();
-    let ids = |c: &HashSet<String>| visible_tree_rows(t, c).into_iter().map(|(d, id)| format!("{d}{id}")).collect::<Vec<_>>();
+    let ids =
+        |c: &HashSet<String>| visible_tree_rows(t, c).into_iter().map(|(d, id)| format!("{d}{id}")).collect::<Vec<_>>();
     assert_eq!(ids(&HashSet::new()), ["0r", "1a", "2a1", "1b", "0z"]);
     assert_eq!(ids(&HashSet::from(["a".to_string()])), ["0r", "1a", "1b", "0z"]);
     assert_eq!(ids(&HashSet::from(["r".to_string()])), ["0r", "0z"]);

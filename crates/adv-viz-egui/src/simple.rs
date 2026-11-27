@@ -106,54 +106,74 @@ impl EguiRenderer for ArrayRenderer {
         let font = mono(ui);
         let small = FontId::monospace((font.size * 0.8).max(8.0));
         let visuals = ui.visuals().clone();
-        ScrollArea::horizontal().id_salt(("adv-array", &ctx.id_salt)).auto_shrink([false, true]).show_viewport(ui, |ui, viewport| {
-            let (rect, resp) = ui.allocate_exact_size(total, Sense::hover());
-            let painter = ui.painter();
-            let i0 = (viewport.min.x / cell_w).floor().max(0.0) as usize;
-            let i1 = ((viewport.max.x / cell_w).ceil() as usize).min(slots);
-            let mut hovered = None;
-            for i in i0..i1 {
-                let x = rect.min.x + i as f32 * cell_w;
-                painter.text(pos2(x + cell_w * 0.5, rect.min.y), Align2::CENTER_TOP, i.to_string(), small.clone(), visuals.weak_text_color());
-                let cell = Rect::from_min_size(pos2(x, rect.min.y + rh), vec2(cell_w, cell_h)).shrink(1.0);
-                if let Some(h) = resp.hover_pos()
-                    && cell.contains(h)
-                {
-                    hovered = Some(i);
-                }
-                if i < a.len() {
-                    let hl = a.highlight_of(i);
-                    let fill = hl.map_or(visuals.faint_bg_color, |st| highlight_fill(ui, st));
-                    painter.rect_filled(cell, 2.0, fill);
-                    painter.rect_stroke(cell, 2.0, Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color), StrokeKind::Inside);
-                    let text = a.item_text(i).map(|t| ellipsize(&t, chars)).unwrap_or_default();
-                    let color = if hl.is_some() { contrast_text_color(fill) } else { visuals.text_color() };
-                    painter.text(cell.center(), Align2::CENTER_CENTER, text, font.clone(), color);
-                } else {
-                    painter.rect_stroke(cell, 2.0, Stroke::new(1.0, visuals.weak_text_color()), StrokeKind::Inside);
-                }
-                if let Some(names) = by_index.get(&i) {
-                    for (k, name) in names.iter().enumerate() {
-                        let y = cell.max.y + 2.0 + k as f32 * rh;
-                        painter.text(pos2(cell.center().x, y), Align2::CENTER_TOP, format!("^{name}"), small.clone(), style_color(name));
+        ScrollArea::horizontal().id_salt(("adv-array", &ctx.id_salt)).auto_shrink([false, true]).show_viewport(
+            ui,
+            |ui, viewport| {
+                let (rect, resp) = ui.allocate_exact_size(total, Sense::hover());
+                let painter = ui.painter();
+                let i0 = (viewport.min.x / cell_w).floor().max(0.0) as usize;
+                let i1 = ((viewport.max.x / cell_w).ceil() as usize).min(slots);
+                let mut hovered = None;
+                for i in i0..i1 {
+                    let x = rect.min.x + i as f32 * cell_w;
+                    painter.text(
+                        pos2(x + cell_w * 0.5, rect.min.y),
+                        Align2::CENTER_TOP,
+                        i.to_string(),
+                        small.clone(),
+                        visuals.weak_text_color(),
+                    );
+                    let cell = Rect::from_min_size(pos2(x, rect.min.y + rh), vec2(cell_w, cell_h)).shrink(1.0);
+                    if let Some(h) = resp.hover_pos()
+                        && cell.contains(h)
+                    {
+                        hovered = Some(i);
+                    }
+                    if i < a.len() {
+                        let hl = a.highlight_of(i);
+                        let fill = hl.map_or(visuals.faint_bg_color, |st| highlight_fill(ui, st));
+                        painter.rect_filled(cell, 2.0, fill);
+                        painter.rect_stroke(
+                            cell,
+                            2.0,
+                            Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
+                            StrokeKind::Inside,
+                        );
+                        let text = a.item_text(i).map(|t| ellipsize(&t, chars)).unwrap_or_default();
+                        let color = if hl.is_some() { contrast_text_color(fill) } else { visuals.text_color() };
+                        painter.text(cell.center(), Align2::CENTER_CENTER, text, font.clone(), color);
+                    } else {
+                        painter.rect_stroke(cell, 2.0, Stroke::new(1.0, visuals.weak_text_color()), StrokeKind::Inside);
+                    }
+                    if let Some(names) = by_index.get(&i) {
+                        for (k, name) in names.iter().enumerate() {
+                            let y = cell.max.y + 2.0 + k as f32 * rh;
+                            painter.text(
+                                pos2(cell.center().x, y),
+                                Align2::CENTER_TOP,
+                                format!("^{name}"),
+                                small.clone(),
+                                style_color(name),
+                            );
+                        }
                     }
                 }
-            }
-            if let Some(i) = hovered {
-                let value = a.get(i).map(|v| v.to_string()).unwrap_or_else(|| "(past end)".into());
-                let hl = a.highlight_of(i).map(str::to_string);
-                let ptrs = a.pointers_at(i).join(", ");
-                resp.on_hover_ui_at_pointer(|ui| {
-                    ui.monospace(format!("[{i}] = {value}"));
-                    if let Some(st) = hl {
-                        ui.colored_label(style_color(&st), format!("highlight: {st}"));
-                    }
-                    if !ptrs.is_empty() {
-                        ui.monospace(format!("pointers: {ptrs}"));
-                    }
-                });
-            }
-        });
+                if let Some(i) = hovered {
+                    let value = a.get(i).map(|v| v.to_string()).unwrap_or_else(|| "(past end)".into());
+                    let hl = a.highlight_of(i).map(str::to_string);
+                    let ptrs = a.pointers_at(i).join(", ");
+                    resp.on_hover_ui_at_pointer(|ui| {
+                        ui.monospace(format!("[{i}] = {value}"));
+                        if let Some(st) = hl {
+                            ui.colored_label(style_color(&st), format!("highlight: {st}"));
+                        }
+                        if !ptrs.is_empty() {
+                            ui.monospace(format!("pointers: {ptrs}"));
+                        }
+                    });
+                }
+            },
+        );
     }
 }
 
@@ -176,33 +196,40 @@ impl EguiRenderer for MapRenderer {
         let entries: Vec<(&str, &serde_json::Value)> = m.entries().collect();
         let rh = row_height(ui);
         let id = ("adv-map", ctx.id_salt.clone());
-        ScrollArea::vertical().id_salt(&id).auto_shrink([false, false]).show_rows(ui, rh, entries.len(), |ui, range| {
-            let colors: Vec<Option<Color32>> =
-                entries[range.clone()].iter().map(|(k, _)| m.highlight_of(k).map(|st| highlight_fill(ui, st))).collect();
-            let start = range.start;
-            egui::Grid::new(&id)
-                .num_columns(2)
-                .start_row(start)
-                .with_row_color(move |row, style| match colors.get(row.wrapping_sub(start)).copied().flatten() {
-                    Some(c) => Some(c),
-                    None => (row % 2 == 1).then_some(style.visuals.faint_bg_color),
-                })
-                .show(ui, |ui| {
-                    for (k, v) in &entries[range] {
-                        let hl = m.highlight_of(k);
-                        let color = hl.map(|st| contrast_text_color(highlight_fill(ui, st)));
-                        let mut key = RichText::new(*k).monospace().strong();
-                        let mut val = RichText::new(display_value(v)).monospace();
-                        if let Some(c) = color {
-                            key = key.color(c);
-                            val = val.color(c);
+        ScrollArea::vertical().id_salt(&id).auto_shrink([false, false]).show_rows(
+            ui,
+            rh,
+            entries.len(),
+            |ui, range| {
+                let colors: Vec<Option<Color32>> = entries[range.clone()]
+                    .iter()
+                    .map(|(k, _)| m.highlight_of(k).map(|st| highlight_fill(ui, st)))
+                    .collect();
+                let start = range.start;
+                egui::Grid::new(&id)
+                    .num_columns(2)
+                    .start_row(start)
+                    .with_row_color(move |row, style| match colors.get(row.wrapping_sub(start)).copied().flatten() {
+                        Some(c) => Some(c),
+                        None => (row % 2 == 1).then_some(style.visuals.faint_bg_color),
+                    })
+                    .show(ui, |ui| {
+                        for (k, v) in &entries[range] {
+                            let hl = m.highlight_of(k);
+                            let color = hl.map(|st| contrast_text_color(highlight_fill(ui, st)));
+                            let mut key = RichText::new(*k).monospace().strong();
+                            let mut val = RichText::new(display_value(v)).monospace();
+                            if let Some(c) = color {
+                                key = key.color(c);
+                                val = val.color(c);
+                            }
+                            ui.label(key);
+                            ui.add(Label::new(val).wrap_mode(TextWrapMode::Truncate));
+                            ui.end_row();
                         }
-                        ui.label(key);
-                        ui.add(Label::new(val).wrap_mode(TextWrapMode::Truncate));
-                        ui.end_row();
-                    }
-                });
-        });
+                    });
+            },
+        );
     }
 }
 
@@ -230,42 +257,59 @@ impl EguiRenderer for TreeRenderer {
         let cw = char_width(ui);
         let mut toggled: Option<String> = None;
         let visuals = ui.visuals().clone();
-        ScrollArea::both().id_salt(("adv-tree", &ctx.id_salt)).auto_shrink([false, false]).show_rows(ui, rh, rows.len(), |ui, range| {
-            let width = ui.available_width().max(100.0);
-            for &(depth, id) in &rows[range] {
-                let label = t.label(id).unwrap_or(id);
-                let w = width.max((depth * 2 + 4 + label.chars().count()) as f32 * cw);
-                let (rect, resp) = ui.allocate_exact_size(vec2(w, rh), Sense::click());
-                let hl = t.highlight_of(id);
-                let painter = ui.painter();
-                let mut text_color = visuals.text_color();
-                if let Some(st) = hl {
-                    let fill = highlight_fill(ui, st);
-                    painter.rect_filled(rect, 2.0, fill);
-                    text_color = contrast_text_color(fill);
-                } else if resp.hovered() {
-                    painter.rect_filled(rect, 2.0, visuals.faint_bg_color);
+        ScrollArea::both().id_salt(("adv-tree", &ctx.id_salt)).auto_shrink([false, false]).show_rows(
+            ui,
+            rh,
+            rows.len(),
+            |ui, range| {
+                let width = ui.available_width().max(100.0);
+                for &(depth, id) in &rows[range] {
+                    let label = t.label(id).unwrap_or(id);
+                    let w = width.max((depth * 2 + 4 + label.chars().count()) as f32 * cw);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, rh), Sense::click());
+                    let hl = t.highlight_of(id);
+                    let painter = ui.painter();
+                    let mut text_color = visuals.text_color();
+                    if let Some(st) = hl {
+                        let fill = highlight_fill(ui, st);
+                        painter.rect_filled(rect, 2.0, fill);
+                        text_color = contrast_text_color(fill);
+                    } else if resp.hovered() {
+                        painter.rect_filled(rect, 2.0, visuals.faint_bg_color);
+                    }
+                    let x = rect.min.x + depth as f32 * cw * 2.0;
+                    let has_children = !t.children(id).is_empty();
+                    let marker = if !has_children {
+                        "  "
+                    } else if collapsed.contains(id) {
+                        "▸ "
+                    } else {
+                        "▾ "
+                    };
+                    painter.text(
+                        pos2(x, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("{marker}{label}"),
+                        font.clone(),
+                        text_color,
+                    );
+                    if has_children && resp.clicked() {
+                        toggled = Some(id.to_string());
+                    }
+                    if label != id || hl.is_some() {
+                        let hl = hl.map(str::to_string);
+                        let n_children = t.children(id).len();
+                        resp.on_hover_ui(|ui| {
+                            ui.monospace(format!("id: {id}"));
+                            ui.monospace(format!("children: {n_children}"));
+                            if let Some(st) = hl {
+                                ui.colored_label(style_color(&st), format!("highlight: {st}"));
+                            }
+                        });
+                    }
                 }
-                let x = rect.min.x + depth as f32 * cw * 2.0;
-                let has_children = !t.children(id).is_empty();
-                let marker = if !has_children { "  " } else if collapsed.contains(id) { "▸ " } else { "▾ " };
-                painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, format!("{marker}{label}"), font.clone(), text_color);
-                if has_children && resp.clicked() {
-                    toggled = Some(id.to_string());
-                }
-                if label != id || hl.is_some() {
-                    let hl = hl.map(str::to_string);
-                    let n_children = t.children(id).len();
-                    resp.on_hover_ui(|ui| {
-                        ui.monospace(format!("id: {id}"));
-                        ui.monospace(format!("children: {n_children}"));
-                        if let Some(st) = hl {
-                            ui.colored_label(style_color(&st), format!("highlight: {st}"));
-                        }
-                    });
-                }
-            }
-        });
+            },
+        );
         if let Some(id) = toggled {
             if !collapsed.remove(&id) {
                 collapsed.insert(id);
@@ -312,11 +356,7 @@ struct CodeScroll {
 /// `None` if it is already fully visible. Puts the row about a third of the way down.
 pub fn scroll_into_view(row: usize, row_h: f32, offset: f32, view_h: f32) -> Option<f32> {
     let top = row as f32 * row_h;
-    if top >= offset && top + row_h <= offset + view_h {
-        None
-    } else {
-        Some((top - view_h / 3.0).max(0.0))
-    }
+    if top >= offset && top + row_h <= offset + view_h { None } else { Some((top - view_h / 3.0).max(0.0)) }
 }
 
 impl EguiRenderer for CodeRenderer {
@@ -342,7 +382,12 @@ impl EguiRenderer for CodeRenderer {
         let mut area = ScrollArea::both().id_salt(("adv-code", &ctx.id_salt)).auto_shrink([false, false]);
         if let Some(pc) = c.pc()
             && prev.pc != Some(pc)
-            && let Some(off) = scroll_into_view(pc, row_total, prev.offset, if prev.view_h > 0.0 { prev.view_h } else { ui.available_height() })
+            && let Some(off) = scroll_into_view(
+                pc,
+                row_total,
+                prev.offset,
+                if prev.view_h > 0.0 { prev.view_h } else { ui.available_height() },
+            )
         {
             area = area.vertical_scroll_offset(off);
         }
@@ -368,11 +413,30 @@ impl EguiRenderer for CodeRenderer {
                 }
                 let y = rect.center().y;
                 let num = format!("{}{:>digits$} ", if is_pc { "▶" } else { " " }, i);
-                painter.text(pos2(rect.min.x, y), Align2::LEFT_CENTER, num, font.clone(), if is_pc { text_color } else { visuals.weak_text_color() });
-                painter.text(pos2(rect.min.x + gutter, y), Align2::LEFT_CENTER, c.line(i).unwrap_or(""), font.clone(), text_color);
+                painter.text(
+                    pos2(rect.min.x, y),
+                    Align2::LEFT_CENTER,
+                    num,
+                    font.clone(),
+                    if is_pc { text_color } else { visuals.weak_text_color() },
+                );
+                painter.text(
+                    pos2(rect.min.x + gutter, y),
+                    Align2::LEFT_CENTER,
+                    c.line(i).unwrap_or(""),
+                    font.clone(),
+                    text_color,
+                );
                 if let Some(a) = c.annotation(i) {
-                    let ann_x = (rect.min.x + gutter + (longest + 2) as f32 * cw).max(rect.max.x - ann_w as f32 * cw - 4.0);
-                    painter.text(pos2(ann_x, y), Align2::LEFT_CENTER, format!("; {a}"), font.clone(), visuals.weak_text_color());
+                    let ann_x =
+                        (rect.min.x + gutter + (longest + 2) as f32 * cw).max(rect.max.x - ann_w as f32 * cw - 4.0);
+                    painter.text(
+                        pos2(ann_x, y),
+                        Align2::LEFT_CENTER,
+                        format!("; {a}"),
+                        font.clone(),
+                        visuals.weak_text_color(),
+                    );
                     let a = a.to_string();
                     resp.on_hover_text(a);
                 }
@@ -447,51 +511,72 @@ impl EguiRenderer for MemoryRenderer {
         let addr_chars = format_radix(m.end().max(m.base().abs()), radix).len() + 1;
         let addr_w = addr_chars as f32 * cw + 8.0;
         let visuals = ui.visuals().clone();
-        ScrollArea::both().id_salt(("adv-mem", &ctx.id_salt)).auto_shrink([false, false]).show_rows(ui, rh, rows, |ui, range| {
-            for r in range {
-                let (rect, resp) = ui.allocate_exact_size(vec2(addr_w + rw as f32 * cell_w, rh), Sense::hover());
-                let painter = ui.painter();
-                if r % 2 == 1 {
-                    painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
-                }
-                let row_addr = m.base() + (r * rw) as i64;
-                painter.text(pos2(rect.min.x, rect.center().y), Align2::LEFT_CENTER, format_radix(row_addr, radix), font.clone(), visuals.weak_text_color());
-                let mut hover: Option<i64> = None;
-                for k in 0..rw {
-                    let addr = row_addr + k as i64;
-                    let Some(v) = m.get(addr) else { break };
-                    let cell = Rect::from_min_size(pos2(rect.min.x + addr_w + k as f32 * cell_w, rect.min.y), vec2(cell_w, rh)).shrink(1.0);
-                    let mut color = visuals.text_color();
-                    if let Some(st) = m.highlight_of(addr) {
-                        let fill = highlight_fill(ui, st);
-                        painter.rect_filled(cell, 2.0, fill);
-                        color = contrast_text_color(fill);
+        ScrollArea::both().id_salt(("adv-mem", &ctx.id_salt)).auto_shrink([false, false]).show_rows(
+            ui,
+            rh,
+            rows,
+            |ui, range| {
+                for r in range {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(addr_w + rw as f32 * cell_w, rh), Sense::hover());
+                    let painter = ui.painter();
+                    if r % 2 == 1 {
+                        painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
                     }
-                    let ptrs = m.pointers_at(addr);
-                    if let Some(p) = ptrs.first() {
-                        painter.rect_stroke(cell, 2.0, Stroke::new(1.5, style_color(p)), StrokeKind::Inside);
-                    }
-                    painter.text(pos2(cell.max.x - 4.0, cell.center().y), Align2::RIGHT_CENTER, format_radix(v, radix), font.clone(), color);
-                    if resp.hover_pos().is_some_and(|h| cell.contains(h)) {
-                        hover = Some(addr);
-                    }
-                }
-                if let Some(addr) = hover {
-                    let v = m.get(addr).unwrap_or(0);
-                    let hl = m.highlight_of(addr).map(str::to_string);
-                    let ptrs = m.pointers_at(addr).join(", ");
-                    resp.on_hover_ui_at_pointer(|ui| {
-                        ui.monospace(format!("[{addr}] = {v} (0x{})", format_radix(v, 16)));
-                        if let Some(st) = hl {
-                            ui.colored_label(style_color(&st), format!("highlight: {st}"));
+                    let row_addr = m.base() + (r * rw) as i64;
+                    painter.text(
+                        pos2(rect.min.x, rect.center().y),
+                        Align2::LEFT_CENTER,
+                        format_radix(row_addr, radix),
+                        font.clone(),
+                        visuals.weak_text_color(),
+                    );
+                    let mut hover: Option<i64> = None;
+                    for k in 0..rw {
+                        let addr = row_addr + k as i64;
+                        let Some(v) = m.get(addr) else { break };
+                        let cell = Rect::from_min_size(
+                            pos2(rect.min.x + addr_w + k as f32 * cell_w, rect.min.y),
+                            vec2(cell_w, rh),
+                        )
+                        .shrink(1.0);
+                        let mut color = visuals.text_color();
+                        if let Some(st) = m.highlight_of(addr) {
+                            let fill = highlight_fill(ui, st);
+                            painter.rect_filled(cell, 2.0, fill);
+                            color = contrast_text_color(fill);
                         }
-                        if !ptrs.is_empty() {
-                            ui.monospace(format!("pointers: {ptrs}"));
+                        let ptrs = m.pointers_at(addr);
+                        if let Some(p) = ptrs.first() {
+                            painter.rect_stroke(cell, 2.0, Stroke::new(1.5, style_color(p)), StrokeKind::Inside);
                         }
-                    });
+                        painter.text(
+                            pos2(cell.max.x - 4.0, cell.center().y),
+                            Align2::RIGHT_CENTER,
+                            format_radix(v, radix),
+                            font.clone(),
+                            color,
+                        );
+                        if resp.hover_pos().is_some_and(|h| cell.contains(h)) {
+                            hover = Some(addr);
+                        }
+                    }
+                    if let Some(addr) = hover {
+                        let v = m.get(addr).unwrap_or(0);
+                        let hl = m.highlight_of(addr).map(str::to_string);
+                        let ptrs = m.pointers_at(addr).join(", ");
+                        resp.on_hover_ui_at_pointer(|ui| {
+                            ui.monospace(format!("[{addr}] = {v} (0x{})", format_radix(v, 16)));
+                            if let Some(st) = hl {
+                                ui.colored_label(style_color(&st), format!("highlight: {st}"));
+                            }
+                            if !ptrs.is_empty() {
+                                ui.monospace(format!("pointers: {ptrs}"));
+                            }
+                        });
+                    }
                 }
-            }
-        });
+            },
+        );
     }
 }
 
@@ -578,7 +663,13 @@ impl EguiRenderer for SeriesRenderer {
         let visuals = ui.visuals().clone();
         painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
         let Some((lo, hi)) = s.y_range() else {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "(no data)", FontId::proportional(12.0), visuals.weak_text_color());
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "(no data)",
+                FontId::proportional(12.0),
+                visuals.weak_text_color(),
+            );
             return;
         };
         let (lo, hi) = if hi > lo { (lo, hi) } else { (lo - 1.0, hi + 1.0) };
@@ -590,11 +681,35 @@ impl EguiRenderer for SeriesRenderer {
         }
         let axis = Stroke::new(1.0, visuals.weak_text_color());
         painter.rect_stroke(plot, 0.0, axis, StrokeKind::Outside);
-        painter.text(pos2(plot.min.x - 4.0, plot.min.y), Align2::RIGHT_TOP, fmt_num(hi), small.clone(), visuals.weak_text_color());
-        painter.text(pos2(plot.min.x - 4.0, plot.max.y), Align2::RIGHT_BOTTOM, fmt_num(lo), small.clone(), visuals.weak_text_color());
+        painter.text(
+            pos2(plot.min.x - 4.0, plot.min.y),
+            Align2::RIGHT_TOP,
+            fmt_num(hi),
+            small.clone(),
+            visuals.weak_text_color(),
+        );
+        painter.text(
+            pos2(plot.min.x - 4.0, plot.max.y),
+            Align2::RIGHT_BOTTOM,
+            fmt_num(lo),
+            small.clone(),
+            visuals.weak_text_color(),
+        );
         let n_max = s.max_len();
-        painter.text(pos2(plot.min.x, plot.max.y + 2.0), Align2::LEFT_TOP, "0", small.clone(), visuals.weak_text_color());
-        painter.text(pos2(plot.max.x, plot.max.y + 2.0), Align2::RIGHT_TOP, n_max.saturating_sub(1).to_string(), small.clone(), visuals.weak_text_color());
+        painter.text(
+            pos2(plot.min.x, plot.max.y + 2.0),
+            Align2::LEFT_TOP,
+            "0",
+            small.clone(),
+            visuals.weak_text_color(),
+        );
+        painter.text(
+            pos2(plot.max.x, plot.max.y + 2.0),
+            Align2::RIGHT_TOP,
+            n_max.saturating_sub(1).to_string(),
+            small.clone(),
+            visuals.weak_text_color(),
+        );
         if lo < 0.0 && hi > 0.0 {
             let y = plot.max.y - plot.height() * (-lo / (hi - lo)) as f32;
             painter.hline(plot.x_range(), y, Stroke::new(0.5, visuals.weak_text_color()));
@@ -616,7 +731,13 @@ impl EguiRenderer for SeriesRenderer {
             let c = style_color(name);
             painter.rect_filled(Rect::from_min_size(pos2(plot.min.x + 6.0, y + 2.0), Vec2::splat(8.0)), 1.0, c);
             let last = ys.last().map_or(String::new(), |v| format!(" = {}", fmt_num(*v)));
-            painter.text(pos2(plot.min.x + 18.0, y), Align2::LEFT_TOP, format!("{name}{last}"), small.clone(), visuals.text_color());
+            painter.text(
+                pos2(plot.min.x + 18.0, y),
+                Align2::LEFT_TOP,
+                format!("{name}{last}"),
+                small.clone(),
+                visuals.text_color(),
+            );
             y += 13.0;
         }
         // Hover read-out.
@@ -628,7 +749,8 @@ impl EguiRenderer for SeriesRenderer {
             let i = i.min(n_max - 1);
             let x = plot.min.x + plot.width() * i as f32 / (n_max.max(2) - 1) as f32;
             painter.vline(x, plot.y_range(), Stroke::new(1.0, visuals.weak_text_color()));
-            let vals: Vec<(String, Option<f64>)> = s.iter().map(|(n, ys)| (n.to_string(), ys.get(i).copied())).collect();
+            let vals: Vec<(String, Option<f64>)> =
+                s.iter().map(|(n, ys)| (n.to_string(), ys.get(i).copied())).collect();
             resp.on_hover_ui_at_pointer(|ui| {
                 ui.monospace(format!("index {i}"));
                 for (n, v) in vals {
@@ -638,4 +760,3 @@ impl EguiRenderer for SeriesRenderer {
         }
     }
 }
-

@@ -181,7 +181,14 @@ impl GridRenderer {
         Self::default()
     }
 
-    fn texture(&self, ui: &Ui, id: Id, g: &GridState, colors: &[Option<Color32>], bg: Color32) -> Option<TextureHandle> {
+    fn texture(
+        &self,
+        ui: &Ui,
+        id: Id,
+        g: &GridState,
+        colors: &[Option<Color32>],
+        bg: Color32,
+    ) -> Option<TextureHandle> {
         let max_side = ui.ctx().input(|i| i.max_texture_side).clamp(1, 8192);
         let sample = g.width().max(g.height()).div_ceil(max_side).max(1);
         let hash = content_hash(g, colors, bg, sample);
@@ -196,7 +203,11 @@ impl GridRenderer {
             }
             return Some(e.tex.clone());
         }
-        let tex = ui.ctx().load_texture(format!("adv-grid-{id:?}"), build_image(g, colors, bg, sample), TextureOptions::NEAREST);
+        let tex = ui.ctx().load_texture(
+            format!("adv-grid-{id:?}"),
+            build_image(g, colors, bg, sample),
+            TextureOptions::NEAREST,
+        );
         cache.insert(id, TexEntry { hash, tex: tex.clone(), last_pass: pass });
         Some(tex)
     }
@@ -249,7 +260,13 @@ impl EguiRenderer for GridRenderer {
         let bg = visuals.extreme_bg_color;
         painter.rect_filled(rect, 0.0, bg);
         if w == 0 || h == 0 {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "(empty grid)", FontId::proportional(12.0), visuals.weak_text_color());
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "(empty grid)",
+                FontId::proportional(12.0),
+                visuals.weak_text_color(),
+            );
             return;
         }
 
@@ -258,9 +275,8 @@ impl EguiRenderer for GridRenderer {
         let (xs, ys) = visible_range(rect.size(), ctx.pan, cell, w, h);
         let visible = xs.len() * ys.len();
         let colors = symbol_colors(g, bg);
-        let cell_rect = |x: usize, y: usize| {
-            Rect::from_min_size(origin + vec2(x as f32, y as f32) * cell, Vec2::splat(cell))
-        };
+        let cell_rect =
+            |x: usize, y: usize| Rect::from_min_size(origin + vec2(x as f32, y as f32) * cell, Vec2::splat(cell));
 
         if cell >= SHAPE_MIN_CELL && visible <= SHAPE_MAX_VISIBLE {
             let inset = if cell >= 8.0 { 0.5 } else { 0.0 };
@@ -300,7 +316,13 @@ impl EguiRenderer for GridRenderer {
                         let color = fill.map_or(visuals.text_color(), contrast_text_color);
                         let n = sym.chars().count().max(1) as f32;
                         let size = (cell * 0.7).min(cell * 1.15 / n).max(4.0);
-                        painter.text(cell_rect(x, y).center(), Align2::CENTER_CENTER, sym, FontId::monospace(size), color);
+                        painter.text(
+                            cell_rect(x, y).center(),
+                            Align2::CENTER_CENTER,
+                            sym,
+                            FontId::monospace(size),
+                            color,
+                        );
                     }
                 }
             }
@@ -322,8 +344,10 @@ impl EguiRenderer for GridRenderer {
             let color = m.style.as_deref().map_or(visuals.strong_text_color(), style_color);
             if cell >= 8.0 {
                 let size = (cell * 0.75).clamp(8.0, 18.0);
-                let galley = painter.layout_no_wrap(m.label.clone(), FontId::monospace(size), contrast_text_color(color));
-                let pill = Rect::from_center_size(r.center(), galley.size() + vec2(4.0, 0.0)).union(r.shrink(cell * 0.1));
+                let galley =
+                    painter.layout_no_wrap(m.label.clone(), FontId::monospace(size), contrast_text_color(color));
+                let pill =
+                    Rect::from_center_size(r.center(), galley.size() + vec2(4.0, 0.0)).union(r.shrink(cell * 0.1));
                 painter.rect_filled(pill, 3.0, color);
                 painter.galley(pill.center() - galley.size() * 0.5, galley, color);
             } else {

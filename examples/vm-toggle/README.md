@@ -1,7 +1,7 @@
 # vm-toggle (example solution)
 
 The worked example for the custom **`asm`** view kind
-([`crates/adv-viz-custom/GUIDE.md`](../../../crates/adv-viz-custom/GUIDE.md)). It runs an
+([`crates/adv-viz-custom/GUIDE.md`](../../crates/adv-viz-custom/GUIDE.md)). It runs an
 **invented** tiny assembly language and emits its execution as an `asm` view: the program
 listing with the pc, registers, a hotness heatmap, jump arrows and the self-modified lines.
 

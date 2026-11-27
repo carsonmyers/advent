@@ -115,7 +115,10 @@ pub fn pretty_json(v: &Value, max: usize) -> String {
 pub fn json_ui(ui: &mut Ui, id_salt: &str, heading: &str, v: &Value) {
     egui::CollapsingHeader::new(heading).id_salt(("adv-json", id_salt)).default_open(true).show(ui, |ui| {
         ScrollArea::both().id_salt(("adv-json-scroll", id_salt)).auto_shrink([false, true]).show(ui, |ui| {
-            ui.add(egui::Label::new(RichText::new(pretty_json(v, JSON_FALLBACK_MAX_BYTES)).monospace()).wrap_mode(egui::TextWrapMode::Extend));
+            ui.add(
+                egui::Label::new(RichText::new(pretty_json(v, JSON_FALLBACK_MAX_BYTES)).monospace())
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
         });
     });
 }

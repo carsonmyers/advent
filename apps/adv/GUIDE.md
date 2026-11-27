@@ -114,8 +114,8 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
     - `progress` offline fallback (50/24 stars), `challenge` offline error, `challenge --sample` from user
       samples, `fetch` offline error;
     - `new` from a fixture template (including the cached-input `parse_hint`), `auth status`;
-    - the Go demo (`solutions/examples/go-demo`, skipped without `go`) and the plain Python demo
-      (`solutions/examples/plain-demo`, skipped without `python`). Both are used in place, by pointing
+    - the Go demo (`examples/go-demo`, skipped without `go`) and the plain Python demo
+      (`examples/plain-demo`, skipped without `python`). Both are used in place, by pointing
       `solution_roots` at their absolute path.
 - **The `adv-e2e-echo` helper.** It is a plain `[[bin]]` of this crate (`test = false`, built automatically by
   `cargo test -p adv`, found through `CARGO_BIN_EXE_adv-e2e-echo`). That was simpler than a

@@ -38,11 +38,7 @@ pub struct AocProvider {
 impl AocProvider {
     /// **WP 1d.**
     pub fn new(config: AocConfig, cache_dir: PathBuf, token: TokenFn) -> Self {
-        Self {
-            config,
-            cache_dir,
-            token,
-        }
+        Self { config, cache_dir, token }
     }
 
     /// An adv-auth compatible token validator: fetches the current year's calendar with `token` and
@@ -54,9 +50,7 @@ impl AocProvider {
             return Err(ProviderError::NotAuthenticated);
         }
         let year = latest_year(Utc::now());
-        let html = self
-            .request(reqwest::Method::GET, &format!("/{year}"), token, None)
-            .await?;
+        let html = self.request(reqwest::Method::GET, &format!("/{year}"), token, None).await?;
         if !parse::is_logged_in(&html) {
             return Err(ProviderError::SessionExpired);
         }
@@ -65,18 +59,12 @@ impl AocProvider {
 
     /// `<cache_dir>/aoc/<year>/<day:02>/`.
     pub fn day_cache_dir(&self, id: &PuzzleId) -> PathBuf {
-        self.cache_dir
-            .join("aoc")
-            .join(id.set.to_string())
-            .join(format!("{:02}", id.puzzle))
+        self.cache_dir.join("aoc").join(id.set.to_string()).join(format!("{:02}", id.puzzle))
     }
 
     /// `<cache_dir>/aoc/<year>/calendar.html`.
     pub fn calendar_cache_path(&self, year: u32) -> PathBuf {
-        self.cache_dir
-            .join("aoc")
-            .join(year.to_string())
-            .join("calendar.html")
+        self.cache_dir.join("aoc").join(year.to_string()).join("calendar.html")
     }
 
     fn base(&self) -> &str {
@@ -84,10 +72,7 @@ impl AocProvider {
     }
 
     fn token(&self) -> Result<String, ProviderError> {
-        (self.token)()
-            .map(|t| t.trim().to_string())
-            .filter(|t| !t.is_empty())
-            .ok_or(ProviderError::NotAuthenticated)
+        (self.token)().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).ok_or(ProviderError::NotAuthenticated)
     }
 
     /// Reject puzzles that don't exist (`NotFound`) or are still locked (`Locked`), without any IO.
@@ -114,11 +99,8 @@ impl AocProvider {
         };
         let mut last = slot.lock().await;
         let secs = self.config.throttle_secs;
-        let min = if secs.is_finite() && secs > 0.0 {
-            Duration::from_secs_f64(secs.min(3600.0))
-        } else {
-            Duration::ZERO
-        };
+        let min =
+            if secs.is_finite() && secs > 0.0 { Duration::from_secs_f64(secs.min(3600.0)) } else { Duration::ZERO };
         if let Some(t) = *last {
             let elapsed = t.elapsed();
             if elapsed < min {
@@ -144,17 +126,9 @@ impl AocProvider {
             .header(reqwest::header::COOKIE, format!("session={token}"))
             .header(reqwest::header::USER_AGENT, &self.config.user_agent);
         if let Some(body) = form {
-            rb = rb
-                .header(
-                    reqwest::header::CONTENT_TYPE,
-                    "application/x-www-form-urlencoded",
-                )
-                .body(body);
+            rb = rb.header(reqwest::header::CONTENT_TYPE, "application/x-www-form-urlencoded").body(body);
         }
-        let resp = rb
-            .send()
-            .await
-            .map_err(|e| ProviderError::Network(e.to_string()))?;
+        let resp = rb.send().await.map_err(|e| ProviderError::Network(e.to_string()))?;
         let status = resp.status();
         // Only redirects we refused to follow (to the login pages) arrive here as 3xx.
         if status.is_redirection() || is_login_path(resp.url().path()) {
@@ -169,9 +143,7 @@ impl AocProvider {
             }
             _ => {}
         }
-        resp.text()
-            .await
-            .map_err(|e| ProviderError::Network(e.to_string()))
+        resp.text().await.map_err(|e| ProviderError::Network(e.to_string()))
     }
 
     fn page_url(&self, id: &PuzzleId) -> String {
@@ -227,9 +199,7 @@ pub fn form_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'*' => {
-                out.push(b as char)
-            }
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'*' => out.push(b as char),
             b' ' => out.push('+'),
             _ => out.push_str(&format!("%{b:02X}")),
         }
@@ -266,10 +236,7 @@ pub fn current_puzzle(now: DateTime<Utc>) -> Option<PuzzleId> {
 }
 
 fn mtime_utc(path: &Path) -> Option<DateTime<Utc>> {
-    std::fs::metadata(path)
-        .and_then(|m| m.modified())
-        .ok()
-        .map(DateTime::<Utc>::from)
+    std::fs::metadata(path).and_then(|m| m.modified()).ok().map(DateTime::<Utc>::from)
 }
 
 async fn write_file(path: &Path, contents: &str) -> Result<(), ProviderError> {
@@ -280,10 +247,7 @@ async fn write_file(path: &Path, contents: &str) -> Result<(), ProviderError> {
     Ok(())
 }
 
-async fn write_samples(
-    path: &Path,
-    samples: &adv_core::samples::SampleSet,
-) -> Result<(), ProviderError> {
+async fn write_samples(path: &Path, samples: &adv_core::samples::SampleSet) -> Result<(), ProviderError> {
     let text = toml::to_string(samples).map_err(std::io::Error::other)?;
     write_file(path, &text).await
 }
@@ -297,11 +261,7 @@ impl Provider for AocProvider {
         EventId::aoc()
     }
     fn labels(&self) -> Labels {
-        Labels {
-            event: "Advent of Code",
-            set: "Year",
-            puzzle: "Day",
-        }
+        Labels { event: "Advent of Code", set: "Year", puzzle: "Day" }
     }
     fn parts_per_puzzle(&self) -> u8 {
         2
@@ -321,11 +281,7 @@ impl Provider for AocProvider {
     fn web_url(&self, id: &PuzzleId) -> String {
         format!("{}/{}/day/{}", self.config.base_url, id.set, id.puzzle)
     }
-    async fn description(
-        &self,
-        id: &PuzzleId,
-        refresh: bool,
-    ) -> Result<PuzzleDescription, ProviderError> {
+    async fn description(&self, id: &PuzzleId, refresh: bool) -> Result<PuzzleDescription, ProviderError> {
         self.guard(id, Utc::now())?;
         let dir = self.day_cache_dir(id);
         let html_path = dir.join("description.html");
@@ -334,15 +290,9 @@ impl Provider for AocProvider {
 
         if let Ok(cached) = tokio::fs::read_to_string(&html_path).await {
             let stale = stale_path.exists();
-            let complete = parse::split_day(&cached)
-                .map(|p| p.is_complete())
-                .unwrap_or(false);
+            let complete = parse::split_day(&cached).map(|p| p.is_complete()).unwrap_or(false);
             if !stale && !(refresh && !complete) {
-                let d = self.build_description(
-                    id,
-                    &cached,
-                    mtime_utc(&html_path).unwrap_or_else(Utc::now),
-                )?;
+                let d = self.build_description(id, &cached, mtime_utc(&html_path).unwrap_or_else(Utc::now))?;
                 if !samples_path.exists() {
                     write_samples(&samples_path, &d.samples).await?;
                 }
@@ -351,14 +301,7 @@ impl Provider for AocProvider {
         }
 
         let token = self.token()?;
-        let html = self
-            .request(
-                reqwest::Method::GET,
-                &format!("/{}/day/{}", id.set, id.puzzle),
-                &token,
-                None,
-            )
-            .await?;
+        let html = self.request(reqwest::Method::GET, &format!("/{}/day/{}", id.set, id.puzzle), &token, None).await?;
         if !parse::is_logged_in(&html) {
             return Err(ProviderError::SessionExpired);
         }
@@ -375,14 +318,8 @@ impl Provider for AocProvider {
             return Ok(cached);
         }
         let token = self.token()?;
-        let text = self
-            .request(
-                reqwest::Method::GET,
-                &format!("/{}/day/{}/input", id.set, id.puzzle),
-                &token,
-                None,
-            )
-            .await?;
+        let text =
+            self.request(reqwest::Method::GET, &format!("/{}/day/{}/input", id.set, id.puzzle), &token, None).await?;
         write_file(&path, &text).await?;
         Ok(text)
     }
@@ -404,9 +341,7 @@ impl Provider for AocProvider {
             return parse::calendar(set, &cached);
         }
         let token = self.token()?;
-        let html = self
-            .request(reqwest::Method::GET, &format!("/{set}"), &token, None)
-            .await?;
+        let html = self.request(reqwest::Method::GET, &format!("/{set}"), &token, None).await?;
         if !parse::is_logged_in(&html) {
             return Err(ProviderError::SessionExpired);
         }
@@ -423,12 +358,7 @@ impl Provider for AocProvider {
         let token = self.token()?;
         let body = format!("level={}&answer={}", part.part, form_encode(answer.trim()));
         let html = self
-            .request(
-                reqwest::Method::POST,
-                &format!("/{}/day/{}/answer", id.set, id.puzzle),
-                &token,
-                Some(body),
-            )
+            .request(reqwest::Method::POST, &format!("/{}/day/{}/answer", id.set, id.puzzle), &token, Some(body))
             .await?;
         let outcome = match parse::submit_response(&html) {
             Ok(o) => o,

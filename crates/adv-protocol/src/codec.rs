@@ -91,7 +91,12 @@ mod tests {
             Message::Log { level: LogLevel::Warn, msg: "hi".into() },
             Message::Progress { done: 3, total: Some(10), label: None },
             Message::Value { name: "steps".into(), value: json!(5) },
-            Message::View { id: "g".into(), kind: "grid".into(), title: Some("Map".into()), props: json!({"palette":{"#":"gray"}}) },
+            Message::View {
+                id: "g".into(),
+                kind: "grid".into(),
+                title: Some("Map".into()),
+                props: json!({"palette":{"#":"gray"}}),
+            },
             Message::Snapshot { id: "g".into(), data: json!({"rows":["#.",".#"]}) },
             Message::Patch { id: "g".into(), ops: vec![json!({"op":"set","x":0,"y":0,"v":"."})] },
             Message::frame(Some("step 1".into())),

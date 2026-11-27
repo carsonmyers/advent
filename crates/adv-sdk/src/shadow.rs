@@ -141,7 +141,8 @@ impl GridSh {
             };
             GridData { rows: Some(rows), cells: None }
         } else {
-            let cells = if self.w == 0 { vec![vec![]; self.h] } else { self.cells.chunks(w).map(|r| r.to_vec()).collect() };
+            let cells =
+                if self.w == 0 { vec![vec![]; self.h] } else { self.cells.chunks(w).map(|r| r.to_vec()).collect() };
             GridData { rows: None, cells: Some(cells) }
         }
     }
@@ -684,7 +685,11 @@ mod tests {
 
     #[test]
     fn map_del_reindexes() {
-        let mut m = Shadow::Map(MapSh::from_entries(vec![("a".into(), 1.into()), ("b".into(), 2.into()), ("c".into(), 3.into())]));
+        let mut m = Shadow::Map(MapSh::from_entries(vec![
+            ("a".into(), 1.into()),
+            ("b".into(), 2.into()),
+            ("c".into(), 3.into()),
+        ]));
         m.apply(Op::Map(MapOp::Del { k: "a".into() }));
         m.apply(Op::Map(MapOp::Set { k: "c".into(), v: 9.into() }));
         let mut out = vec![];

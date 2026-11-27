@@ -40,16 +40,18 @@ mod shadow;
 mod views;
 
 pub use adv_protocol::{LayoutNode, LogLevel};
-pub use ctx::{layout, Ctx};
+pub use ctx::{Ctx, layout};
 pub use emit::Emitter;
 pub use input::Input;
-pub use run::{exit, run, run_with, STACK_SIZE};
-pub use views::{ArrayView, CodeView, CustomView, GraphView, GridView, MapView, MemoryView, SeriesView, TextView, TreeView};
+pub use run::{STACK_SIZE, exit, run, run_with};
+pub use views::{
+    ArrayView, CodeView, CustomView, GraphView, GridView, MapView, MemoryView, SeriesView, TextView, TreeView,
+};
 
 /// Everything a solution usually needs: `use adv_sdk::prelude::*;`.
 pub mod prelude {
     pub use crate::kit::*;
-    pub use crate::{layout, run, Ctx, Input};
+    pub use crate::{Ctx, Input, layout, run};
 }
 
 #[cfg(test)]

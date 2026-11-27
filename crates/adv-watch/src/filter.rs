@@ -56,10 +56,7 @@ impl PathFilter {
     /// canonicalized leniently (missing paths are fine). Invalid globs and unreadable
     /// `.gitignore` files are skipped and reported via [`PathFilter::errors`].
     pub fn new(roots: &[PathBuf], registry: &Registry) -> Self {
-        let roots = roots
-            .iter()
-            .map(|r| NormPath::new(&canonicalize_lenient(r)))
-            .collect();
+        let roots = roots.iter().map(|r| NormPath::new(&canonicalize_lenient(r))).collect();
         let mut errors = Vec::new();
         let mut solutions: Vec<SolutionFilter> = registry
             .solutions
@@ -85,21 +82,11 @@ impl PathFilter {
                     errors.push(format!("{}: .gitignore: {e}", s.id));
                     Gitignore::empty()
                 });
-                SolutionFilter {
-                    id: s.id.clone(),
-                    dir,
-                    include,
-                    exclude,
-                    gitignore,
-                }
+                SolutionFilter { id: s.id.clone(), dir, include, exclude, gitignore }
             })
             .collect();
         solutions.sort_by(|a, b| b.dir.len().cmp(&a.dir.len()).then_with(|| a.id.cmp(&b.id)));
-        Self {
-            roots,
-            solutions,
-            errors,
-        }
+        Self { roots, solutions, errors }
     }
 
     /// Problems found while building (invalid globs, bad `.gitignore`).
@@ -114,9 +101,7 @@ impl PathFilter {
     }
 
     fn owner(&self, p: &NormPath) -> Option<&SolutionFilter> {
-        self.solutions
-            .iter()
-            .find(|s| p.len() > s.dir.len() && p.starts_with(&s.dir))
+        self.solutions.iter().find(|s| p.len() > s.dir.len() && p.starts_with(&s.dir))
     }
 
     /// Classify one changed path. Rules, in order:
@@ -133,11 +118,7 @@ impl PathFilter {
     ///    to the solution dir; a survivor → [`Hit::Solution`].
     pub fn classify(&self, path: &Path, kind: ChangeKind, is_dir: bool) -> Option<Hit> {
         let p = NormPath::new(path);
-        let root = self
-            .roots
-            .iter()
-            .filter(|r| p.starts_with(r))
-            .max_by_key(|r| r.len())?;
+        let root = self.roots.iter().filter(|r| p.starts_with(r)).max_by_key(|r| r.len())?;
         let ignored: Vec<String> = ALWAYS_IGNORED_DIRS.iter().map(|d| name_key(d)).collect();
         if p.keys[root.len()..].iter().any(|k| ignored.contains(k)) {
             return None;
@@ -164,11 +145,7 @@ impl PathFilter {
         if owner.exclude.is_match(&rel) {
             return None;
         }
-        if owner
-            .gitignore
-            .matched_path_or_any_parents(Path::new(&rel), is_dir)
-            .is_ignore()
-        {
+        if owner.gitignore.matched_path_or_any_parents(Path::new(&rel), is_dir).is_ignore() {
             return None;
         }
         Some(Hit::Solution(owner.id.clone()))
@@ -220,11 +197,7 @@ mod tests {
             language: None,
             description: None,
             build: None,
-            run: Command {
-                command: vec!["true".into()],
-                env: BTreeMap::new(),
-                timeout_secs: None,
-            },
+            run: Command { command: vec!["true".into()], env: BTreeMap::new(), timeout_secs: None },
             watch: WatchSpec {
                 include: include.iter().map(|s| s.to_string()).collect(),
                 exclude: exclude.iter().map(|s| s.to_string()).collect(),
@@ -238,14 +211,7 @@ mod tests {
         for (rel, m) in sols {
             let id = SolutionId(rel.to_string());
             let dir = rel.split('/').fold(root.to_path_buf(), |d, c| d.join(c));
-            r.solutions.insert(
-                id.clone(),
-                SolutionRef {
-                    id,
-                    dir,
-                    manifest: Arc::new(m.clone()),
-                },
-            );
+            r.solutions.insert(id.clone(), SolutionRef { id, dir, manifest: Arc::new(m.clone()) });
         }
         r
     }
@@ -273,27 +239,12 @@ mod tests {
     #[test]
     fn nested_solutions_pick_deepest() {
         let b = base();
-        let reg = registry(
-            &b,
-            &[
-                ("s/a", manifest(&[], &[])),
-                ("s/a/inner", manifest(&[], &[])),
-            ],
-        );
+        let reg = registry(&b, &[("s/a", manifest(&[], &[])), ("s/a/inner", manifest(&[], &[]))]);
         let f = PathFilter::new(&[j(&b, "s")], &reg);
         assert_eq!(f.classify(&j(&b, "s/a/main.py"), M, false), sol("s/a"));
-        assert_eq!(
-            f.classify(&j(&b, "s/a/inner/main.py"), M, false),
-            sol("s/a/inner")
-        );
-        assert_eq!(
-            f.classify(&j(&b, "s/a/inner2/main.py"), M, false),
-            sol("s/a")
-        );
-        assert_eq!(
-            f.owner_of(&j(&b, "s/a/inner/x/y.rs")),
-            Some(&SolutionId("s/a/inner".into()))
-        );
+        assert_eq!(f.classify(&j(&b, "s/a/inner/main.py"), M, false), sol("s/a/inner"));
+        assert_eq!(f.classify(&j(&b, "s/a/inner2/main.py"), M, false), sol("s/a"));
+        assert_eq!(f.owner_of(&j(&b, "s/a/inner/x/y.rs")), Some(&SolutionId("s/a/inner".into())));
         // Not owned.
         assert_eq!(f.classify(&j(&b, "s/other.txt"), M, false), None);
         assert_eq!(f.classify(&j(&b, "s/b/main.py"), C, false), None);
@@ -307,17 +258,10 @@ mod tests {
         let b = base();
         let reg = registry(&b, &[("s/a", manifest(&[], &[]))]);
         let f = PathFilter::new(&[j(&b, "s")], &reg);
-        let p = PathBuf::from(format!(
-            r"\\?\{}",
-            j(&b, "S/A/Main.py").display().to_string().to_uppercase()
-        ));
+        let p = PathBuf::from(format!(r"\\?\{}", j(&b, "S/A/Main.py").display().to_string().to_uppercase()));
         assert_eq!(f.classify(&p, M, false), sol("s/a"));
         assert_eq!(
-            f.classify(
-                Path::new(r"\\?\C:\NONEXISTENT-ADV-WATCH\PROJ\S\A\ADV.TOML"),
-                M,
-                false
-            ),
+            f.classify(Path::new(r"\\?\C:\NONEXISTENT-ADV-WATCH\PROJ\S\A\ADV.TOML"), M, false),
             Some(Hit::Manifests)
         );
     }
@@ -325,30 +269,17 @@ mod tests {
     #[test]
     fn include_and_exclude_globs() {
         let b = base();
-        let reg = registry(
-            &b,
-            &[(
-                "s/a",
-                manifest(&["**/*.py", "data/*"], &["tests/**", "**/*_gen.py"]),
-            )],
-        );
+        let reg = registry(&b, &[("s/a", manifest(&["**/*.py", "data/*"], &["tests/**", "**/*_gen.py"]))]);
         let f = PathFilter::new(&[j(&b, "s")], &reg);
         assert_eq!(f.classify(&j(&b, "s/a/main.py"), M, false), sol("s/a"));
         assert_eq!(f.classify(&j(&b, "s/a/lib/util.py"), M, false), sol("s/a"));
         assert_eq!(f.classify(&j(&b, "s/a/data/in.txt"), M, false), sol("s/a"));
-        assert_eq!(
-            f.classify(&j(&b, "s/a/data/deep/in.txt"), M, false),
-            None,
-            "* does not cross /"
-        );
+        assert_eq!(f.classify(&j(&b, "s/a/data/deep/in.txt"), M, false), None, "* does not cross /");
         assert_eq!(f.classify(&j(&b, "s/a/README.md"), M, false), None);
         assert_eq!(f.classify(&j(&b, "s/a/tests/test_x.py"), M, false), None);
         assert_eq!(f.classify(&j(&b, "s/a/lib/x_gen.py"), M, false), None);
         // The manifest itself is always a manifest event, regardless of globs.
-        assert_eq!(
-            f.classify(&j(&b, "s/a/adv.toml"), M, false),
-            Some(Hit::Manifests)
-        );
+        assert_eq!(f.classify(&j(&b, "s/a/adv.toml"), M, false), Some(Hit::Manifests));
     }
 
     #[test]
@@ -358,11 +289,7 @@ mod tests {
         let f = PathFilter::new(&[j(&b, "s")], &reg);
         assert_eq!(f.classify(&j(&b, "s/a/anything.xyz"), M, false), sol("s/a"));
         assert_eq!(f.classify(&j(&b, "s/a/notes.md"), M, false), None);
-        assert_eq!(
-            f.classify(&j(&b, "s/a/sub/notes.md"), M, false),
-            sol("s/a"),
-            "*.md is root-only"
-        );
+        assert_eq!(f.classify(&j(&b, "s/a/sub/notes.md"), M, false), sol("s/a"), "*.md is root-only");
     }
 
     #[test]
@@ -385,10 +312,7 @@ mod tests {
             assert_eq!(f.classify(&j(&b, rel), M, false), None, "{rel}");
         }
         // adv.toml under an ignored dir is not a manifest either.
-        assert_eq!(
-            f.classify(&j(&b, "s/a/node_modules/p/adv.toml"), C, false),
-            None
-        );
+        assert_eq!(f.classify(&j(&b, "s/a/node_modules/p/adv.toml"), C, false), None);
         // But a root that happens to live under a dir named `target` still works.
         let b2 = j(&b, "target/proj");
         let reg2 = registry(&b2, &[("a", manifest(&[], &[]))]);
@@ -402,14 +326,8 @@ mod tests {
         let reg = registry(&b, &[("s/a", manifest(&[], &[]))]);
         let f = PathFilter::new(&[j(&b, "s")], &reg);
         // New manifest in an unowned directory.
-        assert_eq!(
-            f.classify(&j(&b, "s/new/adv.toml"), C, false),
-            Some(Hit::Manifests)
-        );
-        assert_eq!(
-            f.classify(&j(&b, "s/a/adv.toml"), R, false),
-            Some(Hit::Manifests)
-        );
+        assert_eq!(f.classify(&j(&b, "s/new/adv.toml"), C, false), Some(Hit::Manifests));
+        assert_eq!(f.classify(&j(&b, "s/a/adv.toml"), R, false), Some(Hit::Manifests));
         // Solution dir removed / renamed away, or an ancestor of it.
         assert_eq!(f.classify(&j(&b, "s/a"), R, false), Some(Hit::Manifests));
         assert_eq!(f.classify(&j(&b, "s"), R, false), Some(Hit::Manifests));

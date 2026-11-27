@@ -22,11 +22,7 @@ pub(crate) struct NormPath {
 impl NormPath {
     pub fn new(p: &Path) -> Self {
         let path = strip_verbatim(p);
-        let keys = path
-            .components()
-            .filter(|c| !matches!(c, Component::CurDir))
-            .map(key)
-            .collect();
+        let keys = path.components().filter(|c| !matches!(c, Component::CurDir)).map(key).collect();
         Self { path, keys }
     }
 
@@ -36,8 +32,7 @@ impl NormPath {
 
     /// `self` is `ancestor` or lies below it.
     pub fn starts_with(&self, ancestor: &NormPath) -> bool {
-        self.keys.len() >= ancestor.keys.len()
-            && self.keys[..ancestor.keys.len()] == ancestor.keys[..]
+        self.keys.len() >= ancestor.keys.len() && self.keys[..ancestor.keys.len()] == ancestor.keys[..]
     }
 
     /// The components of `self` after the first `n`, joined with `/` (original case).
@@ -60,20 +55,12 @@ impl NormPath {
 
 fn key(c: Component<'_>) -> String {
     let s = c.as_os_str().to_string_lossy();
-    if cfg!(windows) {
-        s.replace('/', "\\").to_lowercase()
-    } else {
-        s.into_owned()
-    }
+    if cfg!(windows) { s.replace('/', "\\").to_lowercase() } else { s.into_owned() }
 }
 
 /// Comparison key for a single file name (lowercased on Windows).
 pub(crate) fn name_key(name: &str) -> String {
-    if cfg!(windows) {
-        name.to_lowercase()
-    } else {
-        name.to_owned()
-    }
+    if cfg!(windows) { name.to_lowercase() } else { name.to_owned() }
 }
 
 /// Strip Windows verbatim prefixes. A no-op on other platforms.
@@ -139,14 +126,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn strips_verbatim_and_ignores_case() {
-        assert_eq!(
-            strip_verbatim(Path::new(r"\\?\C:\a\b")),
-            PathBuf::from(r"C:\a\b")
-        );
-        assert_eq!(
-            strip_verbatim(Path::new(r"\\?\UNC\srv\share\x")),
-            PathBuf::from(r"\\srv\share\x")
-        );
+        assert_eq!(strip_verbatim(Path::new(r"\\?\C:\a\b")), PathBuf::from(r"C:\a\b"));
+        assert_eq!(strip_verbatim(Path::new(r"\\?\UNC\srv\share\x")), PathBuf::from(r"\\srv\share\x"));
         let a = NormPath::new(Path::new(r"\\?\C:\Projects\Adv"));
         let b = NormPath::new(Path::new(r"c:/projects/adv/Sol/main.py"));
         assert!(b.starts_with(&a));

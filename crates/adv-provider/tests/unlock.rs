@@ -12,11 +12,7 @@ fn utc(y: i32, mo: u32, d: u32, h: u32, mi: u32, s: u32) -> DateTime<Utc> {
 }
 
 fn provider() -> AocProvider {
-    AocProvider::new(
-        AocConfig::default(),
-        std::env::temp_dir(),
-        Arc::new(|| None),
-    )
+    AocProvider::new(AocConfig::default(), std::env::temp_dir(), Arc::new(|| None))
 }
 
 #[test]
@@ -32,14 +28,8 @@ fn days_per_year() {
 fn unlock_is_midnight_eastern() {
     let p = provider();
     // EST = UTC-5 in December.
-    assert_eq!(
-        p.unlock_time(&PuzzleId::aoc(2024, 1)),
-        utc(2024, 12, 1, 5, 0, 0)
-    );
-    assert_eq!(
-        p.unlock_time(&PuzzleId::aoc(2025, 12)),
-        utc(2025, 12, 12, 5, 0, 0)
-    );
+    assert_eq!(p.unlock_time(&PuzzleId::aoc(2024, 1)), utc(2024, 12, 1, 5, 0, 0));
+    assert_eq!(p.unlock_time(&PuzzleId::aoc(2025, 12)), utc(2025, 12, 12, 5, 0, 0));
     let id = PuzzleId::aoc(2024, 3);
     assert!(!p.is_unlocked(&id, utc(2024, 12, 3, 4, 59, 59)));
     assert!(p.is_unlocked(&id, utc(2024, 12, 3, 5, 0, 0)));
@@ -51,21 +41,12 @@ fn current_puzzle_eastern_boundaries() {
     let p = provider();
     // 23:59 Nov 30 Eastern is still November.
     assert_eq!(p.current(utc(2024, 12, 1, 4, 59, 0)), None);
-    assert_eq!(
-        p.current(utc(2024, 12, 1, 5, 0, 0)),
-        Some(PuzzleId::aoc(2024, 1))
-    );
+    assert_eq!(p.current(utc(2024, 12, 1, 5, 0, 0)), Some(PuzzleId::aoc(2024, 1)));
     // 03:00 UTC Dec 26 is still Dec 25 in New York.
-    assert_eq!(
-        p.current(utc(2024, 12, 26, 3, 0, 0)),
-        Some(PuzzleId::aoc(2024, 25))
-    );
+    assert_eq!(p.current(utc(2024, 12, 26, 3, 0, 0)), Some(PuzzleId::aoc(2024, 25)));
     assert_eq!(p.current(utc(2024, 12, 26, 5, 0, 0)), None);
     // 2025 has 12 days.
-    assert_eq!(
-        p.current(utc(2025, 12, 12, 12, 0, 0)),
-        Some(PuzzleId::aoc(2025, 12))
-    );
+    assert_eq!(p.current(utc(2025, 12, 12, 12, 0, 0)), Some(PuzzleId::aoc(2025, 12)));
     assert_eq!(p.current(utc(2025, 12, 13, 12, 0, 0)), None);
     assert_eq!(p.current(utc(2025, 7, 4, 12, 0, 0)), None);
     // Jan 1 00:30 UTC is still Dec 31 Eastern — outside the event either way.

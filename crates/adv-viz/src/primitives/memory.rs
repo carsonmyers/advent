@@ -1,5 +1,5 @@
 use super::common::*;
-use crate::{VizError, ViewState};
+use crate::{ViewState, VizError};
 use adv_protocol::views::{MemoryData, MemoryOp, MemoryProps, kinds};
 use indexmap::IndexMap;
 use serde_json::{Value, json};

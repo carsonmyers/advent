@@ -3,7 +3,7 @@
 use crate::emit::Emitter;
 use crate::shadow::*;
 use crate::views::*;
-use adv_protocol::views::{kinds, CodeData, GraphData, MemoryData};
+use adv_protocol::views::{CodeData, GraphData, MemoryData, kinds};
 use adv_protocol::{Format, Invocation, LayoutNode, LogLevel, SplitDir};
 use serde_json::Value;
 use std::fmt::Display;
@@ -129,8 +129,14 @@ impl Ctx {
         GridView { h: Handle::new(&self.em, id, kinds::GRID, || Shadow::Grid(GridSh::from_cells(rows_to_cells(rows)))) }
     }
     /// A grid of short string cells (e.g. numbers), row-major.
-    pub fn grid_cells<R: IntoIterator<Item = V>, V: Display>(&self, id: &str, cells: impl IntoIterator<Item = R>) -> GridView {
-        GridView { h: Handle::new(&self.em, id, kinds::GRID, || Shadow::Grid(GridSh::from_cells(cells_to_strings(cells)))) }
+    pub fn grid_cells<R: IntoIterator<Item = V>, V: Display>(
+        &self,
+        id: &str,
+        cells: impl IntoIterator<Item = R>,
+    ) -> GridView {
+        GridView {
+            h: Handle::new(&self.em, id, kinds::GRID, || Shadow::Grid(GridSh::from_cells(cells_to_strings(cells)))),
+        }
     }
     pub fn array<V: Into<Value>>(&self, id: &str, items: impl IntoIterator<Item = V>) -> ArrayView {
         ArrayView {
@@ -149,13 +155,20 @@ impl Ctx {
     }
     /// A graph, initially empty. Chain `.directed(true)` for arrows.
     pub fn graph(&self, id: &str) -> GraphView {
-        GraphView { h: Handle::new(&self.em, id, kinds::GRAPH, || Shadow::Graph(GraphSh { data: GraphData::default(), ..Default::default() })) }
+        GraphView {
+            h: Handle::new(&self.em, id, kinds::GRAPH, || {
+                Shadow::Graph(GraphSh { data: GraphData::default(), ..Default::default() })
+            }),
+        }
     }
     /// A code listing.
     pub fn code<S: Display>(&self, id: &str, lines: impl IntoIterator<Item = S>) -> CodeView {
         CodeView {
             h: Handle::new(&self.em, id, kinds::CODE, || {
-                Shadow::Code(CodeSh { data: CodeData { lines: lines.into_iter().map(|l| l.to_string()).collect(), pc: None }, ..Default::default() })
+                Shadow::Code(CodeSh {
+                    data: CodeData { lines: lines.into_iter().map(|l| l.to_string()).collect(), pc: None },
+                    ..Default::default()
+                })
             }),
         }
     }
@@ -163,7 +176,10 @@ impl Ctx {
     pub fn memory(&self, id: &str, cells: impl IntoIterator<Item = i64>) -> MemoryView {
         MemoryView {
             h: Handle::new(&self.em, id, kinds::MEMORY, || {
-                Shadow::Memory(MemorySh { data: MemoryData { cells: cells.into_iter().collect(), base: 0 }, ..Default::default() })
+                Shadow::Memory(MemorySh {
+                    data: MemoryData { cells: cells.into_iter().collect(), base: 0 },
+                    ..Default::default()
+                })
             }),
         }
     }

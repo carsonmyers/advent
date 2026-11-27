@@ -1,5 +1,5 @@
 use super::common::*;
-use crate::{VizError, ViewState};
+use crate::{ViewState, VizError};
 use adv_protocol::views::{CodeData, CodeOp, kinds};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -86,10 +86,8 @@ impl CodeState {
                 }
                 self.lines.insert(line, text);
                 let shift = |l: &usize| Some(if *l >= line { l + 1 } else { *l });
-                self.annotations = std::mem::take(&mut self.annotations)
-                    .into_iter()
-                    .map(|(l, s)| (shift(&l).unwrap(), s))
-                    .collect();
+                self.annotations =
+                    std::mem::take(&mut self.annotations).into_iter().map(|(l, s)| (shift(&l).unwrap(), s)).collect();
                 self.highlights.remap(shift);
             }
             CodeOp::DeleteLine { line } => {

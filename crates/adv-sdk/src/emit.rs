@@ -16,7 +16,7 @@
 //! * I/O errors (e.g. the companion closed the pipe) are swallowed; output stops.
 
 use crate::shadow::{Change, Op, Shadow};
-use adv_protocol::{encode, Format, LayoutNode, LogLevel, Message};
+use adv_protocol::{Format, LayoutNode, LogLevel, Message, encode};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -361,7 +361,12 @@ impl Inner {
             s.declared = true;
             s.data_dirty = false;
             s.deco_dirty = false;
-            let msg = Message::View { id: s.id.clone(), kind: s.kind.clone(), title: s.title.clone(), props: s.props.clone() };
+            let msg = Message::View {
+                id: s.id.clone(),
+                kind: s.kind.clone(),
+                title: s.title.clone(),
+                props: s.props.clone(),
+            };
             let line = encode(&msg);
             let r = self.out.write_all(line.as_bytes()).and_then(|_| self.out.write_all(b"\n"));
             self.io(r);

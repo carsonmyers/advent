@@ -18,7 +18,7 @@ import sys
 try:
     import adv  # noqa: F401
 except ImportError:  # not on PYTHONPATH: use the SDK next to this file
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "sdk", "python"))
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "sdk", "python"))
 
 from adv import run
 

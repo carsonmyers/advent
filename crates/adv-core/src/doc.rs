@@ -10,24 +10,45 @@ pub struct Doc {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Block {
-    Heading { level: u8, inlines: Vec<Inline> },
-    Para { inlines: Vec<Inline> },
+    Heading {
+        level: u8,
+        inlines: Vec<Inline>,
+    },
+    Para {
+        inlines: Vec<Inline>,
+    },
     /// Preformatted block (sample inputs etc.). `emphasized` lines/spans are dropped; plain text.
-    Code { text: String },
-    List { ordered: bool, items: Vec<Vec<Inline>> },
+    Code {
+        text: String,
+    },
+    List {
+        ordered: bool,
+        items: Vec<Vec<Inline>>,
+    },
     Rule,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Inline {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// AoC uses `<em>` for key facts; `<em class="star">` too.
-    Em { text: String },
-    Code { text: String },
+    Em {
+        text: String,
+    },
+    Code {
+        text: String,
+    },
     /// Emphasized code, AoC's way of marking answers: `<code><em>…</em></code>`.
-    CodeEm { text: String },
-    Link { text: String, url: String },
+    CodeEm {
+        text: String,
+    },
+    Link {
+        text: String,
+        url: String,
+    },
 }
 
 impl Doc {

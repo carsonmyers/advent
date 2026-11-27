@@ -6,7 +6,7 @@ description = "Python SDK demo: sum of ints (part 1, with a grid view), sum of l
 
 [run]
 command = ["python", "main.py"]
-env = { PYTHONPATH = "${ADV_SOLUTION_DIR}/../../../sdk/python", PYTHONDONTWRITEBYTECODE = "1" }
+env = { PYTHONPATH = "${ADV_SOLUTION_DIR}/../../sdk/python", PYTHONDONTWRITEBYTECODE = "1" }
 
 [watch]
 include = ["**/*.py"]

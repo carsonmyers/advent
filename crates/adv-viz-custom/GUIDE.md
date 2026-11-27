@@ -40,7 +40,7 @@ walks through it as **the tutorial for writing a custom kind end to end**.
 | [tests/asm_tui.rs](tests/asm_tui.rs) | buffer tests: pc marker, modified style, register highlight, heat gutter, arrows, auto-scroll, narrow layout |
 | [tests/asm_egui.rs](tests/asm_egui.rs) | headless egui: text, curves, tooltip (pure and hovered), degenerate states, big-program scroll |
 | [tests/example_fixture.rs](tests/example_fixture.rs) | the example solution's recorded output → `Timeline` → TUI; v2 vs v3 agreement; manifest validity |
-| [../../solutions/examples/vm-toggle](../../solutions/examples/vm-toggle/README.md) | the emitting side: a Rust SDK solution |
+| [../../examples/vm-toggle](../../examples/vm-toggle/README.md) | the emitting side: a Rust SDK solution |
 
 ---
 
@@ -168,7 +168,7 @@ three. Renderer features are optional, so a headless consumer can depend on the 
 `default-features = false` (the workspace does) and get only the state.
 
 ### Step 6 — Emitting from a solution
-[solutions/examples/vm-toggle/src/main.rs](../../solutions/examples/vm-toggle/src/main.rs):
+[examples/vm-toggle/src/main.rs](../../examples/vm-toggle/src/main.rs):
 ```rust
 let view = ctx.custom("asm", "vm", json!({"registers": ["a","b","c","d"], "radix": 10, "arrows": true}))
     .title("toggle VM");
@@ -197,7 +197,7 @@ A Rust emitter may also build ops with the typed `adv_viz_custom::asm::AsmOp` an
 3. Add `src/<kind>/tui.rs` and `src/<kind>/egui.rs`, behind the features.
 4. Add the kind to `KINDS` and to each `register_*`.
 5. Add tests: state ops and errors, a TUI `Buffer` render, an egui headless render, and a recorded fixture through `Timeline`.
-6. Add an example under `solutions/examples/`.
+6. Add an example under `examples/`.
 
 ## Data flow & concurrency model
 ```
@@ -217,9 +217,9 @@ caller's `TuiCtx`/`EguiCtx` and in egui temp memory, keyed by `id_salt`.
 ## Testing
 - `cargo test -p adv-viz-custom` runs 22 tests: `asm_state` 10, `asm_tui` 5, `asm_egui` 3 and `example_fixture` 4. With `--no-default-features`, the state and fixture tests still run.
 - Lint: `cargo clippy -p adv-viz-custom --all-targets --all-features` is clean, and so is `--no-default-features`.
-- **Fixtures:** `tests/fixtures/vm-toggle.v{2,3}.ndjson` are the exact stdout of the example on `sample.txt`, part 1. Regenerate them from `solutions/examples/vm-toggle` with:
+- **Fixtures:** `tests/fixtures/vm-toggle.v{2,3}.ndjson` are the exact stdout of the example on `sample.txt`, part 1. Regenerate them from `examples/vm-toggle` with:
   ```
-  cargo run --release --quiet -- --year 2015 --day 25 --part 1 --format ndjson --verbosity 3 < sample.txt > ../../../crates/adv-viz-custom/tests/fixtures/vm-toggle.v3.ndjson
+  cargo run --release --quiet -- --year 2015 --day 25 --part 1 --format ndjson --verbosity 3 < sample.txt > ../../crates/adv-viz-custom/tests/fixtures/vm-toggle.v3.ndjson
   ```
   Use `--verbosity 2` for the v2 file. Every line must parse with `adv_protocol::parse_line`, and the test asserts it.
 

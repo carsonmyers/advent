@@ -30,11 +30,9 @@ static DIV_USER: LazyLock<Selector> = LazyLock::new(|| sel("div.user"));
 static LINKS: LazyLock<Selector> = LazyLock::new(|| sel("a"));
 static MAIN: LazyLock<Selector> = LazyLock::new(|| sel("main"));
 
-static TITLE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^-*\s*Day\s+\d+\s*:\s*(.*?)\s*-*$").unwrap());
+static TITLE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-*\s*Day\s+\d+\s*:\s*(.*?)\s*-*$").unwrap());
 static DAY_HREF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/day/(\d+)").unwrap());
-static WAIT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"please wait (one|an?|\d+) (minute|second)s?").unwrap());
+static WAIT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"please wait (one|an?|\d+) (minute|second)s?").unwrap());
 static LEFT_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"you have (?:(\d+)m)?\s*(?:(\d+)s)?\s*left to wait").unwrap());
 static STAR_COUNT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\d+\s*\*\s*$").unwrap());
@@ -63,25 +61,18 @@ impl DayParts {
 
 pub(crate) fn split_day(html: &str) -> Result<DayParts, ProviderError> {
     let doc = Html::parse_document(html);
-    let mut out = DayParts {
-        success: doc.select(&DAY_SUCCESS).next().is_some(),
-        ..Default::default()
-    };
+    let mut out = DayParts { success: doc.select(&DAY_SUCCESS).next().is_some(), ..Default::default() };
     for art in doc.select(&ARTICLE) {
         out.articles.push((art.html(), answer_after(art)));
     }
-    let first = doc
-        .select(&ARTICLE)
-        .next()
-        .ok_or_else(|| ProviderError::Parse("day page has no article.day-desc".into()))?;
+    let first =
+        doc.select(&ARTICLE).next().ok_or_else(|| ProviderError::Parse("day page has no article.day-desc".into()))?;
     if let Some(h2) = first.select(&H2).next() {
         let raw = collapse_ws(&h2.text().collect::<String>());
         let raw = raw.trim();
         out.title = match TITLE_RE.captures(raw) {
             Some(c) => c[1].to_string(),
-            None => raw
-                .trim_matches(|c: char| c == '-' || c.is_whitespace())
-                .to_string(),
+            None => raw.trim_matches(|c: char| c == '-' || c.is_whitespace()).to_string(),
         };
     }
     Ok(out)
@@ -98,10 +89,7 @@ fn answer_after(article: ElementRef<'_>) -> Option<String> {
             "p" => {
                 let text = collapse_ws(&el.text().collect::<String>());
                 if text.trim_start().starts_with("Your puzzle answer was") {
-                    return el
-                        .select(&CODE)
-                        .next()
-                        .map(|c| c.text().collect::<String>().trim().to_string());
+                    return el.select(&CODE).next().map(|c| c.text().collect::<String>().trim().to_string());
                 }
             }
             _ => {}
@@ -118,11 +106,7 @@ pub fn day_page(id: &PuzzleId, html: &str) -> Result<PuzzleDescription, Provider
 }
 
 /// [`day_page`] with an explicit page URL used to absolutize relative links.
-pub fn day_page_with_base(
-    id: &PuzzleId,
-    html: &str,
-    page_url: &str,
-) -> Result<PuzzleDescription, ProviderError> {
+pub fn day_page_with_base(id: &PuzzleId, html: &str, page_url: &str) -> Result<PuzzleDescription, ProviderError> {
     let parts = split_day(html)?;
     let htmls: Vec<String> = parts.articles.iter().map(|(h, _)| h.clone()).collect();
     Ok(PuzzleDescription {
@@ -156,10 +140,7 @@ pub fn article_to_doc(article_html: &str) -> Doc {
 /// [`article_to_doc`] with an explicit base/page URL for resolving relative links.
 pub fn article_to_doc_with_base(article_html: &str, page_url: &str) -> Doc {
     let frag = Html::parse_fragment(article_html);
-    let root = frag
-        .select(&ANY_ARTICLE)
-        .next()
-        .unwrap_or_else(|| frag.root_element());
+    let root = frag.select(&ANY_ARTICLE).next().unwrap_or_else(|| frag.root_element());
     let mut blocks = Vec::new();
     convert_blocks(root, page_url, &mut blocks);
     Doc { blocks }
@@ -182,10 +163,7 @@ fn convert_blocks(el: ElementRef<'_>, base: &str, out: &mut Vec<Block>) {
                     "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                         flush(&mut pending, out);
                         let level = e.name()[1..].parse().unwrap_or(2);
-                        out.push(Block::Heading {
-                            level,
-                            inlines: block_inlines(c, base),
-                        });
+                        out.push(Block::Heading { level, inlines: block_inlines(c, base) });
                     }
                     "p" => {
                         flush(&mut pending, out);
@@ -196,9 +174,7 @@ fn convert_blocks(el: ElementRef<'_>, base: &str, out: &mut Vec<Block>) {
                     }
                     "pre" => {
                         flush(&mut pending, out);
-                        out.push(Block::Code {
-                            text: c.text().collect(),
-                        });
+                        out.push(Block::Code { text: c.text().collect() });
                     }
                     "ul" | "ol" => {
                         flush(&mut pending, out);
@@ -207,17 +183,13 @@ fn convert_blocks(el: ElementRef<'_>, base: &str, out: &mut Vec<Block>) {
                             .filter(|li| li.value().name() == "li")
                             .map(|li| block_inlines(li, base))
                             .collect();
-                        out.push(Block::List {
-                            ordered: e.name() == "ol",
-                            items,
-                        });
+                        out.push(Block::List { ordered: e.name() == "ol", items });
                     }
                     "hr" => {
                         flush(&mut pending, out);
                         out.push(Block::Rule);
                     }
-                    "div" | "blockquote" | "section" | "article" | "main" | "table" | "tbody"
-                    | "tr" | "td" => {
+                    "div" | "blockquote" | "section" | "article" | "main" | "table" | "tbody" | "tr" | "td" => {
                         flush(&mut pending, out);
                         convert_blocks(c, base, out);
                     }
@@ -241,18 +213,14 @@ fn collect_inlines(el: ElementRef<'_>, base: &str, out: &mut Vec<Inline>) {
     for child in el.children() {
         match child.value() {
             Node::Text(t) => push_text(out, t),
-            Node::Element(_) => {
-                inline_element(ElementRef::wrap(child).expect("element node"), base, out)
-            }
+            Node::Element(_) => inline_element(ElementRef::wrap(child).expect("element node"), base, out),
             _ => {}
         }
     }
 }
 
 fn has_child_named(el: ElementRef<'_>, name: &str) -> bool {
-    el.descendent_elements()
-        .skip(1)
-        .any(|d| d.value().name() == name)
+    el.descendent_elements().skip(1).any(|d| d.value().name() == name)
 }
 
 fn inline_element(el: ElementRef<'_>, base: &str, out: &mut Vec<Inline>) {
@@ -262,9 +230,7 @@ fn inline_element(el: ElementRef<'_>, base: &str, out: &mut Vec<Inline>) {
             if has_child_named(el, "code") {
                 out.push(Inline::CodeEm { text });
             } else {
-                out.push(Inline::Em {
-                    text: collapse_ws(&text),
-                });
+                out.push(Inline::Em { text: collapse_ws(&text) });
             }
         }
         "code" => {
@@ -273,34 +239,22 @@ fn inline_element(el: ElementRef<'_>, base: &str, out: &mut Vec<Inline>) {
                 for child in el.children() {
                     let text: String = match child.value() {
                         Node::Text(t) => t.to_string(),
-                        Node::Element(_) => {
-                            ElementRef::wrap(child).expect("element").text().collect()
-                        }
+                        Node::Element(_) => ElementRef::wrap(child).expect("element").text().collect(),
                         _ => continue,
                     };
                     if text.is_empty() {
                         continue;
                     }
                     let is_em = child.value().as_element().is_some_and(|e| e.name() == "em");
-                    out.push(if is_em {
-                        Inline::CodeEm { text }
-                    } else {
-                        Inline::Code { text }
-                    });
+                    out.push(if is_em { Inline::CodeEm { text } } else { Inline::Code { text } });
                 }
             } else {
-                out.push(Inline::Code {
-                    text: el.text().collect(),
-                });
+                out.push(Inline::Code { text: el.text().collect() });
             }
         }
         "a" => {
             let text = collapse_ws(&el.text().collect::<String>());
-            let url = el
-                .value()
-                .attr("href")
-                .map(|h| resolve_url(h, base))
-                .unwrap_or_default();
+            let url = el.value().attr("href").map(|h| resolve_url(h, base)).unwrap_or_default();
             out.push(Inline::Link { text, url });
         }
         "br" => out.push(Inline::Text { text: "\n".into() }),
@@ -371,17 +325,10 @@ pub fn resolve_url(href: &str, base: &str) -> String {
     let base = base.trim_end_matches('/');
     let scheme_end = base.find("://").map(|i| i + 3).unwrap_or(0);
     if let Some(rest) = href.strip_prefix("//") {
-        let scheme = if scheme_end > 3 {
-            &base[..scheme_end - 3]
-        } else {
-            "https"
-        };
+        let scheme = if scheme_end > 3 { &base[..scheme_end - 3] } else { "https" };
         return format!("{scheme}://{rest}");
     }
-    let path_start = base[scheme_end..]
-        .find('/')
-        .map(|i| i + scheme_end)
-        .unwrap_or(base.len());
+    let path_start = base[scheme_end..].find('/').map(|i| i + scheme_end).unwrap_or(base.len());
     let origin = &base[..path_start];
     if href.starts_with('/') {
         return format!("{origin}{href}");
@@ -413,16 +360,12 @@ struct ArticleSamples {
 }
 
 fn has_ancestor(el: ElementRef<'_>, name: &str) -> bool {
-    el.ancestors()
-        .any(|a| a.value().as_element().is_some_and(|e| e.name() == name))
+    el.ancestors().any(|a| a.value().as_element().is_some_and(|e| e.name() == name))
 }
 
 fn scan_article(html: &str) -> ArticleSamples {
     let frag = Html::parse_fragment(html);
-    let root = frag
-        .select(&ANY_ARTICLE)
-        .next()
-        .unwrap_or_else(|| frag.root_element());
+    let root = frag.select(&ANY_ARTICLE).next().unwrap_or_else(|| frag.root_element());
     let mut out = ArticleSamples::default();
     let mut example_p: Option<String> = None;
     for el in root.descendent_elements() {
@@ -465,9 +408,7 @@ fn scan_article(html: &str) -> ArticleSamples {
 
 /// "…the example above…", "…the same example…": part 2 talking about part 1's sample.
 fn refers_back(p: &str) -> bool {
-    ["above", "same", "previous", "earlier", "before"]
-        .iter()
-        .any(|w| p.contains(w))
+    ["above", "same", "previous", "earlier", "before"].iter().any(|w| p.contains(w))
 }
 
 /// Sample heuristics (see GUIDE.md): first `<pre><code>` after a paragraph containing
@@ -481,18 +422,9 @@ fn refers_back(p: &str) -> bool {
 pub fn extract_samples(article_htmls: &[String]) -> SampleSet {
     let mut set = SampleSet::default();
     let scans: Vec<ArticleSamples> = article_htmls.iter().map(|h| scan_article(h)).collect();
-    let p1_input = scans.first().and_then(|s| {
-        s.after_example
-            .first()
-            .map(|(t, _)| t.clone())
-            .or(s.first_pre.clone())
-    });
+    let p1_input = scans.first().and_then(|s| s.after_example.first().map(|(t, _)| t.clone()).or(s.first_pre.clone()));
     if let (Some(s1), Some(input)) = (scans.first(), &p1_input) {
-        set.part1.push(Sample {
-            input: input.clone(),
-            expected: s1.expected.clone(),
-            source: SampleSource::Extracted,
-        });
+        set.part1.push(Sample { input: input.clone(), expected: s1.expected.clone(), source: SampleSource::Extracted });
     }
     if let Some(s2) = scans.get(1) {
         let own = s2.after_example.iter().find(|(_, p)| !refers_back(p));
@@ -523,25 +455,13 @@ pub fn extract_samples(article_htmls: &[String]) -> SampleSet {
 /// `calendar-verycomplete` = 2). Locked days have no link and are absent from `stars`.
 pub fn calendar(year: u32, html: &str) -> Result<SetProgress, ProviderError> {
     let doc = Html::parse_document(html);
-    let mut progress = SetProgress {
-        set: year,
-        user: user_name(&doc),
-        ..Default::default()
-    };
+    let mut progress = SetProgress { set: year, user: user_name(&doc), ..Default::default() };
     for a in doc.select(&CAL_DAY) {
         let classes: Vec<&str> = a.value().classes().collect();
         let day = classes
             .iter()
-            .find_map(|c| {
-                c.strip_prefix("calendar-day")
-                    .and_then(|n| n.parse::<u32>().ok())
-            })
-            .or_else(|| {
-                a.value()
-                    .attr("href")
-                    .and_then(|h| DAY_HREF_RE.captures(h))
-                    .and_then(|c| c[1].parse().ok())
-            });
+            .find_map(|c| c.strip_prefix("calendar-day").and_then(|n| n.parse::<u32>().ok()))
+            .or_else(|| a.value().attr("href").and_then(|h| DAY_HREF_RE.captures(h)).and_then(|c| c[1].parse().ok()));
         let Some(day) = day else { continue };
         let stars = if classes.contains(&"calendar-verycomplete") {
             2
@@ -558,9 +478,7 @@ pub fn calendar(year: u32, html: &str) -> Result<SetProgress, ProviderError> {
 
 fn user_name(doc: &Html) -> Option<String> {
     let div = doc.select(&DIV_USER).next()?;
-    let mut s = collapse_ws(&div.text().collect::<String>())
-        .trim()
-        .to_string();
+    let mut s = collapse_ws(&div.text().collect::<String>()).trim().to_string();
     loop {
         let before = s.clone();
         s = STAR_COUNT_RE.replace(&s, "").to_string();
@@ -578,9 +496,7 @@ pub fn is_logged_in(html: &str) -> bool {
     doc.select(&DIV_USER).next().is_some()
         || doc.select(&LINKS).any(|a| {
             a.text().collect::<String>().trim() == "[Log Out]"
-                || a.value()
-                    .attr("href")
-                    .is_some_and(|h| h.contains("/auth/logout"))
+                || a.value().attr("href").is_some_and(|h| h.contains("/auth/logout"))
         })
 }
 
@@ -595,9 +511,7 @@ pub fn submit_response(html: &str) -> Result<SubmitOutcome, ProviderError> {
         Some(m) => m.text().collect(),
         None => doc.root_element().text().collect(),
     };
-    let t = collapse_ws(&text)
-        .replace(['\u{2019}', '\u{2018}'], "'")
-        .to_lowercase();
+    let t = collapse_ws(&text).replace(['\u{2019}', '\u{2018}'], "'").to_lowercase();
     if t.contains("that's the right answer") {
         Ok(SubmitOutcome::Correct)
     } else if t.contains("you don't seem to be solving the right level") {
@@ -627,8 +541,6 @@ pub fn submit_response(html: &str) -> Result<SubmitOutcome, ProviderError> {
         Ok(SubmitOutcome::Wrong { hint, wait })
     } else {
         let snippet: String = t.trim().chars().take(200).collect();
-        Err(ProviderError::Parse(format!(
-            "unrecognized submit response: {snippet}"
-        )))
+        Err(ProviderError::Parse(format!("unrecognized submit response: {snippet}")))
     }
 }

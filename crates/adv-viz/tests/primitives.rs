@@ -111,7 +111,10 @@ fn grid_set_ops_and_bounds() {
     assert_eq!(g(s.as_ref()).get(0, 0), "A");
     assert_eq!(g(s.as_ref()).get(2, 1), "long");
     // a bad op in the middle doesn't block later ones
-    let r = patch(&mut s, json!([{"op":"set","x":0,"y":0,"v":"1"},{"op":"set","x":7,"y":0,"v":"2"},{"op":"set","x":1,"y":0,"v":"3"}]));
+    let r = patch(
+        &mut s,
+        json!([{"op":"set","x":0,"y":0,"v":"1"},{"op":"set","x":7,"y":0,"v":"2"},{"op":"set","x":1,"y":0,"v":"3"}]),
+    );
     match r {
         Err(VizError::BadData { kind, message }) => {
             assert_eq!(kind, "grid");
@@ -144,10 +147,13 @@ fn grid_resize() {
 fn grid_highlights_and_markers() {
     let mut s = init("grid", Value::Null);
     s.apply_snapshot(&json!({"rows": ["....", "...."]})).unwrap();
-    patch(&mut s, json!([
-        {"op":"highlight","cells":[[0,0],[1,0]],"style":"visited"},
-        {"op":"highlight","cells":[[1,0]],"style":"current"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"highlight","cells":[[0,0],[1,0]],"style":"visited"},
+            {"op":"highlight","cells":[[1,0]],"style":"current"},
+        ]),
+    )
     .unwrap();
     let gs = g(s.as_ref());
     assert_eq!(gs.highlight_of(0, 0), Some("visited"));
@@ -163,11 +169,14 @@ fn grid_highlights_and_markers() {
     patch(&mut s, json!([{"op":"clear_highlight"}])).unwrap();
     assert!(g(s.as_ref()).highlights().is_empty());
 
-    patch(&mut s, json!([
-        {"op":"marker","x":1,"y":1,"label":"^","style":"current"},
-        {"op":"marker","x":2,"y":0,"label":"A"},
-        {"op":"marker","x":1,"y":1,"label":">"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"marker","x":1,"y":1,"label":"^","style":"current"},
+            {"op":"marker","x":2,"y":0,"label":"A"},
+            {"op":"marker","x":1,"y":1,"label":">"},
+        ]),
+    )
     .unwrap();
     let gs = g(s.as_ref());
     assert_eq!(gs.markers().count(), 2);
@@ -177,7 +186,8 @@ fn grid_highlights_and_markers() {
     assert_eq!(g(s.as_ref()).markers().count(), 0);
 
     // a snapshot clears highlights & markers
-    patch(&mut s, json!([{"op":"highlight","cells":[[0,0]],"style":"path"},{"op":"marker","x":0,"y":0,"label":"x"}])).unwrap();
+    patch(&mut s, json!([{"op":"highlight","cells":[[0,0]],"style":"path"},{"op":"marker","x":0,"y":0,"label":"x"}]))
+        .unwrap();
     s.apply_snapshot(&json!({"rows": ["."]})).unwrap();
     assert!(g(s.as_ref()).highlights().is_empty());
     assert_eq!(g(s.as_ref()).markers().count(), 0);
@@ -207,12 +217,15 @@ fn a(s: &dyn ViewState) -> &ArrayState {
 fn array_ops() {
     let mut s = init("array", Value::Null);
     s.apply_snapshot(&json!({"items": [3, 1, "x"]})).unwrap();
-    patch(&mut s, json!([
-        {"op":"set","i":0,"v":5},
-        {"op":"push","v":9},
-        {"op":"insert","i":1,"v":7},
-        {"op":"swap","i":0,"j":4},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"set","i":0,"v":5},
+            {"op":"push","v":9},
+            {"op":"insert","i":1,"v":7},
+            {"op":"swap","i":0,"j":4},
+        ]),
+    )
     .unwrap();
     assert_eq!(a(s.as_ref()).items(), &[json!(9), json!(7), json!(1), json!("x"), json!(5)]);
     patch(&mut s, json!([{"op":"remove","i":1},{"op":"pop"}])).unwrap();
@@ -227,12 +240,15 @@ fn array_ops() {
     patch(&mut s, json!([{"op":"insert","i":3,"v":0}])).unwrap(); // at end is fine
     assert_eq!(a(s.as_ref()).len(), 4);
 
-    patch(&mut s, json!([
-        {"op":"pointer","name":"lo","i":0},
-        {"op":"pointer","name":"hi","i":3},
-        {"op":"pointer","name":"mid","i":0},
-        {"op":"highlight","indices":[0,1],"style":"good"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"pointer","name":"lo","i":0},
+            {"op":"pointer","name":"hi","i":3},
+            {"op":"pointer","name":"mid","i":0},
+            {"op":"highlight","indices":[0,1],"style":"good"},
+        ]),
+    )
     .unwrap();
     let st = a(s.as_ref());
     assert_eq!(st.pointer("hi"), Some(3));
@@ -305,11 +321,14 @@ fn tree_ops() {
     .unwrap();
     assert_eq!(t(s.as_ref()).roots(), &["a".to_string()]);
     assert_eq!(t(s.as_ref()).children("a"), &["b".to_string(), "c".to_string()]);
-    patch(&mut s, json!([
-        {"op":"add_node","id":"d","label":"D","parent":"b"},
-        {"op":"add_node","id":"r2","label":"R2"},
-        {"op":"set_label","id":"c","label":"C!"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"add_node","id":"d","label":"D","parent":"b"},
+            {"op":"add_node","id":"r2","label":"R2"},
+            {"op":"set_label","id":"c","label":"C!"},
+        ]),
+    )
     .unwrap();
     let ts = t(s.as_ref());
     assert_eq!(ts.label("c"), Some("C!"));
@@ -372,12 +391,15 @@ fn graph_directed_ops() {
     assert_eq!(gs.edge("a", "b").unwrap().label.as_deref(), Some("1"));
     assert_eq!(gs.node_index("c"), Some(2));
 
-    patch(&mut s, json!([
-        {"op":"add_edge","edge":{"from":"a","to":"b","label":"2"}},
-        {"op":"add_node","node":{"id":"a","label":"AA"}},
-        {"op":"set_label","id":"b","label":"BB"},
-        {"op":"highlight","nodes":["a"],"edges":[["a","b"]],"style":"path"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"add_edge","edge":{"from":"a","to":"b","label":"2"}},
+            {"op":"add_node","node":{"id":"a","label":"AA"}},
+            {"op":"set_label","id":"b","label":"BB"},
+            {"op":"highlight","nodes":["a"],"edges":[["a","b"]],"style":"path"},
+        ]),
+    )
     .unwrap();
     let gs = gr(s.as_ref());
     assert_eq!(gs.edge_count(), 2);
@@ -405,12 +427,15 @@ fn graph_directed_ops() {
 #[test]
 fn graph_undirected() {
     let mut s = init("graph", Value::Null);
-    patch(&mut s, json!([
-        {"op":"add_edge","edge":{"from":"a","to":"b"}},
-        {"op":"add_edge","edge":{"from":"b","to":"a","label":"same"}},
-        {"op":"add_edge","edge":{"from":"c","to":"a"}},
-        {"op":"highlight","edges":[["b","a"]],"style":"good"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"add_edge","edge":{"from":"a","to":"b"}},
+            {"op":"add_edge","edge":{"from":"b","to":"a","label":"same"}},
+            {"op":"add_edge","edge":{"from":"c","to":"a"}},
+            {"op":"highlight","edges":[["b","a"]],"style":"good"},
+        ]),
+    )
     .unwrap();
     let gs = gr(s.as_ref());
     assert_eq!(gs.edge_count(), 2);
@@ -433,13 +458,16 @@ fn code_ops() {
     let mut s = init("code", Value::Null);
     s.apply_snapshot(&json!({"lines": ["inc a", "jnz a 2", "hlt"], "pc": 0})).unwrap();
     assert_eq!(c(s.as_ref()).pc(), Some(0));
-    patch(&mut s, json!([
-        {"op":"pc","line":1},
-        {"op":"annotate","line":1,"text":"a=1"},
-        {"op":"annotate","line":2,"text":"end"},
-        {"op":"highlight","lines":[2],"style":"bad"},
-        {"op":"edit_line","line":0,"text":"dec a"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"pc","line":1},
+            {"op":"annotate","line":1,"text":"a=1"},
+            {"op":"annotate","line":2,"text":"end"},
+            {"op":"highlight","lines":[2],"style":"bad"},
+            {"op":"edit_line","line":0,"text":"dec a"},
+        ]),
+    )
     .unwrap();
     let cs = c(s.as_ref());
     assert_eq!(cs.pc(), Some(1));
@@ -462,7 +490,8 @@ fn code_ops() {
     assert_eq!(cs.annotations().collect::<Vec<_>>(), vec![(2, "end")]);
     assert_eq!(cs.highlight_of(2), Some("bad"));
 
-    patch(&mut s, json!([{"op":"annotate","line":2,"text":""},{"op":"pc","line":null},{"op":"clear_highlight"}])).unwrap();
+    patch(&mut s, json!([{"op":"annotate","line":2,"text":""},{"op":"pc","line":null},{"op":"clear_highlight"}]))
+        .unwrap();
     let cs = c(s.as_ref());
     assert_eq!(cs.annotation(2), None);
     assert_eq!(cs.pc(), None);
@@ -497,20 +526,24 @@ fn memory_ops() {
     assert_eq!(ms.format_value(-16), "-10");
     assert_eq!(ms.format_value(0), "0");
 
-    patch(&mut s, json!([
-        {"op":"set","addr":100,"v":-5},
-        {"op":"set","addr":105,"v":7},
-        {"op":"pointer","name":"ip","addr":101},
-        {"op":"pointer","name":"sp","addr":101},
-        {"op":"highlight","addrs":[105],"style":"current"},
-    ]))
+    patch(
+        &mut s,
+        json!([
+            {"op":"set","addr":100,"v":-5},
+            {"op":"set","addr":105,"v":7},
+            {"op":"pointer","name":"ip","addr":101},
+            {"op":"pointer","name":"sp","addr":101},
+            {"op":"highlight","addrs":[105],"style":"current"},
+        ]),
+    )
     .unwrap();
     let ms = mem(s.as_ref());
     assert_eq!(ms.cells(), &[-5, 2, 3, 0, 0, 7]);
     assert_eq!(ms.pointers_at(101), vec!["ip", "sp"]);
     assert_eq!(ms.pointer("ip"), Some(101));
     assert_eq!(ms.highlight_of(105), Some("current"));
-    patch(&mut s, json!([{"op":"pointer","name":"ip","addr":null},{"op":"clear_highlight","style":"current"}])).unwrap();
+    patch(&mut s, json!([{"op":"pointer","name":"ip","addr":null},{"op":"clear_highlight","style":"current"}]))
+        .unwrap();
     assert_eq!(mem(s.as_ref()).pointer("ip"), None);
     assert_eq!(mem(s.as_ref()).highlight_of(105), None);
 

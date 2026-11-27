@@ -86,17 +86,42 @@ pub struct GridData {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum GridOp {
-    Set { x: i64, y: i64, v: String },
+    Set {
+        x: i64,
+        y: i64,
+        v: String,
+    },
     /// `[x, y, v]` triples.
-    SetMany { cells: Vec<(i64, i64, String)> },
-    Fill { v: String },
-    Resize { width: usize, height: usize, #[serde(default)] fill: Option<String> },
+    SetMany {
+        cells: Vec<(i64, i64, String)>,
+    },
+    Fill {
+        v: String,
+    },
+    Resize {
+        width: usize,
+        height: usize,
+        #[serde(default)]
+        fill: Option<String>,
+    },
     /// `[x, y]` pairs.
-    Highlight { cells: Vec<(i64, i64)>, style: Style },
+    Highlight {
+        cells: Vec<(i64, i64)>,
+        style: Style,
+    },
     /// Clear one style, or all highlights if `style` is absent.
-    ClearHighlight { #[serde(default)] style: Option<Style> },
+    ClearHighlight {
+        #[serde(default)]
+        style: Option<Style>,
+    },
     /// Text label drawn at a cell (e.g. a guard `^` or an id).
-    Marker { x: i64, y: i64, label: String, #[serde(default)] style: Option<Style> },
+    Marker {
+        x: i64,
+        y: i64,
+        label: String,
+        #[serde(default)]
+        style: Option<Style>,
+    },
     ClearMarkers,
 }
 
@@ -110,16 +135,38 @@ pub struct ArrayData {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ArrayOp {
-    Set { i: usize, v: Value },
-    Push { v: Value },
+    Set {
+        i: usize,
+        v: Value,
+    },
+    Push {
+        v: Value,
+    },
     Pop,
-    Insert { i: usize, v: Value },
-    Remove { i: usize },
-    Swap { i: usize, j: usize },
+    Insert {
+        i: usize,
+        v: Value,
+    },
+    Remove {
+        i: usize,
+    },
+    Swap {
+        i: usize,
+        j: usize,
+    },
     /// Named index pointer (e.g. `lo`, `hi`); `i: null` removes it.
-    Pointer { name: String, i: Option<usize> },
-    Highlight { indices: Vec<usize>, style: Style },
-    ClearHighlight { #[serde(default)] style: Option<Style> },
+    Pointer {
+        name: String,
+        i: Option<usize>,
+    },
+    Highlight {
+        indices: Vec<usize>,
+        style: Style,
+    },
+    ClearHighlight {
+        #[serde(default)]
+        style: Option<Style>,
+    },
 }
 
 // ---------------------------------------------------------------- map (also registers)
@@ -140,11 +187,22 @@ pub struct MapProps {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum MapOp {
-    Set { k: String, v: Value },
-    Del { k: String },
+    Set {
+        k: String,
+        v: Value,
+    },
+    Del {
+        k: String,
+    },
     Clear,
-    Highlight { keys: Vec<String>, style: Style },
-    ClearHighlight { #[serde(default)] style: Option<Style> },
+    Highlight {
+        keys: Vec<String>,
+        style: Style,
+    },
+    ClearHighlight {
+        #[serde(default)]
+        style: Option<Style>,
+    },
 }
 
 // ---------------------------------------------------------------- tree
@@ -166,12 +224,28 @@ pub struct TreeData {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum TreeOp {
-    AddNode { id: String, label: String, #[serde(default)] parent: Option<String> },
-    SetLabel { id: String, label: String },
+    AddNode {
+        id: String,
+        label: String,
+        #[serde(default)]
+        parent: Option<String>,
+    },
+    SetLabel {
+        id: String,
+        label: String,
+    },
     /// Removes the node and its subtree.
-    Remove { id: String },
-    Highlight { ids: Vec<String>, style: Style },
-    ClearHighlight { #[serde(default)] style: Option<Style> },
+    Remove {
+        id: String,
+    },
+    Highlight {
+        ids: Vec<String>,
+        style: Style,
+    },
+    ClearHighlight {
+        #[serde(default)]
+        style: Option<Style>,
+    },
 }
 
 // ---------------------------------------------------------------- graph
@@ -211,12 +285,24 @@ pub struct GraphData {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum GraphOp {
-    AddNode { node: GraphNode },
-    AddEdge { edge: GraphEdge },
+    AddNode {
+        node: GraphNode,
+    },
+    AddEdge {
+        edge: GraphEdge,
+    },
     /// Also removes incident edges.
-    RemoveNode { id: String },
-    RemoveEdge { from: String, to: String },
-    SetLabel { id: String, label: String },
+    RemoveNode {
+        id: String,
+    },
+    RemoveEdge {
+        from: String,
+        to: String,
+    },
+    SetLabel {
+        id: String,
+        label: String,
+    },
     /// `edges` are `[from, to]` pairs.
     Highlight {
         #[serde(default)]
@@ -225,7 +311,10 @@ pub enum GraphOp {
         edges: Vec<(String, String)>,
         style: Style,
     },
-    ClearHighlight { #[serde(default)] style: Option<Style> },
+    ClearHighlight {
+        #[serde(default)]
+        style: Option<Style>,
+    },
 }
 
 // ---------------------------------------------------------------- code (assembly listings)
@@ -241,14 +330,33 @@ pub struct CodeData {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum CodeOp {
-    Pc { line: Option<usize> },
-    EditLine { line: usize, text: String },
-    InsertLine { line: usize, text: String },
-    DeleteLine { line: usize },
+    Pc {
+        line: Option<usize>,
+    },
+    EditLine {
+        line: usize,
+        text: String,
+    },
+    InsertLine {
+        line: usize,
+        text: String,
+    },
+    DeleteLine {
+        line: usize,
+    },
     /// Gutter/side annotation; empty text removes it.
-    Annotate { line: usize, text: String },
-    Highlight { lines: Vec<usize>, style: Style },
-    ClearHighlight { #[serde(default)] style: Option<Style> },
+    Annotate {
+        line: usize,
+        text: String,
+    },
+    Highlight {
+        lines: Vec<usize>,
+        style: Style,
+    },
+    ClearHighlight {
+        #[serde(default)]
+        style: Option<Style>,
+    },
 }
 
 // ---------------------------------------------------------------- memory
@@ -274,11 +382,23 @@ pub struct MemoryData {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum MemoryOp {
-    Set { addr: i64, v: i64 },
+    Set {
+        addr: i64,
+        v: i64,
+    },
     /// Named address pointer (e.g. `ip`, `sp`); `addr: null` removes it.
-    Pointer { name: String, addr: Option<i64> },
-    Highlight { addrs: Vec<i64>, style: Style },
-    ClearHighlight { #[serde(default)] style: Option<Style> },
+    Pointer {
+        name: String,
+        addr: Option<i64>,
+    },
+    Highlight {
+        addrs: Vec<i64>,
+        style: Style,
+    },
+    ClearHighlight {
+        #[serde(default)]
+        style: Option<Style>,
+    },
 }
 
 // ---------------------------------------------------------------- series
@@ -292,8 +412,14 @@ pub struct SeriesData {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum SeriesOp {
-    Push { name: String, v: f64 },
-    Clear { #[serde(default)] name: Option<String> },
+    Push {
+        name: String,
+        v: f64,
+    },
+    Clear {
+        #[serde(default)]
+        name: Option<String>,
+    },
 }
 
 #[cfg(test)]
@@ -310,11 +436,11 @@ mod tests {
         let op: ArrayOp = serde_json::from_value(json!({"op":"pointer","name":"lo","i":null})).unwrap();
         assert_eq!(op, ArrayOp::Pointer { name: "lo".into(), i: None });
         let op: GraphOp = serde_json::from_value(json!({"op":"highlight","edges":[["a","b"]],"style":"path"})).unwrap();
-        assert_eq!(op, GraphOp::Highlight { nodes: vec![], edges: vec![("a".into(), "b".into())], style: "path".into() });
         assert_eq!(
-            serde_json::to_value(CodeOp::Pc { line: Some(3) }).unwrap(),
-            json!({"op":"pc","line":3})
+            op,
+            GraphOp::Highlight { nodes: vec![], edges: vec![("a".into(), "b".into())], style: "path".into() }
         );
+        assert_eq!(serde_json::to_value(CodeOp::Pc { line: Some(3) }).unwrap(), json!({"op":"pc","line":3}));
         let d: MapData = serde_json::from_value(json!({"entries":[["a",1],["b","x"]]})).unwrap();
         assert_eq!(d.entries.len(), 2);
     }

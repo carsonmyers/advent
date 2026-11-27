@@ -67,7 +67,12 @@ where
 }
 
 /// [`bfs`] that draws each layer (one frame per layer, or per `every` layers).
-pub fn bfs_viz<N, I>(start: N, neighbors: impl FnMut(&N) -> I, is_goal: impl FnMut(&N) -> bool, viz: impl Into<Viz>) -> BfsResult<N>
+pub fn bfs_viz<N, I>(
+    start: N,
+    neighbors: impl FnMut(&N) -> I,
+    is_goal: impl FnMut(&N) -> bool,
+    viz: impl Into<Viz>,
+) -> BfsResult<N>
 where
     N: Clone + Eq + Hash + VizPos,
     I: IntoIterator<Item = N>,
@@ -166,7 +171,11 @@ impl<T: Copy + Ord + Add<Output = T> + Default> Cost for T {}
 
 /// Dijkstra from `start` with non-negative edge costs; `neighbors` yields `(node, cost)`. The goal
 /// test happens when a node is settled (popped). Pass `|_| false` to settle everything.
-pub fn dijkstra<N, C, I>(start: N, neighbors: impl FnMut(&N) -> I, is_goal: impl FnMut(&N) -> bool) -> DijkstraResult<N, C>
+pub fn dijkstra<N, C, I>(
+    start: N,
+    neighbors: impl FnMut(&N) -> I,
+    is_goal: impl FnMut(&N) -> bool,
+) -> DijkstraResult<N, C>
 where
     N: Clone + Eq + Hash,
     C: Cost,
@@ -366,7 +375,8 @@ pub fn topo_sort<N: Ord + Clone>(nodes: &[N], edges: &[(N, N)]) -> Option<Vec<N>
         *indeg.entry(b.clone()).or_insert(0) += 1;
         adj.entry(a.clone()).or_default().push(b.clone());
     }
-    let mut ready: BinaryHeap<Reverse<N>> = indeg.iter().filter(|(_, d)| **d == 0).map(|(n, _)| Reverse(n.clone())).collect();
+    let mut ready: BinaryHeap<Reverse<N>> =
+        indeg.iter().filter(|(_, d)| **d == 0).map(|(n, _)| Reverse(n.clone())).collect();
     let mut out = Vec::with_capacity(indeg.len());
     while let Some(Reverse(n)) = ready.pop() {
         if let Some(next) = adj.get(&n) {

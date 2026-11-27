@@ -37,15 +37,15 @@ pub mod exit {
 ///
 /// The parts run on a thread with a [`STACK_SIZE`] stack, which is why they must be `Send`
 /// (plain `fn` items always are).
-pub fn run<A, B>(part1: impl FnOnce(&Input, &mut Ctx) -> A + Send + 'static, part2: impl FnOnce(&Input, &mut Ctx) -> B + Send + 'static)
-where
+pub fn run<A, B>(
+    part1: impl FnOnce(&Input, &mut Ctx) -> A + Send + 'static,
+    part2: impl FnOnce(&Input, &mut Ctx) -> B + Send + 'static,
+) where
     A: Display,
     B: Display,
 {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let env = |k: &str| {
-        std::env::var(k).ok().or_else(|| matches!(k, "ADV_YEAR" | "ADV_DAY").then(|| "0".to_string()))
-    };
+    let env = |k: &str| std::env::var(k).ok().or_else(|| matches!(k, "ADV_YEAR" | "ADV_DAY").then(|| "0".to_string()));
     let inv = match Invocation::parse(&args, env) {
         Ok(inv) => inv,
         Err(e) => {

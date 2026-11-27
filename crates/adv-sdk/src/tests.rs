@@ -1,9 +1,9 @@
 //! Protocol-layer tests: gating, frame snapshots, patch coalescing, instrumentation, run_with.
 
 use crate::kit::*;
-use crate::{run_with, Ctx, Input};
-use adv_protocol::{parse_line, Format, Invocation, Line, Message};
-use serde_json::{json, Value};
+use crate::{Ctx, Input, run_with};
+use adv_protocol::{Format, Invocation, Line, Message, parse_line};
+use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::io::Write;
 use std::rc::Rc;
@@ -79,9 +79,15 @@ fn v2_snapshot_and_highlight_reapply() {
     c.emitter().flush();
     let m = b.msgs();
     assert_eq!(kinds(&m), ["view", "snapshot", "snapshot", "patch", "frame", "patch", "frame", "frame"]);
-    assert_eq!(m[0], Message::View { id: "g".into(), kind: "grid".into(), title: Some("Map".into()), props: Value::Null });
+    assert_eq!(
+        m[0],
+        Message::View { id: "g".into(), kind: "grid".into(), title: Some("Map".into()), props: Value::Null }
+    );
     assert_eq!(m[2], Message::Snapshot { id: "g".into(), data: json!({"rows": ["...", ".#."]}) });
-    assert_eq!(m[3], Message::Patch { id: "g".into(), ops: vec![json!({"op":"highlight","cells":[[0,0]],"style":"path"})] });
+    assert_eq!(
+        m[3],
+        Message::Patch { id: "g".into(), ops: vec![json!({"op":"highlight","cells":[[0,0]],"style":"path"})] }
+    );
     let Message::Patch { ops, .. } = &m[5] else { panic!() };
     assert_eq!(ops[0], json!({"op":"clear_highlight","style":null}));
     assert_eq!(ops.len(), 4); // clear, clear_markers, frontier, path
@@ -100,8 +106,14 @@ fn v3_coalesces_patches_in_order() {
     let msgs = b.msgs();
     assert_eq!(kinds(&msgs), ["view", "snapshot", "view", "snapshot", "patch", "patch", "patch"]);
     assert_eq!(msgs[3], Message::Snapshot { id: "m".into(), data: json!({"entries": []}) });
-    assert_eq!(msgs[4], Message::Patch { id: "a".into(), ops: vec![json!({"op":"push","v":3}), json!({"op":"swap","i":0,"j":1})] });
-    assert_eq!(msgs[2], Message::View { id: "m".into(), kind: "map".into(), title: None, props: json!({"sorted": true}) });
+    assert_eq!(
+        msgs[4],
+        Message::Patch { id: "a".into(), ops: vec![json!({"op":"push","v":3}), json!({"op":"swap","i":0,"j":1})] }
+    );
+    assert_eq!(
+        msgs[2],
+        Message::View { id: "m".into(), kind: "map".into(), title: None, props: json!({"sorted": true}) }
+    );
 }
 
 #[test]
@@ -114,7 +126,10 @@ fn grid_show_auto_patches() {
     clone.set((0, 0), 'Y'); // clones are not linked
     c.emitter().flush();
     let m = b.msgs();
-    assert_eq!(m.last().unwrap(), &Message::Patch { id: "g".into(), ops: vec![json!({"op":"set","x":1,"y":0,"v":"X"})] });
+    assert_eq!(
+        m.last().unwrap(),
+        &Message::Patch { id: "g".into(), ops: vec![json!({"op":"set","x":1,"y":0,"v":"X"})] }
+    );
     // below 2, show does nothing
     let (c, b) = ctx(1);
     let mut g = grid("ab\n");
@@ -134,10 +149,12 @@ fn bfs_viz_frames() {
     assert_eq!(r.goal_dist(), Some(4));
     c.emitter().flush();
     let m = b.msgs();
-    let labels: Vec<_> = m.iter().filter_map(|m| if let Message::Frame { label } = m { label.clone() } else { None }).collect();
+    let labels: Vec<_> =
+        m.iter().filter_map(|m| if let Message::Frame { label } = m { label.clone() } else { None }).collect();
     assert_eq!(labels, ["bfs depth 0", "bfs depth 1", "bfs depth 2", "bfs depth 3", "bfs depth 4", "path"]);
     // the last decoration patch has the path
-    let last_patch = m.iter().rev().find_map(|m| if let Message::Patch { ops, .. } = m { Some(ops.clone()) } else { None }).unwrap();
+    let last_patch =
+        m.iter().rev().find_map(|m| if let Message::Patch { ops, .. } = m { Some(ops.clone()) } else { None }).unwrap();
     assert!(last_patch.iter().any(|o| o["style"] == "path" && o["cells"].as_array().unwrap().len() == 5));
 }
 
@@ -174,12 +191,26 @@ fn part2(_: &Input, _: &mut Ctx) -> i64 {
 fn run_with_modes() {
     // plain: only the answer on stdout, logs on stderr at v1
     let (out, err) = (Buf::default(), Buf::default());
-    let code = run_with(inv(1, 1, Format::Plain), "1 2 -3 10".into(), Box::new(out.clone()), Box::new(err.clone()), part1, part2);
+    let code = run_with(
+        inv(1, 1, Format::Plain),
+        "1 2 -3 10".into(),
+        Box::new(out.clone()),
+        Box::new(err.clone()),
+        part1,
+        part2,
+    );
     assert_eq!((code, out.text().as_str(), err.text().as_str()), (0, "10\n", "summing\n"));
 
     // ndjson
     let out = Buf::default();
-    let code = run_with(inv(1, 0, Format::Ndjson), "4 5".into(), Box::new(out.clone()), Box::new(std::io::sink()), part1, part2);
+    let code = run_with(
+        inv(1, 0, Format::Ndjson),
+        "4 5".into(),
+        Box::new(out.clone()),
+        Box::new(std::io::sink()),
+        part1,
+        part2,
+    );
     assert_eq!(code, 0);
     let m = out.msgs();
     assert!(matches!(&m[0], Message::Hello { protocol: 1, .. }));
@@ -187,7 +218,8 @@ fn run_with_modes() {
 
     // todo!() part
     let out = Buf::default();
-    let code = run_with(inv(2, 0, Format::Ndjson), "".into(), Box::new(out.clone()), Box::new(std::io::sink()), part1, part2);
+    let code =
+        run_with(inv(2, 0, Format::Ndjson), "".into(), Box::new(out.clone()), Box::new(std::io::sink()), part1, part2);
     assert_eq!(code, crate::exit::NOT_IMPLEMENTED);
     let Message::Error { msg } = out.msgs().pop().unwrap() else { panic!() };
     assert!(msg.starts_with("part 2 is not implemented yet"), "{msg}");
@@ -207,7 +239,14 @@ fn run_with_modes() {
     assert!(msg.contains("boom 7") && msg.contains("tests.rs"), "{msg}");
 
     // unknown part
-    let code = run_with(inv(3, 0, Format::Ndjson), "".into(), Box::new(std::io::sink()), Box::new(std::io::sink()), part1, part2);
+    let code = run_with(
+        inv(3, 0, Format::Ndjson),
+        "".into(),
+        Box::new(std::io::sink()),
+        Box::new(std::io::sink()),
+        part1,
+        part2,
+    );
     assert_eq!(code, crate::exit::USAGE);
 }
 

@@ -19,15 +19,8 @@ fn manifest(exclude: &[&str]) -> Manifest {
         language: None,
         description: None,
         build: None,
-        run: Command {
-            command: vec!["true".into()],
-            env: BTreeMap::new(),
-            timeout_secs: None,
-        },
-        watch: WatchSpec {
-            include: vec![],
-            exclude: exclude.iter().map(|s| s.to_string()).collect(),
-        },
+        run: Command { command: vec!["true".into()], env: BTreeMap::new(), timeout_secs: None },
+        watch: WatchSpec { include: vec![], exclude: exclude.iter().map(|s| s.to_string()).collect() },
         solves: vec![],
     }
 }
@@ -43,29 +36,14 @@ fn fixture(names: &[&str]) -> (tempfile::TempDir, PathBuf, Registry) {
         fs::write(dir.join("adv.toml"), "name = \"x\"\n").unwrap();
         fs::write(dir.join("main.py"), "print(1)\n").unwrap();
         let id = SolutionId(format!("solutions/{name}"));
-        reg.solutions.insert(
-            id.clone(),
-            SolutionRef {
-                id,
-                dir,
-                manifest: Arc::new(manifest(&["*.out"])),
-            },
-        );
+        reg.solutions.insert(id.clone(), SolutionRef { id, dir, manifest: Arc::new(manifest(&["*.out"])) });
     }
     (tmp, root, reg)
 }
 
 fn start(roots: Vec<PathBuf>, reg: Registry) -> (Watcher, UnboundedReceiver<WatchEvent>) {
     let (tx, rx) = unbounded_channel();
-    let w = Watcher::start(
-        WatchConfig {
-            roots,
-            debounce: Duration::from_millis(100),
-        },
-        reg,
-        tx,
-    )
-    .unwrap();
+    let w = Watcher::start(WatchConfig { roots, debounce: Duration::from_millis(100) }, reg, tx).unwrap();
     (w, rx)
 }
 
@@ -99,12 +77,7 @@ async fn wait_for(
 async fn drain(rx: &mut UnboundedReceiver<WatchEvent>, d: Duration) -> Vec<WatchEvent> {
     let deadline = Instant::now() + d;
     let mut seen = Vec::new();
-    while let Ok(Some(ev)) = tokio::time::timeout(
-        deadline.saturating_duration_since(Instant::now()),
-        rx.recv(),
-    )
-    .await
-    {
+    while let Ok(Some(ev)) = tokio::time::timeout(deadline.saturating_duration_since(Instant::now()), rx.recv()).await {
         seen.push(ev);
     }
     seen
@@ -159,12 +132,7 @@ async fn ignored_paths_produce_nothing() {
     fs::write(dir.join("result.out"), "x").unwrap(); // watch.exclude
     fs::write(root.join("stray.txt"), "x").unwrap(); // not owned by any solution
     let seen = drain(&mut rx, Duration::from_millis(1500)).await;
-    assert!(
-        !seen
-            .iter()
-            .any(|e| matches!(e, WatchEvent::SolutionsChanged(_))),
-        "unexpected events: {seen:?}"
-    );
+    assert!(!seen.iter().any(|e| matches!(e, WatchEvent::SolutionsChanged(_))), "unexpected events: {seen:?}");
 
     // A real change still gets through.
     fs::write(dir.join("main.py"), "print(9)\n").unwrap();
@@ -195,15 +163,8 @@ async fn batch_is_sorted_and_unique() {
     let (_tmp, root, reg) = fixture(&["b", "a"]);
     let (tx, mut rx) = unbounded_channel();
     // Long debounce so both writes land in one window.
-    let _w = Watcher::start(
-        WatchConfig {
-            roots: vec![root.clone()],
-            debounce: Duration::from_millis(600),
-        },
-        reg,
-        tx,
-    )
-    .unwrap();
+    let _w = Watcher::start(WatchConfig { roots: vec![root.clone()], debounce: Duration::from_millis(600) }, reg, tx)
+        .unwrap();
     tokio::time::sleep(SETTLE).await;
     fs::write(root.join("b").join("main.py"), "1").unwrap();
     fs::write(root.join("a").join("main.py"), "1").unwrap();
@@ -234,12 +195,7 @@ async fn set_registry_takes_effect() {
 
     fs::write(root.join("a").join("main.py"), "1").unwrap();
     let seen = drain(&mut rx, Duration::from_millis(1000)).await;
-    assert!(
-        !seen
-            .iter()
-            .any(|e| matches!(e, WatchEvent::SolutionsChanged(_))),
-        "{seen:?}"
-    );
+    assert!(!seen.iter().any(|e| matches!(e, WatchEvent::SolutionsChanged(_))), "{seen:?}");
 
     w.set_registry(reg);
     fs::write(root.join("a").join("main.py"), "2").unwrap();
@@ -256,23 +212,14 @@ async fn missing_root_is_picked_up_when_created() {
     fs::create_dir_all(root.join("a")).unwrap();
     fs::write(root.join("a").join("adv.toml"), "name = \"a\"\n").unwrap();
     let (ok, seen) = wait_for(&mut rx, |e| *e == WatchEvent::ManifestsChanged).await;
-    assert!(
-        ok,
-        "no ManifestsChanged for a root created later; saw {seen:?}"
-    );
+    assert!(ok, "no ManifestsChanged for a root created later; saw {seen:?}");
 
     // Once active, the root is watched recursively.
     let dir = canonical(&root.join("a"));
     let mut reg = Registry::default();
     let sid = id("a");
-    reg.solutions.insert(
-        sid.clone(),
-        SolutionRef {
-            id: sid.clone(),
-            dir: dir.clone(),
-            manifest: Arc::new(manifest(&[])),
-        },
-    );
+    reg.solutions
+        .insert(sid.clone(), SolutionRef { id: sid.clone(), dir: dir.clone(), manifest: Arc::new(manifest(&[])) });
     _w.set_registry(reg);
     drain(&mut rx, SETTLE).await;
     fs::write(dir.join("main.py"), "1").unwrap();

@@ -43,10 +43,7 @@ pub struct WatchConfig {
 
 impl Default for WatchConfig {
     fn default() -> Self {
-        Self {
-            roots: vec![],
-            debounce: Duration::from_millis(150),
-        }
+        Self { roots: vec![], debounce: Duration::from_millis(150) }
     }
 }
 
@@ -93,11 +90,7 @@ impl Shared {
     }
 
     fn has_pending(&self) -> bool {
-        !self
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
+        !self.pending.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
     }
 }
 
@@ -119,11 +112,7 @@ impl Watcher {
         registry: Registry,
         tx: tokio::sync::mpsc::UnboundedSender<WatchEvent>,
     ) -> Result<Self, WatchError> {
-        let roots: Vec<PathBuf> = config
-            .roots
-            .iter()
-            .map(|r| path::canonicalize_lenient(r))
-            .collect();
+        let roots: Vec<PathBuf> = config.roots.iter().map(|r| path::canonicalize_lenient(r)).collect();
         let shared = Arc::new(Shared {
             roots: roots.clone(),
             tx,
@@ -139,13 +128,9 @@ impl Watcher {
         let (poke_tx, poke_rx) = std::sync::mpsc::channel::<()>();
         let handler_shared = Arc::clone(&shared);
         let debounce = config.debounce.max(Duration::from_millis(10));
-        let mut debouncer = notify_debouncer_full::new_debouncer(
-            debounce,
-            None,
-            move |res: DebounceEventResult| {
-                handle_batch(&handler_shared, res, &poke_tx);
-            },
-        )
+        let mut debouncer = notify_debouncer_full::new_debouncer(debounce, None, move |res: DebounceEventResult| {
+            handle_batch(&handler_shared, res, &poke_tx);
+        })
         .map_err(|e| WatchError::Notify(e.to_string()))?;
 
         let mut pending = Vec::new();
@@ -155,10 +140,7 @@ impl Watcher {
                     .watch(root, RecursiveMode::Recursive)
                     .map_err(|e| WatchError::Notify(format!("{}: {e}", root.display())))?;
             } else {
-                pending.push(PendingRoot {
-                    root: root.clone(),
-                    watched_ancestor: None,
-                });
+                pending.push(PendingRoot { root: root.clone(), watched_ancestor: None });
             }
         }
         let has_pending = !pending.is_empty();
@@ -188,11 +170,7 @@ impl Watcher {
 
 impl Drop for Watcher {
     fn drop(&mut self) {
-        let d = self
-            .debouncer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let d = self.debouncer.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some(d) = d {
             // Joins the debouncer thread, so no event is delivered after drop returns.
             d.stop();
@@ -203,24 +181,12 @@ impl Drop for Watcher {
 /// Flatten a debounced event into `(path, kind)` pairs. `None` kind = skip.
 fn flatten(ev: &DebouncedEvent) -> Vec<(&Path, ChangeKind)> {
     let exists_kind = |p: &Path, present: ChangeKind| {
-        if p.exists() {
-            present
-        } else {
-            ChangeKind::Removed
-        }
+        if p.exists() { present } else { ChangeKind::Removed }
     };
     match ev.kind {
         EventKind::Access(_) => vec![],
-        EventKind::Create(_) => ev
-            .paths
-            .iter()
-            .map(|p| (p.as_path(), ChangeKind::Created))
-            .collect(),
-        EventKind::Remove(_) => ev
-            .paths
-            .iter()
-            .map(|p| (p.as_path(), ChangeKind::Removed))
-            .collect(),
+        EventKind::Create(_) => ev.paths.iter().map(|p| (p.as_path(), ChangeKind::Created)).collect(),
+        EventKind::Remove(_) => ev.paths.iter().map(|p| (p.as_path(), ChangeKind::Removed)).collect(),
         EventKind::Modify(ModifyKind::Name(mode)) => ev
             .paths
             .iter()
@@ -236,16 +202,10 @@ fn flatten(ev: &DebouncedEvent) -> Vec<(&Path, ChangeKind)> {
                 (p.as_path(), k)
             })
             .collect(),
-        EventKind::Modify(_) => ev
-            .paths
-            .iter()
-            .map(|p| (p.as_path(), ChangeKind::Modified))
-            .collect(),
-        EventKind::Any | EventKind::Other => ev
-            .paths
-            .iter()
-            .map(|p| (p.as_path(), exists_kind(p, ChangeKind::Modified)))
-            .collect(),
+        EventKind::Modify(_) => ev.paths.iter().map(|p| (p.as_path(), ChangeKind::Modified)).collect(),
+        EventKind::Any | EventKind::Other => {
+            ev.paths.iter().map(|p| (p.as_path(), exists_kind(p, ChangeKind::Modified))).collect()
+        }
     }
 }
 
@@ -265,22 +225,10 @@ fn handle_batch(shared: &Shared, res: DebounceEventResult, poke: &std::sync::mps
     let structural = flat.iter().any(|(_, k)| *k != ChangeKind::Modified);
 
     // A changed .gitignore must take effect for this very batch.
-    if flat
-        .iter()
-        .any(|(p, _)| p.file_name().is_some_and(|n| n == ".gitignore"))
-    {
-        let registry = shared
-            .state
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .registry
-            .clone();
+    if flat.iter().any(|(p, _)| p.file_name().is_some_and(|n| n == ".gitignore")) {
+        let registry = shared.state.read().unwrap_or_else(|e| e.into_inner()).registry.clone();
         let filter = shared.build_filter(&registry);
-        shared
-            .state
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .filter = filter;
+        shared.state.write().unwrap_or_else(|e| e.into_inner()).filter = filter;
     }
 
     let mut ids = BTreeSet::new();
@@ -367,9 +315,7 @@ fn pending_roots_loop(
 
 fn unwatch_if_unused(d: &mut Debouncer, old: Option<PathBuf>, pending: &[PendingRoot]) {
     if let Some(old) = old
-        && !pending
-            .iter()
-            .any(|p| p.watched_ancestor.as_ref() == Some(&old))
+        && !pending.iter().any(|p| p.watched_ancestor.as_ref() == Some(&old))
     {
         let _ = d.unwatch(&old);
     }

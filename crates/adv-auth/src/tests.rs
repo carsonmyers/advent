@@ -37,10 +37,7 @@ impl Drop for EnvGuard {
 }
 
 fn store(dir: &tempfile::TempDir) -> DefaultStore {
-    DefaultStore {
-        config_dir: Some(dir.path().to_path_buf()),
-        no_keyring: true,
-    }
+    DefaultStore { config_dir: Some(dir.path().to_path_buf()), no_keyring: true }
 }
 
 const TOKEN: &str = "53616c7465645f5fdeadbeef";
@@ -72,10 +69,7 @@ fn default_file_uses_config_dir() {
     let _l = lock();
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    assert_eq!(
-        s.default_file("aoc"),
-        dir.path().join("adv").join("aoc-session")
-    );
+    assert_eq!(s.default_file("aoc"), dir.path().join("adv").join("aoc-session"));
     // platform default is <something>/adv/aoc-session
     let p = DefaultStore::default().default_file("aoc");
     assert!(p.ends_with(std::path::Path::new("adv").join("aoc-session")));
@@ -83,10 +77,7 @@ fn default_file_uses_config_dir() {
 
 #[test]
 fn credential_debug_redacts_token() {
-    let c = Credential {
-        token: TOKEN.into(),
-        source: CredentialSource::Keyring,
-    };
+    let c = Credential { token: TOKEN.into(), source: CredentialSource::Keyring };
     let dbg = format!("{c:?}");
     assert!(!dbg.contains(TOKEN));
     assert!(dbg.contains("redacted"));
@@ -96,15 +87,9 @@ fn credential_debug_redacts_token() {
 fn instructions_mention_steps_and_alternatives() {
     let _l = lock();
     let text = manual_instructions("aoc");
-    for needle in [
-        "adventofcode.com",
-        "F12",
-        "Cookies",
-        "session",
-        "ADV_AOC_SESSION",
-        "ADV_AOC_SESSION_FILE",
-        "aoc-session",
-    ] {
+    for needle in
+        ["adventofcode.com", "F12", "Cookies", "session", "ADV_AOC_SESSION", "ADV_AOC_SESSION_FILE", "aoc-session"]
+    {
         assert!(text.contains(needle), "missing {needle:?} in:\n{text}");
     }
     let other = manual_instructions("ec");
@@ -125,19 +110,10 @@ fn save_load_clear_roundtrip_default_file() {
     let _l = lock();
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    let src = s
-        .save(
-            "t_rt",
-            &format!("session={TOKEN}\n"),
-            &SaveTarget::File(None),
-        )
-        .unwrap();
+    let src = s.save("t_rt", &format!("session={TOKEN}\n"), &SaveTarget::File(None)).unwrap();
     let expected = dir.path().join("adv").join("t_rt-session");
     assert_eq!(src, CredentialSource::File(expected.clone()));
-    assert_eq!(
-        std::fs::read_to_string(&expected).unwrap(),
-        format!("{TOKEN}\n")
-    );
+    assert_eq!(std::fs::read_to_string(&expected).unwrap(), format!("{TOKEN}\n"));
 
     let c = s.load("t_rt").unwrap().unwrap();
     assert_eq!(c.token, TOKEN);
@@ -156,14 +132,9 @@ fn save_to_explicit_file_creates_parents() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
     let p = dir.path().join("deep").join("er").join("tok");
-    let src = s
-        .save("t_explicit", TOKEN, &SaveTarget::File(Some(p.clone())))
-        .unwrap();
+    let src = s.save("t_explicit", TOKEN, &SaveTarget::File(Some(p.clone()))).unwrap();
     assert_eq!(src, CredentialSource::File(p.clone()));
-    assert_eq!(
-        normalize_token(&std::fs::read_to_string(&p).unwrap()),
-        TOKEN
-    );
+    assert_eq!(normalize_token(&std::fs::read_to_string(&p).unwrap()), TOKEN);
 }
 
 #[cfg(unix)]
@@ -173,10 +144,7 @@ fn token_file_is_0600() {
     let _l = lock();
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    let CredentialSource::File(p) = s.save("t_perm", TOKEN, &SaveTarget::File(None)).unwrap()
-    else {
-        panic!()
-    };
+    let CredentialSource::File(p) = s.save("t_perm", TOKEN, &SaveTarget::File(None)).unwrap() else { panic!() };
     let mode = std::fs::metadata(&p).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
 }
@@ -208,8 +176,7 @@ fn env_takes_precedence_over_file() {
     let _l = lock();
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    s.save("t_prec", "from-file", &SaveTarget::File(None))
-        .unwrap();
+    s.save("t_prec", "from-file", &SaveTarget::File(None)).unwrap();
     let _e = EnvGuard::set(&[("ADV_T_PREC_SESSION", " session=from-env \n")]);
     let c = s.load("t_prec").unwrap().unwrap();
     assert_eq!(c.token, "from-env");
@@ -221,8 +188,7 @@ fn empty_env_falls_through_to_file() {
     let _l = lock();
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    s.save("t_emptyenv", "from-file", &SaveTarget::File(None))
-        .unwrap();
+    s.save("t_emptyenv", "from-file", &SaveTarget::File(None)).unwrap();
     let _e = EnvGuard::set(&[("ADV_T_EMPTYENV_SESSION", "  ")]);
     assert_eq!(s.load("t_emptyenv").unwrap().unwrap().token, "from-file");
 }
@@ -233,8 +199,7 @@ fn file_env_var_overrides_default_path() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
     // a token at the default path that must be ignored
-    s.save("t_fenv", "default-path", &SaveTarget::File(None))
-        .unwrap();
+    s.save("t_fenv", "default-path", &SaveTarget::File(None)).unwrap();
     let custom = dir.path().join("custom").join("tok.txt");
     let _e = EnvGuard::set(&[("ADV_T_FENV_SESSION_FILE", custom.to_str().unwrap())]);
     assert_eq!(s.token_file("t_fenv"), custom);
@@ -243,9 +208,7 @@ fn file_env_var_overrides_default_path() {
     assert_eq!(s.load("t_fenv").unwrap(), None);
 
     // save(File(None)) honours the override
-    let src = s
-        .save("t_fenv", "custom-path", &SaveTarget::File(None))
-        .unwrap();
+    let src = s.save("t_fenv", "custom-path", &SaveTarget::File(None)).unwrap();
     assert_eq!(src, CredentialSource::File(custom.clone()));
     let c = s.load("t_fenv").unwrap().unwrap();
     assert_eq!(c.token, "custom-path");
@@ -262,10 +225,7 @@ fn keyring_disabled_save_errors_and_load_skips() {
     let _l = lock();
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    assert!(matches!(
-        s.save("t_kr", TOKEN, &SaveTarget::Keyring),
-        Err(AuthError::Keyring(_))
-    ));
+    assert!(matches!(s.save("t_kr", TOKEN, &SaveTarget::Keyring), Err(AuthError::Keyring(_))));
     assert_eq!(s.load("t_kr").unwrap(), None);
     s.clear("t_kr").unwrap();
 }
@@ -274,10 +234,7 @@ fn keyring_disabled_save_errors_and_load_skips() {
 fn save_rejects_empty_token() {
     let _l = lock();
     let dir = tempfile::tempdir().unwrap();
-    assert!(matches!(
-        store(&dir).save("t_e", " session= ", &SaveTarget::File(None)),
-        Err(AuthError::Validation(_))
-    ));
+    assert!(matches!(store(&dir).save("t_e", " session= ", &SaveTarget::File(None)), Err(AuthError::Validation(_))));
 }
 
 // ---------- login ----------
@@ -289,16 +246,10 @@ struct MockValidator {
 }
 impl MockValidator {
     fn ok(user: Option<&str>) -> Self {
-        Self {
-            accept: Some(user.map(String::from)),
-            seen: Mutex::new(vec![]),
-        }
+        Self { accept: Some(user.map(String::from)), seen: Mutex::new(vec![]) }
     }
     fn reject() -> Self {
-        Self {
-            accept: None,
-            seen: Mutex::new(vec![]),
-        }
+        Self { accept: None, seen: Mutex::new(vec![]) }
     }
 }
 #[async_trait::async_trait]
@@ -323,15 +274,7 @@ async fn login_with_token_valid_saves() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
     let v = MockValidator::ok(Some("alice"));
-    let user = login_with_token(
-        &s,
-        &v,
-        "t_lv",
-        &format!(" session={TOKEN} "),
-        &SaveTarget::File(None),
-    )
-    .await
-    .unwrap();
+    let user = login_with_token(&s, &v, "t_lv", &format!(" session={TOKEN} "), &SaveTarget::File(None)).await.unwrap();
     assert_eq!(user.as_deref(), Some("alice"));
     assert_eq!(v.seen.lock().unwrap().as_slice(), [TOKEN.to_string()]);
     assert_eq!(s.load("t_lv").unwrap().unwrap().token, TOKEN);
@@ -342,27 +285,11 @@ async fn login_with_token_invalid_does_not_save() {
     let _l = alock().await;
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    let err = login_with_token(
-        &s,
-        &MockValidator::reject(),
-        "t_li",
-        TOKEN,
-        &SaveTarget::File(None),
-    )
-    .await
-    .unwrap_err();
+    let err = login_with_token(&s, &MockValidator::reject(), "t_li", TOKEN, &SaveTarget::File(None)).await.unwrap_err();
     assert!(matches!(err, AuthError::Invalid));
     assert_eq!(s.load("t_li").unwrap(), None);
 
-    let err = login_with_token(
-        &s,
-        &FailingValidator,
-        "t_li",
-        TOKEN,
-        &SaveTarget::File(None),
-    )
-    .await
-    .unwrap_err();
+    let err = login_with_token(&s, &FailingValidator, "t_li", TOKEN, &SaveTarget::File(None)).await.unwrap_err();
     assert!(matches!(err, AuthError::Validation(_)));
     assert_eq!(s.load("t_li").unwrap(), None);
 }
@@ -372,9 +299,7 @@ async fn login_with_token_empty() {
     let _l = alock().await;
     let dir = tempfile::tempdir().unwrap();
     let v = MockValidator::ok(None);
-    let err = login_with_token(&store(&dir), &v, "t_le", "  ", &SaveTarget::File(None))
-        .await
-        .unwrap_err();
+    let err = login_with_token(&store(&dir), &v, "t_le", "  ", &SaveTarget::File(None)).await.unwrap_err();
     assert!(matches!(err, AuthError::Validation(_)));
     assert!(v.seen.lock().unwrap().is_empty());
 }
@@ -395,11 +320,7 @@ impl PromptIo for FakeIo {
     }
     fn open_url(&mut self, url: &str) -> std::io::Result<()> {
         self.opened.push(url.to_owned());
-        if self.fail_open {
-            Err(std::io::Error::other("no browser"))
-        } else {
-            Ok(())
-        }
+        if self.fail_open { Err(std::io::Error::other("no browser")) } else { Ok(()) }
     }
     async fn read_secret(&mut self, prompt: &str) -> std::io::Result<String> {
         self.prompts.push(prompt.to_owned());
@@ -421,13 +342,8 @@ async fn paste_flow_happy_path() {
     let _l = alock().await;
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    let mut io = FakeIo {
-        input: Some(Ok(format!("session={TOKEN}\r\n"))),
-        ..Default::default()
-    };
-    let user = login_paste_with(&mut io, &s, &MockValidator::ok(Some("bob")), opts(true))
-        .await
-        .unwrap();
+    let mut io = FakeIo { input: Some(Ok(format!("session={TOKEN}\r\n"))), ..Default::default() };
+    let user = login_paste_with(&mut io, &s, &MockValidator::ok(Some("bob")), opts(true)).await.unwrap();
     assert_eq!(user.as_deref(), Some("bob"));
     assert_eq!(io.opened, ["https://adventofcode.com/auth/login"]);
     assert_eq!(io.prompts.len(), 1);
@@ -441,23 +357,12 @@ async fn paste_flow_no_browser_and_open_failure() {
     let _l = alock().await;
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    let mut io = FakeIo {
-        input: Some(Ok(TOKEN.into())),
-        ..Default::default()
-    };
-    login_paste_with(&mut io, &s, &MockValidator::ok(None), opts(false))
-        .await
-        .unwrap();
+    let mut io = FakeIo { input: Some(Ok(TOKEN.into())), ..Default::default() };
+    login_paste_with(&mut io, &s, &MockValidator::ok(None), opts(false)).await.unwrap();
     assert!(io.opened.is_empty());
 
-    let mut io = FakeIo {
-        input: Some(Ok(TOKEN.into())),
-        fail_open: true,
-        ..Default::default()
-    };
-    login_paste_with(&mut io, &s, &MockValidator::ok(None), opts(true))
-        .await
-        .unwrap();
+    let mut io = FakeIo { input: Some(Ok(TOKEN.into())), fail_open: true, ..Default::default() };
+    login_paste_with(&mut io, &s, &MockValidator::ok(None), opts(true)).await.unwrap();
     assert!(io.messages.iter().any(|m| m.contains("manually")));
 }
 
@@ -467,23 +372,14 @@ async fn paste_flow_empty_input_cancels() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
     let v = MockValidator::ok(None);
-    let mut io = FakeIo {
-        input: Some(Ok("  \n".into())),
-        ..Default::default()
-    };
-    let err = login_paste_with(&mut io, &s, &v, opts(false))
-        .await
-        .unwrap_err();
+    let mut io = FakeIo { input: Some(Ok("  \n".into())), ..Default::default() };
+    let err = login_paste_with(&mut io, &s, &v, opts(false)).await.unwrap_err();
     assert!(matches!(err, AuthError::Cancelled));
     assert!(v.seen.lock().unwrap().is_empty());
 
-    let mut io = FakeIo {
-        input: Some(Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))),
-        ..Default::default()
-    };
-    let err = login_paste_with(&mut io, &s, &v, opts(false))
-        .await
-        .unwrap_err();
+    let mut io =
+        FakeIo { input: Some(Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof))), ..Default::default() };
+    let err = login_paste_with(&mut io, &s, &v, opts(false)).await.unwrap_err();
     assert!(matches!(err, AuthError::Cancelled));
     assert_eq!(s.load("t_paste").unwrap(), None);
 }
@@ -493,13 +389,8 @@ async fn paste_flow_invalid_token() {
     let _l = alock().await;
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
-    let mut io = FakeIo {
-        input: Some(Ok(TOKEN.into())),
-        ..Default::default()
-    };
-    let err = login_paste_with(&mut io, &s, &MockValidator::reject(), opts(false))
-        .await
-        .unwrap_err();
+    let mut io = FakeIo { input: Some(Ok(TOKEN.into())), ..Default::default() };
+    let err = login_paste_with(&mut io, &s, &MockValidator::reject(), opts(false)).await.unwrap_err();
     assert!(matches!(err, AuthError::Invalid));
     assert_eq!(s.load("t_paste").unwrap(), None);
 }
@@ -510,23 +401,13 @@ async fn status_reports_source_and_validation() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
     let st = auth_status(&s, None, "t_st").await.unwrap();
-    assert_eq!(
-        st,
-        AuthStatus {
-            source: None,
-            validated: None
-        }
-    );
+    assert_eq!(st, AuthStatus { source: None, validated: None });
 
     s.save("t_st", TOKEN, &SaveTarget::File(None)).unwrap();
-    let st = auth_status(&s, Some(&MockValidator::ok(Some("carol"))), "t_st")
-        .await
-        .unwrap();
+    let st = auth_status(&s, Some(&MockValidator::ok(Some("carol"))), "t_st").await.unwrap();
     assert!(matches!(st.source, Some(CredentialSource::File(_))));
     assert_eq!(st.validated, Some(Ok(Some("carol".into()))));
 
-    let st = auth_status(&s, Some(&MockValidator::reject()), "t_st")
-        .await
-        .unwrap();
+    let st = auth_status(&s, Some(&MockValidator::reject()), "t_st").await.unwrap();
     assert!(matches!(st.validated, Some(Err(_))));
 }

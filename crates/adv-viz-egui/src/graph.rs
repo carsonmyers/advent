@@ -151,7 +151,13 @@ impl EguiRenderer for GraphRenderer {
         painter.rect_filled(rect, 0.0, visuals.extreme_bg_color);
         let n = g.node_count();
         if n == 0 {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "(empty graph)", FontId::proportional(12.0), visuals.weak_text_color());
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "(empty graph)",
+                FontId::proportional(12.0),
+                visuals.weak_text_color(),
+            );
             return;
         }
 
@@ -193,7 +199,13 @@ impl EguiRenderer for GraphRenderer {
                 painter.line_segment([tip, back - normal * head * 0.5], stroke);
             }
             if show_edge_labels && let Some(l) = &e.label {
-                painter.text(start + (tip - start) * 0.5, Align2::CENTER_BOTTOM, l, FontId::proportional(10.0), visuals.text_color());
+                painter.text(
+                    start + (tip - start) * 0.5,
+                    Align2::CENTER_BOTTOM,
+                    l,
+                    FontId::proportional(10.0),
+                    visuals.text_color(),
+                );
             }
         }
 
@@ -219,9 +231,21 @@ impl EguiRenderer for GraphRenderer {
             if show_labels {
                 let label = nd.display_label();
                 if label.chars().count() <= 3 {
-                    painter.text(p, Align2::CENTER_CENTER, label, FontId::proportional((r * 0.9).min(14.0)), contrast_text_color(fill));
+                    painter.text(
+                        p,
+                        Align2::CENTER_CENTER,
+                        label,
+                        FontId::proportional((r * 0.9).min(14.0)),
+                        contrast_text_color(fill),
+                    );
                 } else {
-                    painter.text(p + vec2(r + 2.0, 0.0), Align2::LEFT_CENTER, label, FontId::proportional(11.0), visuals.text_color());
+                    painter.text(
+                        p + vec2(r + 2.0, 0.0),
+                        Align2::LEFT_CENTER,
+                        label,
+                        FontId::proportional(11.0),
+                        visuals.text_color(),
+                    );
                 }
             }
         }

@@ -207,9 +207,7 @@ impl Scene {
             .map(|v| {
                 let state = match &v.state {
                     None => Value::Null,
-                    Some(s) => {
-                        primitives::state_to_json(s.as_ref()).unwrap_or_else(|| Value::String(format!("{s:?}")))
-                    }
+                    Some(s) => primitives::state_to_json(s.as_ref()).unwrap_or_else(|| Value::String(format!("{s:?}"))),
                 };
                 serde_json::json!({
                     "id": v.meta.id, "kind": v.meta.kind, "title": v.meta.title, "props": v.meta.props,
@@ -507,4 +505,3 @@ impl Timeline {
         self.errors_dropped
     }
 }
-

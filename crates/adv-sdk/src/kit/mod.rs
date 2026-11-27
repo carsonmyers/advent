@@ -25,18 +25,18 @@ pub mod text;
 pub mod viz;
 
 pub use collections::{Counter, Interval, IntervalSet, UnionFind};
-pub use combi::{combinations, next_permutation, permutations, Combinations, Permutations};
-pub use geom::{manhattan, Dir, Point, Pos, Vec2};
+pub use combi::{Combinations, Permutations, combinations, next_permutation, permutations};
+pub use geom::{Dir, Point, Pos, Vec2, manhattan};
 pub use grid::{Grid, Neighbors};
 pub use hash::{FastMap, FastSet, FxHasher};
 pub use math::{
-    binary_search, crt, egcd, find_cycle, gcd, lattice_points, lcm, memoize, mod_inv, mod_pow, nth_state, shoelace,
-    LatticePoints, Memo,
+    LatticePoints, Memo, binary_search, crt, egcd, find_cycle, gcd, lattice_points, lcm, memoize, mod_inv, mod_pow,
+    nth_state, shoelace,
 };
-pub use parse::{parse, parse_lines, Parsed, Pattern, PatternError, Val};
+pub use parse::{Parsed, Pattern, PatternError, Val, parse, parse_lines};
 pub use search::{
-    astar, astar_viz, bfs, bfs_all, bfs_viz, dfs, dijkstra, dijkstra_viz, flood_fill, flood_fill_by, flood_fill_viz,
-    regions, topo_sort, AstarResult, BfsResult, Cost, DijkstraResult, SearchResult,
+    AstarResult, BfsResult, Cost, DijkstraResult, SearchResult, astar, astar_viz, bfs, bfs_all, bfs_viz, dfs, dijkstra,
+    dijkstra_viz, flood_fill, flood_fill_by, flood_fill_viz, regions, topo_sort,
 };
 pub use text::{blocks, chars, digit_grid, floats, grid, int_rows, ints, lines, sections, uints, words};
 pub use viz::{Viz, VizPos};

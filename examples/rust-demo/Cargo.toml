@@ -11,4 +11,4 @@ path = "src/main.rs"
 [workspace]
 
 [dependencies]
-adv-sdk = { path = "../../../crates/adv-sdk" }
+adv-sdk = { path = "../../crates/adv-sdk" }

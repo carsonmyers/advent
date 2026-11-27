@@ -1,5 +1,5 @@
 use super::common::*;
-use crate::{VizError, ViewState};
+use crate::{ViewState, VizError};
 use adv_protocol::views::{GraphData, GraphEdge, GraphNode, GraphOp, GraphProps, kinds};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Value, json};

@@ -280,7 +280,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 ### Wave 2: integration layers (4 WPs in parallel; needs wave 1)
 | WP | Owns | Builds |
 |---|---|---|
-| 2a cli | `apps/adv` (CLI module only) | the verbs `check`/`solve`/`challenge`/`submit`/`list`/`progress`/`new`/`fetch`/`auth`/`init`, plus `check --watch`; terminal rendering of descriptions and of the final grid/array; e2e tests using Rust and Go demo solutions in `solutions/examples/` |
+| 2a cli | `apps/adv` (CLI module only) | the verbs `check`/`solve`/`challenge`/`submit`/`list`/`progress`/`new`/`fetch`/`auth`/`init`, plus `check --watch`; terminal rendering of descriptions and of the final grid/array; e2e tests using Rust and Go demo solutions in `examples/` |
 | 2b app-core | `crates/adv-app` | `AppCore` (runtime thread, registry + watcher + runner + provider wiring, sessions, `TreeModel`, eager sample runs) |
 | 2c viz-tui | `crates/adv-viz-tui` | ratatui renderers for every primitive, plus the JSON fallback |
 | 2d viz-egui | `crates/adv-viz-egui` | egui renderers for every primitive, zoomable painter grid |
@@ -290,7 +290,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 |---|---|---|
 | 3a tui | `crates/adv-tui` (+ the one-line no-verb hook in `apps/adv/src/main.rs`) | tree, puzzle tabs, timeline, modals (submit confirm, scaffold, solution picker) |
 | 3b gui | `apps/adv-gui` | eframe app, dock tabs, sample editor, dialogs |
-| 3c custom-viz | `crates/adv-viz-custom`, `solutions/examples/vm-*` | `asm` view-state plus TUI and egui renderers, an example self-modifying VM solution |
+| 3c custom-viz | `crates/adv-viz-custom`, `examples/vm-*` | `asm` view-state plus TUI and egui renderers, an example self-modifying VM solution |
 
 ### Wave 4: remaining languages and browser login (3 WPs in parallel; can start any time after wave 1)
 | WP | Owns | Builds |
@@ -312,7 +312,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
   - Kit conformance specs pass in every SDK (`cargo xtask sdk-test`).
   - Shape sniffing on synthetic inputs.
 - **Provider tests:** handcrafted HTML fixtures that mimic AoC's structure (no copied puzzle text) for sample/answer extraction, calendar stars and submit responses, served through `httpmock` so the client's throttle, cache and unlock guards are exercised without touching the real site.
-- **End-to-end:** `solutions/examples/` holds one tiny demo solution per language. `cargo test -p adv --test e2e` runs `adv check` against each with a local sample and asserts Pass. `adv check --watch` is checked manually by editing a file and watching it re-run.
+- **End-to-end:** `examples/` holds one tiny demo solution per language. `cargo test -p adv --test e2e` runs `adv check` against each with a local sample and asserts Pass. `adv check --watch` is checked manually by editing a file and watching it re-run.
 - **Manual checks:**
   - Bare `adv` (TUI) and `adv-gui`: open the demo grid solution, scrub the timeline and confirm live updates on save.
   - Against the real site, with the user's token: `adv auth status`, `adv fetch`, `adv challenge` and `adv progress`. Submitting and browser login are only tested by the user.

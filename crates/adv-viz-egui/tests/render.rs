@@ -174,7 +174,9 @@ fn default_layout_and_horizontal_weights() {
     let find = |out: &Out, needle: &str| -> Option<Rect> {
         fn walk(s: &Shape, needle: &str) -> Option<Rect> {
             match s {
-                Shape::Text(t) if t.galley.text() == needle => Some(t.visual_bounding_rect()),
+                // Layout position (pos + galley size), not glyph ink bounds: ink bounds vary by a
+                // fraction with font features enabled elsewhere in the workspace.
+                Shape::Text(t) if t.galley.text() == needle => Some(Rect::from_min_size(t.pos, t.galley.size())),
                 Shape::Vec(v) => v.iter().find_map(|s| walk(s, needle)),
                 _ => None,
             }
@@ -186,9 +188,10 @@ fn default_layout_and_horizontal_weights() {
     assert!(r.min.y > l.min.y + 100.0, "{l:?} {r:?}");
     assert!((r.min.x - l.min.x).abs() < 1.0);
 
-    let msg: Message =
-        serde_json::from_value(json!({"$adv":"layout","root":{"split":"h","weights":[3,1],"children":[{"view":"l"},{"view":"r"}]}}))
-            .unwrap();
+    let msg: Message = serde_json::from_value(
+        json!({"$adv":"layout","root":{"split":"h","weights":[3,1],"children":[{"view":"l"},{"view":"r"}]}}),
+    )
+    .unwrap();
     sc.apply(&KindRegistry::builtin(), &msg).unwrap();
     let out = frame(&ctx, vec![], &mut |ui| reg.scene_ui(&sc, ui, &mut ctxs));
     let (l, r) = (find(&out, "LEFTSIDE").unwrap(), find(&out, "RIGHTSIDE").unwrap());
@@ -246,7 +249,8 @@ fn big_grid_auto_fits_and_uses_texture() {
     let out = frame(&ctx, vec![], &mut |ui| reg.view_ui(v, ui, &mut ectx));
     assert!(ectx.zoom < 0.1, "auto-fit zoom {}", ectx.zoom);
     assert_eq!(renderer.cached_textures(), 1);
-    let meshes_with_tex = count_shapes(&out, &|s| matches!(s, Shape::Mesh(m) if m.texture_id != egui::TextureId::default()));
+    let meshes_with_tex =
+        count_shapes(&out, &|s| matches!(s, Shape::Mesh(m) if m.texture_id != egui::TextureId::default()));
     let rects_with_tex = count_shapes(&out, &|s| matches!(s, Shape::Rect(r) if r.brush.is_some()));
     assert!(meshes_with_tex + rects_with_tex >= 1, "textured shape drawn");
     assert!(out.uploads > 0, "texture uploaded");
@@ -321,10 +325,8 @@ fn timeline_widget() {
 #[test]
 fn empty_and_degenerate_states_do_not_panic() {
     let reg = EguiRegistry::builtin();
-    let msgs: Vec<Value> = adv_protocol::views::kinds::ALL
-        .iter()
-        .map(|k| json!({"$adv":"view","id":k,"kind":k}))
-        .collect();
+    let msgs: Vec<Value> =
+        adv_protocol::views::kinds::ALL.iter().map(|k| json!({"$adv":"view","id":k,"kind":k})).collect();
     let sc = scene(&msgs);
     let ctx = Context::default();
     let mut ctxs = BTreeMap::new();
@@ -348,7 +350,9 @@ fn perf_1000x1000_grid_frame() {
     let sc = grid_scene(1000, 1000);
     let v = sc.view("g").unwrap();
     let ctx = Context::default();
-    for (label, zoom) in [("fitted (texture)", None), ("zoom 1 (shapes+glyphs)", Some(1.0)), ("zoom 0.25 (shapes)", Some(0.25))] {
+    for (label, zoom) in
+        [("fitted (texture)", None), ("zoom 1 (shapes+glyphs)", Some(1.0)), ("zoom 0.25 (shapes)", Some(0.25))]
+    {
         let mut e = EguiCtx { id_salt: label.into(), ..Default::default() };
         if let Some(z) = zoom {
             e.zoom = z;

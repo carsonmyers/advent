@@ -1,5 +1,5 @@
 use super::common::*;
-use crate::{VizError, ViewState};
+use crate::{ViewState, VizError};
 use adv_protocol::views::{ArrayData, ArrayOp, kinds};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -65,7 +65,9 @@ impl ArrayState {
     fn apply_op(&mut self, op: ArrayOp) -> Result<(), String> {
         let n = self.items.len();
         match op {
-            ArrayOp::Set { i, v } => *self.items.get_mut(i).ok_or_else(|| format!("set {i} out of bounds (len {n})"))? = v,
+            ArrayOp::Set { i, v } => {
+                *self.items.get_mut(i).ok_or_else(|| format!("set {i} out of bounds (len {n})"))? = v
+            }
             ArrayOp::Push { v } => self.items.push(v),
             ArrayOp::Pop => {
                 self.items.pop().ok_or("pop on empty array")?;

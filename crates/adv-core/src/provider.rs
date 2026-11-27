@@ -50,8 +50,13 @@ pub struct SetProgress {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmitOutcome {
     Correct,
-    Wrong { hint: Option<Hint>, wait: Option<Duration> },
-    RateLimited { wait: Option<Duration> },
+    Wrong {
+        hint: Option<Hint>,
+        wait: Option<Duration>,
+    },
+    RateLimited {
+        wait: Option<Duration>,
+    },
     /// Submitted for a part that's not current (already solved or locked).
     WrongLevel,
 }

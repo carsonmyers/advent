@@ -283,7 +283,10 @@ mod tests {
 
     #[test]
     fn patterns() {
-        assert_eq!(parse("{} bags contain {}.", "light red bags contain 1 bright white bag.").unwrap().str(1), "1 bright white bag");
+        assert_eq!(
+            parse("{} bags contain {}.", "light red bags contain 1 bright white bag.").unwrap().str(1),
+            "1 bright white bag"
+        );
         assert_eq!(parse("{{{:f}}}", "{-1.25}").unwrap().float(0), -1.25);
         assert!(parse("{:d}", "12 apples").is_none());
         assert_eq!(parse("({:d}+{:d})*", "(1+2)*").unwrap().int(1), 2);

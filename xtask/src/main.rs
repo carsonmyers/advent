@@ -19,10 +19,25 @@ struct Sdk {
 }
 
 const SDKS: &[Sdk] = &[
-    Sdk { name: "rust", marker: "crates/adv-sdk/tests/conformance.rs", cwd: ".", cmd: &["cargo", "test", "-q", "-p", "adv-sdk", "--test", "conformance"] },
+    Sdk {
+        name: "rust",
+        marker: "crates/adv-sdk/tests/conformance.rs",
+        cwd: ".",
+        cmd: &["cargo", "test", "-q", "-p", "adv-sdk", "--test", "conformance"],
+    },
     Sdk { name: "go", marker: "sdk/go/kit/conformance_test.go", cwd: "sdk/go", cmd: &["go", "test", "./..."] },
-    Sdk { name: "python", marker: "sdk/python/conformance.py", cwd: ".", cmd: &["python", "-I", "sdk/python/conformance.py"] },
-    Sdk { name: "typescript", marker: "sdk/typescript/conformance.ts", cwd: ".", cmd: &["node", "sdk/typescript/conformance.ts"] },
+    Sdk {
+        name: "python",
+        marker: "sdk/python/conformance.py",
+        cwd: ".",
+        cmd: &["python", "-I", "sdk/python/conformance.py"],
+    },
+    Sdk {
+        name: "typescript",
+        marker: "sdk/typescript/conformance.ts",
+        cwd: ".",
+        cmd: &["node", "sdk/typescript/conformance.ts"],
+    },
 ];
 
 fn sdk_test(only: Option<&str>) -> anyhow::Result<()> {

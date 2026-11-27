@@ -1,5 +1,5 @@
 use super::common::*;
-use crate::{VizError, ViewState};
+use crate::{ViewState, VizError};
 use adv_protocol::views::{SeriesData, SeriesOp, kinds};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

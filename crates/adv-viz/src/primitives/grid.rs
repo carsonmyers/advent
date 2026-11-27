@@ -1,5 +1,5 @@
 use super::common::*;
-use crate::{VizError, ViewState};
+use crate::{ViewState, VizError};
 use adv_protocol::views::{GridData, GridOp, GridProps, kinds};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -185,11 +185,7 @@ impl GridState {
     }
     /// Cell ids of row `y` (empty when out of range).
     pub fn row_ids(&self, y: usize) -> &[u32] {
-        if y >= self.height {
-            &[]
-        } else {
-            &self.cells[y * self.width..(y + 1) * self.width]
-        }
+        if y >= self.height { &[] } else { &self.cells[y * self.width..(y + 1) * self.width] }
     }
     /// Row `y` as a string (cells concatenated).
     pub fn row_string(&self, y: usize) -> String {
@@ -256,9 +252,11 @@ impl GridState {
             GridOp::SetMany { cells } => {
                 let mut idx = Vec::with_capacity(cells.len());
                 for (x, y, _) in &cells {
-                    idx.push(self.index(*x, *y).ok_or_else(|| {
-                        format!("set_many ({x},{y}) out of bounds {}x{}", self.width, self.height)
-                    })?);
+                    idx.push(
+                        self.index(*x, *y).ok_or_else(|| {
+                            format!("set_many ({x},{y}) out of bounds {}x{}", self.width, self.height)
+                        })?,
+                    );
                 }
                 let before = self.symbols.len();
                 for (i, (_, _, v)) in idx.into_iter().zip(cells.iter()) {
@@ -280,8 +278,7 @@ impl GridState {
                 let mut cells = vec![fid; width * height];
                 let cw = width.min(self.width);
                 for y in 0..height.min(self.height) {
-                    cells[y * width..y * width + cw]
-                        .copy_from_slice(&self.cells[y * self.width..y * self.width + cw]);
+                    cells[y * width..y * width + cw].copy_from_slice(&self.cells[y * self.width..y * self.width + cw]);
                 }
                 self.cells = cells;
                 self.width = width;

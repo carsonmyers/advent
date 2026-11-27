@@ -178,7 +178,9 @@ impl GridView {
 pub(crate) fn rows_to_cells<S: AsRef<str>>(rows: impl IntoIterator<Item = S>) -> Vec<Vec<String>> {
     rows.into_iter().map(|r| r.as_ref().chars().map(String::from).collect()).collect()
 }
-pub(crate) fn cells_to_strings<R: IntoIterator<Item = V>, V: Display>(cells: impl IntoIterator<Item = R>) -> Vec<Vec<String>> {
+pub(crate) fn cells_to_strings<R: IntoIterator<Item = V>, V: Display>(
+    cells: impl IntoIterator<Item = R>,
+) -> Vec<Vec<String>> {
     cells.into_iter().map(|r| r.into_iter().map(|v| v.to_string()).collect()).collect()
 }
 
@@ -224,7 +226,9 @@ impl ArrayView {
         self.h.op(|| Op::Array(ArrayOp::ClearHighlight { style: None }))
     }
     pub fn snapshot<V: Into<Value>>(&self, items: impl IntoIterator<Item = V>) {
-        self.h.replace(|| Shadow::Array(ArraySh { items: items.into_iter().map(Into::into).collect(), ..Default::default() }))
+        self.h.replace(|| {
+            Shadow::Array(ArraySh { items: items.into_iter().map(Into::into).collect(), ..Default::default() })
+        })
     }
 }
 
@@ -253,7 +257,9 @@ impl MapView {
         self.h.op(|| Op::Map(MapOp::Clear))
     }
     pub fn highlight<K: Display>(&self, keys: impl IntoIterator<Item = K>, style: &str) {
-        self.h.op(|| Op::Map(MapOp::Highlight { keys: keys.into_iter().map(|k| k.to_string()).collect(), style: style.into() }))
+        self.h.op(|| {
+            Op::Map(MapOp::Highlight { keys: keys.into_iter().map(|k| k.to_string()).collect(), style: style.into() })
+        })
     }
     pub fn clear_highlight(&self, style: &str) {
         self.h.op(|| Op::Map(MapOp::ClearHighlight { style: Some(style.into()) }))
@@ -262,7 +268,9 @@ impl MapView {
         self.h.op(|| Op::Map(MapOp::ClearHighlight { style: None }))
     }
     pub fn snapshot<K: Display, V: Into<Value>>(&self, entries: impl IntoIterator<Item = (K, V)>) {
-        self.h.replace(|| Shadow::Map(MapSh::from_entries(entries.into_iter().map(|(k, v)| (k.to_string(), v.into())).collect())))
+        self.h.replace(|| {
+            Shadow::Map(MapSh::from_entries(entries.into_iter().map(|(k, v)| (k.to_string(), v.into())).collect()))
+        })
     }
 }
 
@@ -277,7 +285,9 @@ common!(TreeView);
 
 impl TreeView {
     pub fn add_node(&self, id: impl Display, label: impl Display, parent: Option<&str>) {
-        self.h.op(|| Op::Tree(TreeOp::AddNode { id: id.to_string(), label: label.to_string(), parent: parent.map(Into::into) }))
+        self.h.op(|| {
+            Op::Tree(TreeOp::AddNode { id: id.to_string(), label: label.to_string(), parent: parent.map(Into::into) })
+        })
     }
     pub fn set_label(&self, id: impl Display, label: impl Display) {
         self.h.op(|| Op::Tree(TreeOp::SetLabel { id: id.to_string(), label: label.to_string() }))
@@ -287,7 +297,9 @@ impl TreeView {
         self.h.op(|| Op::Tree(TreeOp::Remove { id: id.to_string() }))
     }
     pub fn highlight<K: Display>(&self, ids: impl IntoIterator<Item = K>, style: &str) {
-        self.h.op(|| Op::Tree(TreeOp::Highlight { ids: ids.into_iter().map(|k| k.to_string()).collect(), style: style.into() }))
+        self.h.op(|| {
+            Op::Tree(TreeOp::Highlight { ids: ids.into_iter().map(|k| k.to_string()).collect(), style: style.into() })
+        })
     }
     pub fn clear_highlight(&self, style: &str) {
         self.h.op(|| Op::Tree(TreeOp::ClearHighlight { style: Some(style.into()) }))
@@ -315,15 +327,25 @@ impl GraphView {
         self
     }
     pub fn add_node(&self, id: impl Display, label: Option<&str>) {
-        self.h.op(|| Op::Graph(GraphOp::AddNode { node: GraphNode { id: id.to_string(), label: label.map(Into::into), x: None, y: None } }))
+        self.h.op(|| {
+            Op::Graph(GraphOp::AddNode {
+                node: GraphNode { id: id.to_string(), label: label.map(Into::into), x: None, y: None },
+            })
+        })
     }
     pub fn add_node_at(&self, id: impl Display, label: Option<&str>, x: f64, y: f64) {
         self.h.op(|| {
-            Op::Graph(GraphOp::AddNode { node: GraphNode { id: id.to_string(), label: label.map(Into::into), x: Some(x), y: Some(y) } })
+            Op::Graph(GraphOp::AddNode {
+                node: GraphNode { id: id.to_string(), label: label.map(Into::into), x: Some(x), y: Some(y) },
+            })
         })
     }
     pub fn add_edge(&self, from: impl Display, to: impl Display, label: Option<&str>) {
-        self.h.op(|| Op::Graph(GraphOp::AddEdge { edge: GraphEdge { from: from.to_string(), to: to.to_string(), label: label.map(Into::into) } }))
+        self.h.op(|| {
+            Op::Graph(GraphOp::AddEdge {
+                edge: GraphEdge { from: from.to_string(), to: to.to_string(), label: label.map(Into::into) },
+            })
+        })
     }
     /// Also removes incident edges.
     pub fn remove_node(&self, id: impl Display) {
@@ -337,7 +359,11 @@ impl GraphView {
     }
     pub fn highlight_nodes<K: Display>(&self, nodes: impl IntoIterator<Item = K>, style: &str) {
         self.h.op(|| {
-            Op::Graph(GraphOp::Highlight { nodes: nodes.into_iter().map(|k| k.to_string()).collect(), edges: vec![], style: style.into() })
+            Op::Graph(GraphOp::Highlight {
+                nodes: nodes.into_iter().map(|k| k.to_string()).collect(),
+                edges: vec![],
+                style: style.into(),
+            })
         })
     }
     pub fn highlight_edges<A: Display, B: Display>(&self, edges: impl IntoIterator<Item = (A, B)>, style: &str) {
@@ -397,7 +423,10 @@ impl CodeView {
     }
     pub fn snapshot<S: Display>(&self, lines: impl IntoIterator<Item = S>, pc: Option<usize>) {
         self.h.replace(|| {
-            Shadow::Code(CodeSh { data: CodeData { lines: lines.into_iter().map(|l| l.to_string()).collect(), pc }, ..Default::default() })
+            Shadow::Code(CodeSh {
+                data: CodeData { lines: lines.into_iter().map(|l| l.to_string()).collect(), pc },
+                ..Default::default()
+            })
         })
     }
 }
@@ -438,7 +467,12 @@ impl MemoryView {
         self.h.op(|| Op::Memory(MemoryOp::ClearHighlight { style: None }))
     }
     pub fn snapshot(&self, cells: impl IntoIterator<Item = i64>, base: i64) {
-        self.h.replace(|| Shadow::Memory(MemorySh { data: MemoryData { cells: cells.into_iter().collect(), base }, ..Default::default() }))
+        self.h.replace(|| {
+            Shadow::Memory(MemorySh {
+                data: MemoryData { cells: cells.into_iter().collect(), base },
+                ..Default::default()
+            })
+        })
     }
 }
 

@@ -1,5 +1,5 @@
 use super::common::*;
-use crate::{VizError, ViewState};
+use crate::{ViewState, VizError};
 use adv_protocol::views::{TreeData, TreeOp, kinds};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
@@ -190,11 +190,7 @@ impl ViewState for TreeState {
     }
 
     fn approx_bytes(&self) -> usize {
-        64 + self
-            .nodes
-            .values()
-            .map(|n| 128 + n.id.len() * 3 + n.label.len() + n.children.len() * 24)
-            .sum::<usize>()
+        64 + self.nodes.values().map(|n| 128 + n.id.len() * 3 + n.label.len() + n.children.len() * 24).sum::<usize>()
             + self.highlights.approx_bytes(32)
     }
 }

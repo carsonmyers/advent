@@ -7,8 +7,8 @@
 //!
 //! Solutions used:
 //! - `adv-e2e-echo` (a `[[bin]]` of this crate, `tests/bin/echo.rs`): zero-SDK, always available.
-//! - `solutions/examples/go-demo` (Go SDK): skipped when `go` is not on PATH.
-//! - `solutions/examples/plain-demo` (plain Python): skipped when `python` is not on PATH.
+//! - `examples/go-demo` (Go SDK): skipped when `go` is not on PATH.
+//! - `examples/plain-demo` (plain Python): skipped when `python` is not on PATH.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -343,7 +343,7 @@ fn check_go_demo() {
         eprintln!("skipping: go not on PATH");
         return;
     }
-    let demo = repo_root().join("solutions/examples/go-demo");
+    let demo = repo_root().join("examples/go-demo");
     let p = project(&[slash(&demo)]);
     write_samples(
         p.path(),
@@ -365,7 +365,7 @@ fn check_rust_demo() {
         eprintln!("skipping: cargo not on PATH");
         return;
     }
-    let demo = repo_root().join("solutions/examples/rust-demo");
+    let demo = repo_root().join("examples/rust-demo");
     let p = project(&[slash(&demo)]);
     write_samples(
         p.path(),
@@ -386,7 +386,7 @@ fn check_ts_demo() {
         eprintln!("skipping: node not on PATH");
         return;
     }
-    let demo = repo_root().join("solutions/examples/ts-demo");
+    let demo = repo_root().join("examples/ts-demo");
     let p = project(&[slash(&demo)]);
     write_samples(
         p.path(),
@@ -407,7 +407,7 @@ fn check_py_sdk_demo() {
         eprintln!("skipping: python not on PATH");
         return;
     }
-    let demo = repo_root().join("solutions/examples/py-demo");
+    let demo = repo_root().join("examples/py-demo");
     let p = project(&[slash(&demo)]);
     write_samples(
         p.path(),
@@ -428,7 +428,7 @@ fn check_plain_python_demo() {
         eprintln!("skipping: python not on PATH");
         return;
     }
-    let demo = repo_root().join("solutions/examples/plain-demo");
+    let demo = repo_root().join("examples/plain-demo");
     let p = project(&[slash(&demo)]);
     write_samples(p.path(), SAMPLES);
     let o = adv(p.path(), &["check", "-y", "2015", "-d", "1", "-p", "1"]);

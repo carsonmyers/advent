@@ -5,7 +5,7 @@
 //! unknown adapter. `harness = false`: run with `cargo test -p adv-sdk --test conformance`.
 
 use adv_sdk::kit::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -24,7 +24,12 @@ fn arg_c(args: &Value, k: &str) -> Result<char, String> {
     arg_s(args, k)?.chars().next().ok_or_else(|| format!("arg {k:?} is empty"))
 }
 fn arg_ints(args: &Value, k: &str) -> Result<Vec<i64>, String> {
-    arg(args, k)?.as_array().ok_or("not an array")?.iter().map(|v| v.as_i64().ok_or_else(|| "not an int".to_string())).collect()
+    arg(args, k)?
+        .as_array()
+        .ok_or("not an array")?
+        .iter()
+        .map(|v| v.as_i64().ok_or_else(|| "not an int".to_string()))
+        .collect()
 }
 fn to_point(v: &Value) -> Result<Point, String> {
     let a = v.as_array().ok_or("point is not an array")?;
@@ -93,7 +98,9 @@ fn adapter(f: &str, input: &str, args: &Value) -> R {
         "floats" => json!(floats(input)),
         "int_rows" => json!(int_rows(input)),
         "parse" => opt_parsed(parse(arg_s(args, "pattern")?, input)),
-        "parse_lines" => Value::Array(parse_lines(arg_s(args, "pattern")?, input).into_iter().map(opt_parsed).collect()),
+        "parse_lines" => {
+            Value::Array(parse_lines(arg_s(args, "pattern")?, input).into_iter().map(opt_parsed).collect())
+        }
 
         "grid_dims" => {
             let g = g();
@@ -147,8 +154,12 @@ fn adapter(f: &str, input: &str, args: &Value) -> R {
             json!(c.most_common().into_iter().map(|(k, n)| json!([k, n])).collect::<Vec<_>>())
         }
         "interval_merge" => json!(Interval::merge(&intervals(args, "intervals")?).iter().map(iv).collect::<Vec<_>>()),
-        "interval_total" => json!(Interval::merge(&intervals(args, "intervals")?).iter().map(Interval::len).sum::<i64>()),
-        "interval_intersect" => interval(arg(args, "a")?)?.intersect(&interval(arg(args, "b")?)?).as_ref().map_or(Value::Null, iv),
+        "interval_total" => {
+            json!(Interval::merge(&intervals(args, "intervals")?).iter().map(Interval::len).sum::<i64>())
+        }
+        "interval_intersect" => {
+            interval(arg(args, "a")?)?.intersect(&interval(arg(args, "b")?)?).as_ref().map_or(Value::Null, iv)
+        }
         "interval_len" => json!(interval(arg(args, "a")?)?.len()),
         "intervalset_ops" => {
             let mut s = IntervalSet::new();
@@ -192,13 +203,19 @@ fn adapter(f: &str, input: &str, args: &Value) -> R {
         "dijkstra_digits" => {
             let g = digit_grid(input);
             let end = Point::new(g.width() as i64 - 1, g.height() as i64 - 1);
-            let r = dijkstra(Point::new(0, 0), |&p| g.neighbors4(p).map(|q| (q, g[q])).collect::<Vec<_>>(), |&p| p == end);
+            let r =
+                dijkstra(Point::new(0, 0), |&p| g.neighbors4(p).map(|q| (q, g[q])).collect::<Vec<_>>(), |&p| p == end);
             json!(r.goal_dist())
         }
         "astar_grid" => {
             let (g, start, goal, wall) = grid_search(input, args)?;
             let goal = goal.ok_or("no goal")?;
-            let r = astar(start, |&p| g.neighbors4(p).filter(|&q| g[q] != wall).map(|q| (q, 1i64)), |&p| p.manhattan(goal), |&p| p == goal);
+            let r = astar(
+                start,
+                |&p| g.neighbors4(p).filter(|&q| g[q] != wall).map(|q| (q, 1i64)),
+                |&p| p.manhattan(goal),
+                |&p| p == goal,
+            );
             json!(r.map(|r| r.cost))
         }
         "flood_fill_size" => json!(flood_fill(&g(), (arg_i(args, "x")?, arg_i(args, "y")?)).len()),
@@ -208,12 +225,19 @@ fn adapter(f: &str, input: &str, args: &Value) -> R {
             json!(v)
         }
         "topo_sort" => {
-            let nodes: Vec<&str> = arg(args, "nodes")?.as_array().ok_or("nodes")?.iter().filter_map(Value::as_str).collect();
+            let nodes: Vec<&str> =
+                arg(args, "nodes")?.as_array().ok_or("nodes")?.iter().filter_map(Value::as_str).collect();
             let edges = arg_pairs(args, "edges")?;
             json!(topo_sort(&nodes, &edges))
         }
         "find_cycle_lcg" => {
-            let (start, mul, add, m, n) = (arg_i(args, "start")?, arg_i(args, "mul")?, arg_i(args, "add")?, arg_i(args, "mod")?, arg_i(args, "n")?);
+            let (start, mul, add, m, n) = (
+                arg_i(args, "start")?,
+                arg_i(args, "mul")?,
+                arg_i(args, "add")?,
+                arg_i(args, "mod")?,
+                arg_i(args, "n")?,
+            );
             let step = |x: &i64| (x * mul + add) % m;
             let (mu, lambda) = find_cycle(start, step);
             json!({"mu": mu, "lambda": lambda, "nth": nth_state(start, step, n as u64)})
@@ -243,7 +267,11 @@ fn adapter(f: &str, input: &str, args: &Value) -> R {
             let adj = adjacency(&edges);
             let to = arg_s(args, "to")?;
             let mut count = memoize(|rec: &mut dyn FnMut(String) -> u64, n: String| {
-                if n == to { 1 } else { adj.get(n.as_str()).map_or(0, |ms| ms.iter().map(|m| rec(m.to_string())).sum()) }
+                if n == to {
+                    1
+                } else {
+                    adj.get(n.as_str()).map_or(0, |ms| ms.iter().map(|m| rec(m.to_string())).sum())
+                }
             });
             json!(count.get(arg_s(args, "from")?.to_string()))
         }
@@ -263,7 +291,9 @@ fn same(a: &Value, b: &Value) -> bool {
             d <= 1e-9 || d <= 1e-9 * x.abs().max(y.abs())
         }
         (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same(a, b)),
-        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w))),
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
+        }
         _ => a == b,
     }
 }
@@ -294,7 +324,13 @@ fn main() {
             let args = case.get("args").cloned().unwrap_or(json!({}));
             let expect = case.get("expect").cloned().unwrap_or(Value::Null);
             let got = std::panic::catch_unwind(|| adapter(f, input, &args)).unwrap_or_else(|p| {
-                Err(format!("panic: {}", p.downcast_ref::<String>().cloned().or(p.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default()))
+                Err(format!(
+                    "panic: {}",
+                    p.downcast_ref::<String>()
+                        .cloned()
+                        .or(p.downcast_ref::<&str>().map(|s| s.to_string()))
+                        .unwrap_or_default()
+                ))
             });
             match got {
                 Ok(v) if same(&v, &expect) => {

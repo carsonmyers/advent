@@ -24,7 +24,9 @@ pub use graph::{GraphRenderer, graph_layout};
 pub use grid::{GridRenderer, cell_at, fit_view, visible_range};
 pub use layout::{split_rects, split_sizes};
 pub use nav::zoom_about;
-pub use simple::{ArrayRenderer, CodeRenderer, MapRenderer, MemoryRenderer, SeriesRenderer, TextRenderer, TreeRenderer};
+pub use simple::{
+    ArrayRenderer, CodeRenderer, MapRenderer, MemoryRenderer, SeriesRenderer, TextRenderer, TreeRenderer,
+};
 pub use style::{HASH_PALETTE, NAMED_STYLES, contrast_text_color, fnv1a32, parse_hex_color};
 pub use widgets::{TimelineResponse, json_ui, kind_badge, timeline_ui, values_strip};
 
@@ -166,7 +168,10 @@ impl EguiRegistry {
         match node {
             LayoutNode::View { view } => {
                 let mut child = ui.new_child(
-                    UiBuilder::new().max_rect(rect).id_salt(("adv-leaf", path.as_str(), view.as_str())).layout(Layout::top_down(egui::Align::Min)),
+                    UiBuilder::new()
+                        .max_rect(rect)
+                        .id_salt(("adv-leaf", path.as_str(), view.as_str()))
+                        .layout(Layout::top_down(egui::Align::Min)),
                 );
                 child.set_clip_rect(rect.intersect(ui.clip_rect()));
                 match scene.view(view) {

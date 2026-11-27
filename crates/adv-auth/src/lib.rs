@@ -35,10 +35,7 @@ pub struct Credential {
 impl std::fmt::Debug for Credential {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never print tokens.
-        f.debug_struct("Credential")
-            .field("token", &"<redacted>")
-            .field("source", &self.source)
-            .finish()
+        f.debug_struct("Credential").field("token", &"<redacted>").field("source", &self.source).finish()
     }
 }
 
@@ -74,12 +71,7 @@ pub trait TokenValidator: Send + Sync {
 /// Loads, saves and clears credentials for a service id like `"aoc"`.
 pub trait CredentialStore: Send + Sync {
     fn load(&self, service: &str) -> Result<Option<Credential>, AuthError>;
-    fn save(
-        &self,
-        service: &str,
-        token: &str,
-        target: &SaveTarget,
-    ) -> Result<CredentialSource, AuthError>;
+    fn save(&self, service: &str, token: &str, target: &SaveTarget) -> Result<CredentialSource, AuthError>;
     /// Remove from file and keyring (env vars can't be cleared; reported by `status`).
     fn clear(&self, service: &str) -> Result<(), AuthError>;
 }
@@ -108,16 +100,7 @@ pub fn file_env_var_name(service: &str) -> String {
 }
 
 fn env_component(service: &str) -> String {
-    service
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() {
-                c.to_ascii_uppercase()
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    service.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect()
 }
 
 /// Reads a non-empty env var (empty / non-UTF-8 counts as unset).
@@ -133,10 +116,7 @@ impl CredentialStore for DefaultStore {
             let token = normalize_token(&raw);
             if !token.is_empty() {
                 tracing::debug!(service, source = %var, "credential loaded from env");
-                return Ok(Some(Credential {
-                    token,
-                    source: CredentialSource::Env(var),
-                }));
+                return Ok(Some(Credential { token, source: CredentialSource::Env(var) }));
             }
         }
 
@@ -147,10 +127,7 @@ impl CredentialStore for DefaultStore {
                 let token = normalize_token(&contents);
                 if !token.is_empty() {
                     tracing::debug!(service, path = %path.display(), "credential loaded from file");
-                    return Ok(Some(Credential {
-                        token,
-                        source: CredentialSource::File(path),
-                    }));
+                    return Ok(Some(Credential { token, source: CredentialSource::File(path) }));
                 }
                 tracing::debug!(service, path = %path.display(), "token file is empty; ignoring");
             }
@@ -178,10 +155,7 @@ impl CredentialStore for DefaultStore {
                     return Ok(None);
                 }
                 tracing::debug!(service, "credential loaded from keyring");
-                Ok(Some(Credential {
-                    token,
-                    source: CredentialSource::Keyring,
-                }))
+                Ok(Some(Credential { token, source: CredentialSource::Keyring }))
             }
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(e) => {
@@ -191,12 +165,7 @@ impl CredentialStore for DefaultStore {
         }
     }
 
-    fn save(
-        &self,
-        service: &str,
-        token: &str,
-        target: &SaveTarget,
-    ) -> Result<CredentialSource, AuthError> {
+    fn save(&self, service: &str, token: &str, target: &SaveTarget) -> Result<CredentialSource, AuthError> {
         let token = normalize_token(token);
         if token.is_empty() {
             return Err(AuthError::Validation("token is empty".into()));
@@ -206,11 +175,8 @@ impl CredentialStore for DefaultStore {
                 if self.no_keyring {
                     return Err(AuthError::Keyring("keyring access is disabled".into()));
                 }
-                let entry =
-                    keyring_entry(service).map_err(|e| AuthError::Keyring(keyring_msg(&e)))?;
-                entry
-                    .set_password(&token)
-                    .map_err(|e| AuthError::Keyring(keyring_msg(&e)))?;
+                let entry = keyring_entry(service).map_err(|e| AuthError::Keyring(keyring_msg(&e)))?;
+                entry.set_password(&token).map_err(|e| AuthError::Keyring(keyring_msg(&e)))?;
                 tracing::debug!(service, "credential saved to keyring");
                 Ok(CredentialSource::Keyring)
             }
@@ -264,9 +230,9 @@ impl DefaultStore {
     pub fn default_file(&self, service: &str) -> PathBuf {
         let base = match &self.config_dir {
             Some(dir) => dir.clone(),
-            None => directories::BaseDirs::new()
-                .map(|b| b.config_dir().to_path_buf())
-                .unwrap_or_else(|| PathBuf::from(".")),
+            None => {
+                directories::BaseDirs::new().map(|b| b.config_dir().to_path_buf()).unwrap_or_else(|| PathBuf::from("."))
+            }
         };
         base.join("adv").join(format!("{service}-session"))
     }
@@ -369,9 +335,7 @@ impl PromptIo for TerminalIo {
 
     async fn read_secret(&mut self, prompt: &str) -> std::io::Result<String> {
         let prompt = prompt.to_owned();
-        tokio::task::spawn_blocking(move || rpassword::prompt_password(prompt))
-            .await
-            .map_err(std::io::Error::other)?
+        tokio::task::spawn_blocking(move || rpassword::prompt_password(prompt)).await.map_err(std::io::Error::other)?
     }
 }
 
@@ -401,10 +365,7 @@ pub async fn login_paste_with(
             Ok(()) => io.message(&format!("Opened {} in your browser.", opts.login_url))?,
             Err(e) => {
                 tracing::debug!(error = %e, "failed to open browser");
-                io.message(&format!(
-                    "Could not open a browser ({e}); visit {} manually.",
-                    opts.login_url
-                ))?;
+                io.message(&format!("Could not open a browser ({e}); visit {} manually.", opts.login_url))?;
             }
         }
     } else {
@@ -455,19 +416,13 @@ pub async fn auth_status(
     service: &str,
 ) -> Result<AuthStatus, AuthError> {
     let Some(cred) = store.load(service)? else {
-        return Ok(AuthStatus {
-            source: None,
-            validated: None,
-        });
+        return Ok(AuthStatus { source: None, validated: None });
     };
     let validated = match validator {
         Some(v) => Some(v.validate(&cred.token).await.map_err(|e| e.to_string())),
         None => None,
     };
-    Ok(AuthStatus {
-        source: Some(cred.source),
-        validated,
-    })
+    Ok(AuthStatus { source: Some(cred.source), validated })
 }
 
 /// Strip whitespace and an optional `session=` prefix. **WP 1c.**

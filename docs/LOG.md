@@ -1013,3 +1013,10 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 
 ## 2026-11-27 · main
 - Merged `wp/3a` (adv-tui): 23 tests pass (TestBackend + real AppCore integration), clippy clean, Cargo.lock regenerated. The terminal-facing paths (raw mode, mouse, $EDITOR suspend, panic restore) were not run interactively (user instruction). **Wave 3 complete** → tagged `wave-3`; all WPs merged.
+- Final pass: ran `cargo fmt --all` (47 files). Fixed the egui test `default_layout_and_horizontal_weights`, which failed
+  only under workspace feature unification: it compared glyph ink bounds; it now compares layout positions.
+- Moved the demo solutions from `solutions/examples/` to a top-level `examples/` (and added it to the workspace
+  `exclude`), so they don't appear in the user's puzzle tree (the default `solution_roots = ["solutions"]`). Fixed
+  the relative SDK paths, the e2e paths and the docs; added `solutions/README.md`. e2e 16/16 and adv-viz-custom pass after the move.
+- Full verification: `cargo test --workspace` gives 341 passed, 0 failed; `cargo clippy --workspace --all-targets` is clean;
+  `cargo xtask sdk-test` gives rust/go/python/typescript all ok (92/92 each).

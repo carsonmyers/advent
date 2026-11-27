@@ -18,7 +18,7 @@ members = [
     "xtask",
 ]
 # Solutions and templates are independent projects (any language); never workspace members.
-exclude = ["solutions", "templates", "lib"]
+exclude = ["solutions", "templates", "lib", "examples"]
 
 [workspace.package]
 version = "0.1.0"

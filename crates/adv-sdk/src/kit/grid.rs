@@ -220,7 +220,10 @@ impl<T> Grid<T> {
     where
         T: Clone,
     {
-        let cells = (0..self.w).flat_map(|x| (0..self.h).map(move |y| (x, y))).map(|(x, y)| self.cells[y * self.w + x].clone()).collect();
+        let cells = (0..self.w)
+            .flat_map(|x| (0..self.h).map(move |y| (x, y)))
+            .map(|(x, y)| self.cells[y * self.w + x].clone())
+            .collect();
         Grid::from_vec(self.h, self.w, cells)
     }
     /// Rotate 90° clockwise.
@@ -230,7 +233,10 @@ impl<T> Grid<T> {
     {
         // new[y][x] = old[h-1-x][y]; new width = h, height = w
         let (w, h) = (self.w, self.h);
-        let cells = (0..w).flat_map(|ny| (0..h).map(move |nx| (nx, ny))).map(|(nx, ny)| self.cells[(h - 1 - nx) * w + ny].clone()).collect();
+        let cells = (0..w)
+            .flat_map(|ny| (0..h).map(move |nx| (nx, ny)))
+            .map(|(nx, ny)| self.cells[(h - 1 - nx) * w + ny].clone())
+            .collect();
         Grid::from_vec(h, w, cells)
     }
     /// Rotate 90° counter-clockwise.
@@ -240,7 +246,10 @@ impl<T> Grid<T> {
     {
         // new[y][x] = old[x][w-1-y]
         let (w, h) = (self.w, self.h);
-        let cells = (0..w).flat_map(|ny| (0..h).map(move |nx| (nx, ny))).map(|(nx, ny)| self.cells[nx * w + (w - 1 - ny)].clone()).collect();
+        let cells = (0..w)
+            .flat_map(|ny| (0..h).map(move |nx| (nx, ny)))
+            .map(|(nx, ny)| self.cells[nx * w + (w - 1 - ny)].clone())
+            .collect();
         Grid::from_vec(h, w, cells)
     }
     /// Map every cell.
