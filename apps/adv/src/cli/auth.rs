@@ -50,19 +50,18 @@ pub fn run(action: AuthAction) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     match action {
         AuthAction::Login { browser, file } => {
-            if browser {
-                println!(
-                    "{} the embedded browser login is not available yet (cargo feature `webview-login` is pending); using the paste flow.",
-                    paint(Tone::Warn, "note:")
-                );
-            }
             let target = match file {
                 Some(p) => SaveTarget::File(p),
                 None => SaveTarget::Keyring,
             };
-            let opts =
-                LoginOptions { service: SERVICE, login_url: LOGIN_URL, open_browser: true, target: target.clone() };
-            match rt.block_on(adv_auth::login_paste(&store, &validator, opts)) {
+            let result = if browser {
+                login_browser(&store, &validator, &target, &rt)
+            } else {
+                let opts =
+                    LoginOptions { service: SERVICE, login_url: LOGIN_URL, open_browser: true, target: target.clone() };
+                rt.block_on(adv_auth::login_paste(&store, &validator, opts))
+            };
+            match result {
                 Ok(user) => {
                     let who = user.map(|u| format!(" as {u}")).unwrap_or_default();
                     let wher = match &target {
@@ -124,6 +123,36 @@ pub fn run(action: AuthAction) -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+/// `--browser`: the embedded webview login (cargo feature `webview-login`, on by default).
+/// Runs on the calling (main) thread, outside `rt` — the webview's event loop requires that.
+#[cfg(feature = "webview-login")]
+fn login_browser(
+    store: &DefaultStore,
+    validator: &AocValidator,
+    target: &SaveTarget,
+    _rt: &tokio::runtime::Runtime,
+) -> Result<Option<String>, AuthError> {
+    println!(
+        "Opening a login window for adventofcode.com. Sign in there (GitHub or Reddit work; Google usually refuses          embedded browsers); the window closes by itself once you are logged in."
+    );
+    adv_auth::webview::login_browser_blocking(store, validator, SERVICE, target, &adv_auth::webview::AOC_WEBVIEW)
+}
+
+#[cfg(not(feature = "webview-login"))]
+fn login_browser(
+    store: &DefaultStore,
+    validator: &AocValidator,
+    target: &SaveTarget,
+    rt: &tokio::runtime::Runtime,
+) -> Result<Option<String>, AuthError> {
+    println!(
+        "{} this build has no embedded browser login (cargo feature `webview-login`); using the paste flow.",
+        paint(Tone::Warn, "note:")
+    );
+    let opts = LoginOptions { service: SERVICE, login_url: LOGIN_URL, open_browser: true, target: target.clone() };
+    rt.block_on(adv_auth::login_paste(store, validator, opts))
 }
 
 #[cfg(test)]

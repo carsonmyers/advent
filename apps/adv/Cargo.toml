@@ -18,6 +18,12 @@ test = false
 doc = false
 bench = false
 
+[features]
+default = ["webview-login"]
+# `adv auth login --browser`: embedded login window (wry/WebView2/WKWebView/WebKitGTK).
+# On Linux this needs the webkit2gtk/gtk development packages; build with `--no-default-features` to skip it.
+webview-login = ["adv-auth/webview-login"]
+
 [dependencies]
 adv-core.workspace = true
 adv-protocol.workspace = true

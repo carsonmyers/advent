@@ -136,5 +136,7 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
     re-reads that file on every run;
   - only the solution selected at start is followed.
 - **Display width** counts chars, so wide CJK or emoji text in descriptions may wrap early or late.
-- **`auth login --browser`** prints that the embedded login (`webview-login`, WP 4c) is pending and falls back
-  to pasting the cookie.
+- **`auth login --browser`** opens the embedded login window (`adv_auth::webview::login_browser_blocking`, cargo
+  feature `webview-login`, **on by default**). It is called on the main thread outside the tokio runtime, as the
+  webview's event loop requires. A build with `--no-default-features` prints a note and falls back to pasting the
+  cookie. On Linux the feature needs the webkit2gtk/gtk dev packages.

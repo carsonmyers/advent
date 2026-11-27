@@ -839,3 +839,58 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Merged `wp/3c` (adv-viz-custom: the `asm` kind, TUI + egui renderers, vm-toggle example on placeholder aoc/2015/25): 22 tests pass, workspace clippy clean, Cargo.lock regenerated. The edit op uses `opcode` (serde tag clash). The TUI/GUI WPs (in progress) were already told to call the register_* functions.
 - User instruction: no mouse/screen takeover for GUI testing until they say it's OK. Relayed to WP 3a, 3b and 4c
   (headless tests and compile checks only). Manual GUI/TUI verification is deferred until the user approves.
+
+# WP 4c · webview-login — log
+
+## 2026-11-27 · wp/4c
+
+### Created / changed
+- `crates/adv-auth/src/webview.rs`:
+  - implemented `capture_cookie`
+  - added `AOC_WEBVIEW`, `POLL_INTERVAL` and `login_browser_blocking`
+  - added the pure helpers `is_done_url`, `cookie_domain_matches` and `select_cookie`, with 6 unit tests
+- `crates/adv-auth/src/webview/gui.rs`: the tao/wry window (event loop, webview, polling, cookie read).
+  - It is compiled for Windows, macOS, Linux and the BSDs.
+  - Other targets get a "not supported" error.
+- `crates/adv-auth/examples/webview_login.rs`, plus `[[example]] required-features = ["webview-login"]` in `crates/adv-auth/Cargo.toml`. No dependency changes were needed.
+- `crates/adv-auth/GUIDE.md`: appended a "Browser login" section.
+
+### Decisions
+- **wry 0.58 API, checked in the registry source.** `WebView::cookies()` and `cookies_for_url()` return `cookie::Cookie<'static>` and read the native store, so httpOnly cookies are included.
+  - The native stores are the WebView2 CookieManager, WKHTTPCookieStore and WebKitCookieManager.
+  - I call `cookies()` and filter the results myself, because on macOS `cookies_for_url` requires `cookie.domain() == url.domain()` exactly.
+  - Owning the filter also makes `.adventofcode.com` vs `adventofcode.com` explicit and testable.
+- **The cookie is read in the event loop, not in the wry callbacks.**
+  - The navigation and page-load handlers only send the URL through an `EventLoopProxy`.
+  - The loop uses `ControlFlow::WaitUntil`, plus a 1 s fallback poll of `webview.url()`.
+  - The cookie is read only on a "done" URL, so a session cookie set mid-flow on `/auth/...` is not captured early.
+- **Incognito mode.** It rules out stale sessions and leaves nothing on disk. The cost is that the user signs in every time.
+  - On WebView2, an explicit `WebContext` data dir (`<cache>/adv/webview`) replaces wry's default folder next to the exe, which may be read-only.
+- **tao panics on event-loop creation** off the macOS main thread, with no display, or for a second loop. These panics are caught with `catch_unwind` and mapped to `AuthError::Validation`.
+- **Linux is supported, with no extra deps.** tao already initializes GTK. The code uses `WindowExtUnix::default_vbox` + `WebViewBuilderExtUnix::build_gtk`, following wry's `examples/cookies.rs`.
+- **Called inside a tokio runtime,** `login_browser_blocking` returns an error instead of panicking in `block_on`. The check is `Handle::try_current`.
+
+### Commands
+- `cargo build -p adv-auth --features webview-login`: ok.
+- `cargo build -p adv-auth --features webview-login --example webview_login`: ok.
+- `cargo clippy -p adv-auth --all-targets --features webview-login`: clean. The same without features: clean.
+- `cargo test -p adv-auth --features webview-login`: 29 passed. `cargo test -p adv-auth`: 23 passed.
+- The first `rustfmt --check` failed (formatting only). Fixed by running `rustfmt` on my files.
+- One bash heredoc command failed (shell quoting) before writing anything. I redid it with file tools.
+- I did **not** run the example; the brief rules out GUI and real-site testing.
+
+### Deviations
+- Added an `[[example]]` table to `adv-auth/Cargo.toml`, which `required-features` needs.
+
+### Requests for integration
+- CLI: wire up `adv auth login aoc --browser`.
+  - Put it behind a CLI feature `webview-login` that forwards to `adv-auth/webview-login`.
+  - Call `webview::login_browser_blocking(store, validator, "aoc", target, &AOC_WEBVIEW)` from `main` **before** the tokio runtime is entered.
+  - See GUIDE "Browser login → Threading".
+
+### Limitations
+- It has only been compiled on Windows. A compiler has not checked the macOS and Linux code paths.
+- Google sign-in typically refuses embedded webviews.
+
+## 2026-11-27 · main
+- Merged `wp/4c` (webview login): 29 adv-auth tests pass with the feature on. Wired `adv auth login --browser` in the CLI: new `apps/adv` feature `webview-login` (default on) → `login_browser_blocking` on the main thread; without the feature it falls back to paste. CLI tests 38/38 pass; clippy clean with and without default features. The real window was **not** opened (user instruction); manual verification is pending the user's OK.
