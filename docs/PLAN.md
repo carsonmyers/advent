@@ -333,7 +333,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 2a cli | in progress | |
 | 2b app-core | in progress | |
 | 2c viz-tui | merged | 18 tests; half-block compact grid; shared style table |
-| 2d viz-egui | in progress | started early (needs only adv-viz) |
+| 2d viz-egui | merged | 16 tests; texture path for huge grids |
 | 3a tui | todo | |
 | 3b gui | todo | |
 | 3c custom-viz | todo | |
