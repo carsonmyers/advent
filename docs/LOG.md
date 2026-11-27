@@ -837,3 +837,5 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 
 ## 2026-11-27 · main
 - Merged `wp/3c` (adv-viz-custom: the `asm` kind, TUI + egui renderers, vm-toggle example on placeholder aoc/2015/25): 22 tests pass, workspace clippy clean, Cargo.lock regenerated. The edit op uses `opcode` (serde tag clash). The TUI/GUI WPs (in progress) were already told to call the register_* functions.
+- User instruction: no mouse/screen takeover for GUI testing until they say it's OK. Relayed to WP 3a, 3b and 4c
+  (headless tests and compile checks only). Manual GUI/TUI verification is deferred until the user approves.
