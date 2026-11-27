@@ -519,3 +519,5 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
 
 ## 2026-11-27 · main
 - Merged `wp/2d` (adv-viz-egui): 16 tests pass (+1 ignored perf: 1000×1000 grid ~0.6–1.0 ms/frame), workspace clippy clean. Its style table matches adv-viz-tui. Optional follow-up: add a change counter to GridState so the egui texture path can skip hashing. Removed the wp-2c/wp-2d worktrees after merging.
+- Removed the worktrees of the 7 merged wave-1 WPs (branches kept). Launched WP 3c (custom `asm` view kind + VM example)
+  early, since it only needs adv-viz, adv-viz-tui and adv-viz-egui, which are all merged.
