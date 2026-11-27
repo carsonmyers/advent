@@ -1,0 +1,24 @@
+# adv solution manifest (generated from templates/python).
+name = "{{name}}"
+language = "python"
+
+# The SDK is found through PYTHONPATH (adv expands ${ADV_ROOT} and also exports ADV_ROOT to the
+# run env). Importing `adv` appends ${ADV_ROOT}/lib/python (your `user` package) to sys.path, so
+# one path entry is enough: adv's `${...}` expansion has no OS path-separator variable, so two
+# entries cannot be joined portably in static TOML. main.py also falls back to a path relative
+# to itself, so `python main.py < input.txt` works without any env.
+#
+# If your interpreter is `python3` or the Windows launcher `py`, change command[0], e.g.
+# command = ["python3", "main.py"] or command = ["py", "-3", "main.py"].
+[run]
+command = ["python", "main.py"]
+env = { PYTHONPATH = "${ADV_ROOT}/sdk/python", PYTHONDONTWRITEBYTECODE = "1" }
+
+[watch]
+include = ["**/*.py"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}
