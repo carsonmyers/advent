@@ -1,0 +1,1788 @@
+//! UI state ([`App`]), the actions that change it and the pure [`update`] function.
+//!
+//! Nothing here touches the terminal or the engine directly: engine reads go through snapshots
+//! ([`TabSnapshot`], [`App::tree`]) refreshed by [`App::sync`], and engine writes are queued as
+//! [`Effect`]s that the event loop executes.
+
+use crate::modal::{Modal, ModalResult, SampleForm, ScaffoldForm, TextArea};
+use crate::tree::{self, NodeKey, TreeUi};
+use adv_app::{AppCore, Command, Event, InputKindKey, PuzzleSession, RunKey, RunRecord, TreeModel};
+use adv_core::provider::{Hint, PuzzleDescription, SubmitOutcome};
+use adv_core::run::RunOutcome;
+use adv_core::samples::{Sample, SampleSet, SampleSource};
+use adv_core::state::State;
+use adv_core::verdict::Verdict;
+use adv_core::{PartRef, PuzzleId, SolutionId};
+use adv_viz_tui::{TuiCtx, TuiRegistry};
+use chrono::{DateTime, Utc};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+use std::collections::{BTreeMap, HashSet};
+use std::time::{Duration, Instant};
+
+/// Playback speeds (frames per second) selectable with `+`/`-`.
+pub const SPEEDS: [u32; 7] = [1, 2, 5, 10, 20, 30, 60];
+/// Index of the default speed (10 fps).
+pub const DEFAULT_SPEED: usize = 3;
+/// Lines moved by PgUp/PgDn.
+pub const PAGE: i32 = 10;
+
+/// Sub-views of a puzzle tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Description,
+    Output,
+    Log,
+    Runs,
+}
+
+impl View {
+    pub const ALL: [View; 4] = [View::Description, View::Output, View::Log, View::Runs];
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|v| *v == self).unwrap_or(0)
+    }
+    pub fn title(self) -> &'static str {
+        match self {
+            View::Description => "Description",
+            View::Output => "Output",
+            View::Log => "Log",
+            View::Runs => "Runs",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(self.index() + 1) % 4]
+    }
+    pub fn prev(self) -> Self {
+        Self::ALL[(self.index() + 3) % 4]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Tree,
+    Pane,
+}
+
+/// Something the event loop must do outside the pure state machine.
+#[derive(Debug)]
+pub enum Effect {
+    Send(Command),
+    /// `core.select_set(set)` (progress fetch for a browsed set).
+    SelectSet(u32),
+    /// Suspend the TUI and edit this sample in `$EDITOR`, then send `SetSample`.
+    EditExternal {
+        part: PartRef,
+        index: Option<usize>,
+        sample: Sample,
+    },
+}
+
+/// Inputs of [`update`]: raw terminal/engine input plus the semantic actions keys map to.
+#[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)] // transient values; `Core` carries an engine event as is
+pub enum Action {
+    Key(KeyEvent),
+    Mouse(MouseEvent),
+    Resize,
+    Tick(Instant),
+    Core(Event),
+    ModalKey(KeyEvent),
+    Quit,
+    Help,
+    // tree
+    TreeMove(i32),
+    TreeCollapse,
+    TreeExpand,
+    Activate,
+    // focus / tabs / views
+    FocusTree,
+    FocusPane,
+    SetView(View),
+    NextView,
+    PrevView,
+    NextTab,
+    PrevTab,
+    CloseTab,
+    // scrolling
+    Scroll {
+        dx: i32,
+        dy: i32,
+    },
+    ScrollTop,
+    ScrollBottom,
+    // timeline
+    Scrub(i64),
+    ScrubStart,
+    /// Jump to the end and follow the live frame again.
+    ScrubEnd,
+    TogglePlay,
+    Speed(i32),
+    ToggleCompact,
+    CycleViewFocus,
+    // run selector
+    CycleInput(i32),
+    TogglePart,
+    // engine commands
+    RunSamples,
+    RunReal,
+    Submit,
+    PickSolution,
+    Fetch,
+    NewSolution,
+    // runs view
+    RunsMove(i32),
+    RunSelected,
+    EditSample,
+    AddSample,
+    RemoveSample,
+}
+
+/// The bottom-line message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    pub text: String,
+    pub error: bool,
+}
+
+/// Clickable regions recorded by the last draw (for mouse handling).
+#[derive(Debug, Clone, Default)]
+pub struct Hits {
+    /// Inner area of the tree pane (row 0 = `tree_ui.offset`).
+    pub tree: Rect,
+    pub pane: Rect,
+    pub tabs: Vec<(Rect, usize)>,
+    pub views: Vec<(Rect, View)>,
+    pub content: Rect,
+    pub timeline: Option<Rect>,
+    pub sel_part: Option<Rect>,
+    pub sel_solution: Option<Rect>,
+    pub sel_inputs: Vec<(Rect, InputKindKey)>,
+    pub runs_rows: Vec<(Rect, usize)>,
+}
+
+fn hit(r: Rect, m: &MouseEvent) -> bool {
+    r.contains(Position { x: m.column, y: m.row })
+}
+
+/// UI summary of one run (cheap to keep per frame; refreshed incrementally).
+#[derive(Debug, Clone)]
+pub struct RunSummary {
+    pub key: RunKey,
+    pub running: bool,
+    pub verdict: Option<Verdict>,
+    pub outcome: Option<RunOutcome>,
+    pub started_at: DateTime<Utc>,
+    /// Completed frames.
+    pub frames: usize,
+    pub first_available: usize,
+    /// Labelled frames `(index, label)`, sorted.
+    pub labels: Vec<(usize, String)>,
+    pub log_len: usize,
+    pub build_len: usize,
+}
+
+impl RunSummary {
+    pub fn new(r: &RunRecord) -> Self {
+        let mut s = Self {
+            key: r.key.clone(),
+            running: r.running,
+            verdict: None,
+            outcome: None,
+            started_at: r.started_at,
+            frames: 0,
+            first_available: 0,
+            labels: Vec::new(),
+            log_len: 0,
+            build_len: 0,
+        };
+        s.update(r);
+        s
+    }
+
+    /// Refresh from the record; frame labels are read incrementally.
+    pub fn update(&mut self, r: &RunRecord) {
+        self.running = r.running;
+        self.verdict = r.verdict.clone();
+        self.outcome = r.outcome.clone();
+        let len = r.timeline.len();
+        if len < self.frames {
+            self.frames = 0;
+            self.labels.clear();
+        }
+        for i in self.frames..len {
+            if let Some(l) = r.timeline.frame_label(i) {
+                self.labels.push((i, l.to_string()));
+            }
+        }
+        self.frames = len;
+        self.first_available = r.timeline.first_available().min(len);
+        self.log_len = r.log.len();
+        self.build_len = r.build_log.len();
+    }
+}
+
+/// What the UI keeps of a [`PuzzleSession`].
+#[derive(Debug, Clone, Default)]
+pub struct TabSnapshot {
+    pub loaded: bool,
+    pub description: Option<PuzzleDescription>,
+    pub samples: SampleSet,
+    pub has_real_input: bool,
+    pub selected: BTreeMap<u8, SolutionId>,
+    pub runs: BTreeMap<(u8, RunKey), RunSummary>,
+    pub last_error: Option<String>,
+    pub visible_parts: u8,
+}
+
+impl TabSnapshot {
+    pub fn from_session(s: &PuzzleSession) -> Self {
+        let mut snap = Self::default();
+        snap.refresh(s);
+        snap
+    }
+
+    pub fn refresh(&mut self, s: &PuzzleSession) {
+        self.loaded = true;
+        let stamp = |d: &Option<PuzzleDescription>| d.as_ref().map(|d| (d.fetched_at, d.parts.len()));
+        if stamp(&self.description) != stamp(&s.description) {
+            self.description = s.description.clone();
+        }
+        if self.samples != s.samples {
+            self.samples = s.samples.clone();
+        }
+        self.has_real_input = s.has_real_input;
+        self.selected = s.selected.clone();
+        self.last_error = s.last_error.clone();
+        self.visible_parts = s.visible_parts();
+        self.runs.retain(|k, _| s.runs.contains_key(k));
+        for (k, r) in &s.runs {
+            match self.runs.get_mut(k) {
+                Some(sum) if sum.started_at == r.started_at => sum.update(r),
+                _ => {
+                    self.runs.insert(k.clone(), RunSummary::new(r));
+                }
+            }
+        }
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.description.as_ref().map(|d| d.title.as_str())
+    }
+}
+
+/// One open puzzle tab and its UI state.
+#[derive(Debug)]
+pub struct TabState {
+    pub id: PuzzleId,
+    pub snap: TabSnapshot,
+    pub view: View,
+    /// Explicit part (`t`); `None` = the part of the latest run.
+    pub part: Option<u8>,
+    /// Explicit input (`i`, Runs view); `None` = automatic (latest real run, else the first
+    /// running / failing sample, else sample 1).
+    pub input: Option<InputKindKey>,
+    /// Scrubbed frame; `None` = follow the live frame.
+    pub scrub: Option<usize>,
+    pub playing: bool,
+    /// The run the scrub state belongs to (reset when it changes or restarts).
+    pub shown: Option<(u8, RunKey, DateTime<Utc>)>,
+    /// One render context per view id.
+    pub ctxs: BTreeMap<String, TuiCtx>,
+    /// Compact-grid override applied to every view of the tab (`c`).
+    pub compact: Option<bool>,
+    pub focused_view: Option<String>,
+    /// View ids of the last drawn scene (in declaration order).
+    pub view_ids: Vec<String>,
+    pub desc_scroll: u16,
+    /// `None` = follow the tail.
+    pub log_scroll: Option<u16>,
+    /// Largest log scroll at the last draw.
+    pub log_max: u16,
+    pub runs_cursor: usize,
+}
+
+impl TabState {
+    pub fn new(id: PuzzleId) -> Self {
+        Self {
+            id,
+            snap: TabSnapshot::default(),
+            view: View::Output,
+            part: None,
+            input: None,
+            scrub: None,
+            playing: false,
+            shown: None,
+            ctxs: BTreeMap::new(),
+            compact: None,
+            focused_view: None,
+            view_ids: Vec::new(),
+            desc_scroll: 0,
+            log_scroll: None,
+            log_max: 0,
+            runs_cursor: 0,
+        }
+    }
+
+    /// The part the run selector shows.
+    pub fn current_part(&self) -> u8 {
+        if let Some(p) = self.part {
+            return p;
+        }
+        self.snap.runs.iter().max_by_key(|(_, r)| r.started_at).map(|((p, _), _)| *p).unwrap_or(1)
+    }
+
+    pub fn part_ref(&self) -> PartRef {
+        self.id.part(self.current_part())
+    }
+
+    /// The solution the selector shows for `part`: the session's selection, else any run's.
+    pub fn solution_for(&self, part: u8) -> Option<SolutionId> {
+        self.snap
+            .selected
+            .get(&part)
+            .cloned()
+            .or_else(|| self.snap.runs.keys().find(|(p, _)| *p == part).map(|(_, k)| k.solution.clone()))
+    }
+
+    /// Selectable inputs for `part`: every sample, then the real input.
+    pub fn inputs(&self, part: u8) -> Vec<InputKindKey> {
+        (0..self.snap.samples.for_part(part).len()).map(InputKindKey::Sample).chain([InputKindKey::Real]).collect()
+    }
+
+    pub fn current_input(&self, part: u8, sol: &SolutionId) -> InputKindKey {
+        if let Some(i) = &self.input {
+            return i.clone();
+        }
+        let runs: Vec<&RunSummary> =
+            self.snap.runs.iter().filter(|((p, k), _)| *p == part && &k.solution == sol).map(|(_, r)| r).collect();
+        let latest_sample =
+            runs.iter().filter(|r| matches!(r.key.input, InputKindKey::Sample(_))).map(|r| r.started_at).max();
+        if let Some(real) = runs.iter().find(|r| r.key.input == InputKindKey::Real)
+            && latest_sample.is_none_or(|t| real.started_at >= t)
+        {
+            return InputKindKey::Real;
+        }
+        let mut samples: Vec<&&RunSummary> =
+            runs.iter().filter(|r| matches!(r.key.input, InputKindKey::Sample(_))).collect();
+        samples.sort_by_key(|r| r.key.input.clone());
+        if let Some(r) = samples.iter().find(|r| r.running) {
+            return r.key.input.clone();
+        }
+        if let Some(r) = samples.iter().find(|r| !matches!(r.verdict, Some(Verdict::Pass))) {
+            return r.key.input.clone();
+        }
+        InputKindKey::Sample(0)
+    }
+
+    /// `(part, key)` of the run the Output/Log views show.
+    pub fn current_key(&self) -> Option<(u8, RunKey)> {
+        let part = self.current_part();
+        let solution = self.solution_for(part)?;
+        let input = self.current_input(part, &solution);
+        Some((part, RunKey { solution, input }))
+    }
+
+    pub fn current_run(&self) -> Option<&RunSummary> {
+        let k = self.current_key()?;
+        self.snap.runs.get(&k)
+    }
+
+    /// Reset the scrubber when the shown run changes (another key, or a restart).
+    pub fn sync_shown(&mut self) {
+        let cur = self.current_key().map(|(p, k)| {
+            let at = self.snap.runs.get(&(p, k.clone())).map(|r| r.started_at).unwrap_or_default();
+            (p, k, at)
+        });
+        if cur != self.shown {
+            self.shown = cur;
+            self.scrub = None;
+            self.playing = false;
+        }
+    }
+
+    /// `(len, current index)` for the timeline bar.
+    pub fn timeline_pos(&self) -> (usize, usize) {
+        let len = self.current_run().map_or(0, |r| r.frames);
+        (len, self.scrub.unwrap_or(len.saturating_sub(1)).min(len.saturating_sub(1)))
+    }
+
+    /// Whether the timeline follows the live frame.
+    pub fn following(&self) -> bool {
+        self.scrub.is_none()
+    }
+
+    pub fn any_running(&self) -> bool {
+        self.snap.runs.values().any(|r| r.running)
+    }
+
+    /// The scroll target of the Output view: the focused view, else the first one.
+    pub fn focused_ctx(&mut self) -> Option<&mut TuiCtx> {
+        let id = self.focused_view.clone().or_else(|| self.view_ids.first().cloned())?;
+        Some(self.ctxs.entry(id).or_default())
+    }
+}
+
+/// The whole UI state.
+pub struct App {
+    pub tree: TreeModel,
+    pub tree_ui: TreeUi,
+    pub tabs: Vec<TabState>,
+    pub active: usize,
+    pub focus: Focus,
+    pub modal: Option<Modal>,
+    pub status: Option<Status>,
+    pub effects: Vec<Effect>,
+    pub quit: bool,
+    /// Something changed since the last draw.
+    pub dirty: bool,
+    /// Index into [`SPEEDS`].
+    pub speed: usize,
+    pub parts_per_puzzle: u8,
+    /// Event id for scaffolding and login (`aoc`).
+    pub event: String,
+    /// Title of the tree pane (provider event label).
+    pub event_label: String,
+    pub templates: Vec<String>,
+    /// `$VISUAL`/`$EDITOR` for sample editing; `None` = the in-app editor.
+    pub editor: Option<String>,
+    pub tui: TuiRegistry,
+    /// `.adv/state.toml` as of the last reload (known answers for the Runs view).
+    pub state: Option<State>,
+    pub hits: Hits,
+    /// Puzzle to open and focus on the first tree load.
+    pub initial_open: Option<PuzzleId>,
+    pub pending_open: HashSet<PuzzleId>,
+    pub pending_close: HashSet<PuzzleId>,
+    pub pending_login: bool,
+    pub selected_sets: HashSet<u32>,
+    pub tree_initialized: bool,
+    pub tree_dirty: bool,
+    pub tabs_dirty: bool,
+    pub state_dirty: bool,
+    pub sessions_dirty: HashSet<PuzzleId>,
+    pub last_step: Option<Instant>,
+    pub last_live_redraw: Option<Instant>,
+}
+
+impl App {
+    pub fn new(tui: TuiRegistry, parts_per_puzzle: u8) -> Self {
+        Self {
+            tree: TreeModel::default(),
+            tree_ui: TreeUi::default(),
+            tabs: Vec::new(),
+            active: 0,
+            focus: Focus::Tree,
+            modal: None,
+            status: None,
+            effects: Vec::new(),
+            quit: false,
+            dirty: true,
+            speed: DEFAULT_SPEED,
+            parts_per_puzzle,
+            event: adv_core::EventId::AOC.to_string(),
+            event_label: "Advent of Code".into(),
+            templates: Vec::new(),
+            editor: None,
+            tui,
+            state: None,
+            hits: Hits::default(),
+            initial_open: None,
+            pending_open: HashSet::new(),
+            pending_close: HashSet::new(),
+            pending_login: false,
+            selected_sets: HashSet::new(),
+            tree_initialized: false,
+            tree_dirty: true,
+            tabs_dirty: true,
+            state_dirty: true,
+            sessions_dirty: HashSet::new(),
+            last_step: None,
+            last_live_redraw: None,
+        }
+    }
+
+    pub fn take_effects(&mut self) -> Vec<Effect> {
+        std::mem::take(&mut self.effects)
+    }
+
+    pub fn send(&mut self, cmd: Command) {
+        self.effects.push(Effect::Send(cmd));
+    }
+
+    pub fn notice(&mut self, text: impl Into<String>) {
+        self.status = Some(Status { text: text.into(), error: false });
+    }
+
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.status = Some(Status { text: text.into(), error: true });
+    }
+
+    pub fn tab(&self) -> Option<&TabState> {
+        self.tabs.get(self.active)
+    }
+
+    pub fn tab_mut(&mut self) -> Option<&mut TabState> {
+        self.tabs.get_mut(self.active)
+    }
+
+    pub fn fps(&self) -> u32 {
+        SPEEDS[self.speed.min(SPEEDS.len() - 1)]
+    }
+
+    /// Ask the engine for a set's progress (once per set).
+    pub fn want_set(&mut self, set: u32) {
+        if self.selected_sets.insert(set) {
+            self.effects.push(Effect::SelectSet(set));
+        }
+    }
+
+    /// Replace the tree; on the first non-empty tree, expand the current set.
+    pub fn set_tree(&mut self, tree: TreeModel) {
+        self.tree = tree;
+        if !self.tree_initialized && !self.tree.sets.is_empty() {
+            self.tree_initialized = true;
+            let target = self.initial_open.clone().or_else(|| self.tab().map(|t| t.id.clone()));
+            match target {
+                Some(id) => {
+                    self.tree_ui.set_expanded(&NodeKey::Set(id.set), true);
+                    self.tree_ui.set_expanded(&NodeKey::Puzzle(id.clone()), true);
+                    self.tree_ui.rebuild(&self.tree);
+                    self.tree_ui.focus(&NodeKey::Puzzle(id.clone()));
+                    self.want_set(id.set);
+                }
+                None => {
+                    let set = self.tree.sets[0].set;
+                    self.tree_ui.set_expanded(&NodeKey::Set(set), true);
+                    self.tree_ui.rebuild(&self.tree);
+                    self.want_set(set);
+                }
+            }
+        } else {
+            self.tree_ui.rebuild(&self.tree);
+        }
+    }
+
+    /// Reconcile the tab list with the engine's open sessions (in engine order), keeping tabs
+    /// opened/closed locally whose command the engine has not processed yet.
+    pub fn set_tab_ids(&mut self, ids: Vec<PuzzleId>) {
+        let active_id = self.tab().map(|t| t.id.clone());
+        self.pending_open.retain(|p| !ids.contains(p));
+        self.pending_close.retain(|p| ids.contains(p));
+        let mut old: Vec<TabState> = std::mem::take(&mut self.tabs);
+        let mut take =
+            |id: &PuzzleId, sessions_dirty: &mut HashSet<PuzzleId>| match old.iter().position(|t| &t.id == id) {
+                Some(i) => old.remove(i),
+                None => {
+                    sessions_dirty.insert(id.clone());
+                    TabState::new(id.clone())
+                }
+            };
+        let mut tabs = Vec::new();
+        for id in ids.iter().filter(|id| !self.pending_close.contains(id)) {
+            tabs.push(take(id, &mut self.sessions_dirty));
+        }
+        let pending: Vec<PuzzleId> = self.pending_open.iter().cloned().collect();
+        for id in pending {
+            if !tabs.iter().any(|t| t.id == id) {
+                tabs.push(take(&id, &mut self.sessions_dirty));
+            }
+        }
+        self.tabs = tabs;
+        self.active = active_id
+            .and_then(|id| self.tabs.iter().position(|t| t.id == id))
+            .unwrap_or(self.active)
+            .min(self.tabs.len().saturating_sub(1));
+    }
+
+    /// Refresh snapshots from the engine (only what events marked dirty).
+    pub fn sync(&mut self, core: &AppCore) {
+        if self.tree_dirty {
+            self.tree_dirty = false;
+            self.set_tree(core.tree());
+            self.templates = core.templates();
+        }
+        if self.tabs_dirty {
+            self.tabs_dirty = false;
+            self.set_tab_ids(core.open_sessions());
+        }
+        if !self.sessions_dirty.is_empty() {
+            let dirty = std::mem::take(&mut self.sessions_dirty);
+            for tab in self.tabs.iter_mut().filter(|t| dirty.contains(&t.id)) {
+                core.with_session(&tab.id, |s| tab.snap.refresh(s));
+                tab.sync_shown();
+            }
+            self.dirty = true;
+        }
+        if self.state_dirty {
+            self.state_dirty = false;
+            self.state = State::load(&core.project().state_path()).ok();
+        }
+    }
+
+    /// Open (or focus) a puzzle tab.
+    pub fn open_puzzle(&mut self, id: PuzzleId) {
+        self.tree_ui.set_expanded(&NodeKey::Set(id.set), true);
+        self.tree_ui.set_expanded(&NodeKey::Puzzle(id.clone()), true);
+        self.tree_ui.rebuild(&self.tree);
+        self.want_set(id.set);
+        match self.tabs.iter().position(|t| t.id == id) {
+            Some(i) => self.active = i,
+            None => {
+                self.pending_close.remove(&id);
+                self.pending_open.insert(id.clone());
+                self.tabs.push(TabState::new(id.clone()));
+                self.active = self.tabs.len() - 1;
+                self.send(Command::Open(id));
+            }
+        }
+    }
+
+    pub fn open_login(&mut self) {
+        self.pending_login = false;
+        self.modal =
+            Some(Modal::Login { instructions: adv_auth::manual_instructions(&self.event), token: String::new() });
+    }
+
+    /// Fold an engine event into the state (marks what [`sync`](Self::sync) must refresh).
+    pub fn on_event(&mut self, ev: Event) {
+        self.dirty = true;
+        match ev {
+            Event::TreeChanged => {
+                self.tree_dirty = true;
+                self.tabs_dirty = true;
+                self.state_dirty = true;
+            }
+            Event::SessionChanged(id) => {
+                self.sessions_dirty.insert(id);
+                self.tabs_dirty = true;
+            }
+            Event::Run { part, .. } => {
+                self.sessions_dirty.insert(part.puzzle);
+            }
+            Event::Submitted { part, answer, outcome } => {
+                self.state_dirty = true;
+                self.tree_dirty = true;
+                let (msg, err) = submit_message(&outcome);
+                let text = format!("{} part {}: {answer} → {msg}", part.puzzle, part.part);
+                self.status = Some(Status { text, error: err });
+            }
+            Event::Scaffolded { dir } => {
+                self.tree_dirty = true;
+                self.notice(format!("created {}", dir.display()));
+            }
+            Event::AuthRequired => {
+                if self.modal.is_none() {
+                    self.open_login();
+                } else if !matches!(self.modal, Some(Modal::Login { .. })) {
+                    self.pending_login = true;
+                }
+            }
+            Event::LoggedIn { user } => {
+                self.notice(match user {
+                    Some(u) => format!("logged in as {u}"),
+                    None => "logged in".into(),
+                });
+            }
+            Event::Notice(m) => self.notice(m),
+            Event::Error(m) => self.error(m),
+        }
+    }
+}
+
+/// Text for a submit outcome; `true` = shown as an error.
+pub fn submit_message(o: &SubmitOutcome) -> (String, bool) {
+    let wait = |w: &Option<Duration>| w.map(|d| format!(" (wait {}s)", d.as_secs())).unwrap_or_default();
+    match o {
+        SubmitOutcome::Correct => ("correct! ★".into(), false),
+        SubmitOutcome::Wrong { hint, wait: w } => {
+            let h = match hint {
+                Some(Hint::TooHigh) => ", too high",
+                Some(Hint::TooLow) => ", too low",
+                None => "",
+            };
+            (format!("wrong{h}{}", wait(w)), true)
+        }
+        SubmitOutcome::RateLimited { wait: w } => (format!("rate limited{}", wait(w)), true),
+        SubmitOutcome::WrongLevel => ("not the current level (already solved or locked)".into(), true),
+    }
+}
+
+/// Map a key to an action given the current focus, view and modal.
+pub fn action_for_key(app: &App, k: KeyEvent) -> Option<Action> {
+    if k.kind == KeyEventKind::Release {
+        return None;
+    }
+    if app.modal.is_some() {
+        return Some(Action::ModalKey(k));
+    }
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    let shift = k.modifiers.contains(KeyModifiers::SHIFT);
+    // Global keys.
+    let global = match k.code {
+        KeyCode::Char('c') if ctrl => Some(Action::Quit),
+        KeyCode::Left if ctrl => Some(Action::PrevTab),
+        KeyCode::Right if ctrl => Some(Action::NextTab),
+        KeyCode::Char('q') => Some(Action::Quit),
+        KeyCode::Char('?') => Some(Action::Help),
+        KeyCode::Tab if app.focus == Focus::Tree => Some(Action::FocusPane),
+        KeyCode::Tab => Some(Action::NextView),
+        KeyCode::BackTab => Some(Action::PrevView),
+        KeyCode::Char(c @ '1'..='4') => Some(Action::SetView(View::ALL[(c as u8 - b'1') as usize])),
+        KeyCode::Esc => Some(Action::FocusTree),
+        KeyCode::Char('w') => Some(Action::CloseTab),
+        KeyCode::Char('r') => Some(Action::RunSamples),
+        KeyCode::Char('R') => Some(Action::RunReal),
+        KeyCode::Char('S') => Some(Action::Submit),
+        KeyCode::Char('p') => Some(Action::PickSolution),
+        KeyCode::Char('f') => Some(Action::Fetch),
+        KeyCode::Char('n') => Some(Action::NewSolution),
+        KeyCode::Char('c') => Some(Action::ToggleCompact),
+        KeyCode::Char(' ') => Some(Action::TogglePlay),
+        KeyCode::Char('+') | KeyCode::Char('=') => Some(Action::Speed(1)),
+        KeyCode::Char('-') => Some(Action::Speed(-1)),
+        KeyCode::Char('[') => Some(Action::Scrub(-1)),
+        KeyCode::Char(']') => Some(Action::Scrub(1)),
+        KeyCode::Char('i') => Some(Action::CycleInput(1)),
+        KeyCode::Char('I') => Some(Action::CycleInput(-1)),
+        KeyCode::Char('t') => Some(Action::TogglePart),
+        KeyCode::Char('v') => Some(Action::CycleViewFocus),
+        _ => None,
+    };
+    if global.is_some() {
+        return global;
+    }
+    if app.focus == Focus::Tree || app.tabs.is_empty() {
+        return match k.code {
+            KeyCode::Up | KeyCode::Char('k') => Some(Action::TreeMove(-1)),
+            KeyCode::Down | KeyCode::Char('j') => Some(Action::TreeMove(1)),
+            KeyCode::PageUp => Some(Action::TreeMove(-PAGE)),
+            KeyCode::PageDown => Some(Action::TreeMove(PAGE)),
+            KeyCode::Home => Some(Action::TreeMove(i32::MIN)),
+            KeyCode::End => Some(Action::TreeMove(i32::MAX)),
+            KeyCode::Left | KeyCode::Char('h') => Some(Action::TreeCollapse),
+            KeyCode::Right | KeyCode::Char('l') => Some(Action::TreeExpand),
+            KeyCode::Enter => Some(Action::Activate),
+            _ => None,
+        };
+    }
+    let view = app.tab().map_or(View::Output, |t| t.view);
+    let common = match k.code {
+        KeyCode::Up => Some(Action::Scroll { dx: 0, dy: -1 }),
+        KeyCode::Down => Some(Action::Scroll { dx: 0, dy: 1 }),
+        KeyCode::PageUp => Some(Action::Scroll { dx: 0, dy: -PAGE }),
+        KeyCode::PageDown => Some(Action::Scroll { dx: 0, dy: PAGE }),
+        KeyCode::Enter => Some(Action::RunSamples),
+        _ => None,
+    };
+    match view {
+        View::Output => match k.code {
+            KeyCode::Left if shift => Some(Action::Scroll { dx: -1, dy: 0 }),
+            KeyCode::Right if shift => Some(Action::Scroll { dx: 1, dy: 0 }),
+            KeyCode::Left => Some(Action::Scrub(-1)),
+            KeyCode::Right => Some(Action::Scrub(1)),
+            KeyCode::Home => Some(Action::ScrubStart),
+            KeyCode::End => Some(Action::ScrubEnd),
+            _ => common,
+        },
+        View::Description | View::Log => match k.code {
+            KeyCode::Home => Some(Action::ScrollTop),
+            KeyCode::End => Some(Action::ScrollBottom),
+            KeyCode::Left => Some(Action::Scroll { dx: -1, dy: 0 }),
+            KeyCode::Right => Some(Action::Scroll { dx: 1, dy: 0 }),
+            _ => common,
+        },
+        View::Runs => match k.code {
+            KeyCode::Up => Some(Action::RunsMove(-1)),
+            KeyCode::Down => Some(Action::RunsMove(1)),
+            KeyCode::Home => Some(Action::RunsMove(i32::MIN)),
+            KeyCode::End => Some(Action::RunsMove(i32::MAX)),
+            KeyCode::Enter => Some(Action::RunSelected),
+            KeyCode::Char('e') => Some(Action::EditSample),
+            KeyCode::Char('a') => Some(Action::AddSample),
+            KeyCode::Char('x') | KeyCode::Delete => Some(Action::RemoveSample),
+            _ => common,
+        },
+    }
+}
+
+fn add_u16(v: u16, d: i32) -> u16 {
+    (v as i64 + d as i64).clamp(0, u16::MAX as i64) as u16
+}
+
+/// The pure state machine: apply one action.
+pub fn update(app: &mut App, action: Action) {
+    if !matches!(action, Action::Tick(_)) {
+        app.dirty = true;
+    }
+    match action {
+        Action::Key(k) => {
+            if let Some(a) = action_for_key(app, k) {
+                update(app, a);
+            }
+        }
+        Action::ModalKey(k) => {
+            if let Some(m) = app.modal.as_mut()
+                && let ModalResult::Close(effects) = m.key(k)
+            {
+                app.modal = None;
+                app.effects.extend(effects);
+                if app.pending_login {
+                    app.open_login();
+                }
+            }
+        }
+        Action::Mouse(m) => mouse(app, m),
+        Action::Resize => {}
+        Action::Tick(now) => tick(app, now),
+        Action::Core(ev) => app.on_event(ev),
+        Action::Quit => app.quit = true,
+        Action::Help => app.modal = Some(Modal::Help),
+        Action::TreeMove(d) => tree_move(app, d),
+        Action::TreeCollapse => {
+            if let Some(row) = app.tree_ui.current().cloned() {
+                if row.expanded {
+                    app.tree_ui.set_expanded(&row.key, false);
+                    app.tree_ui.rebuild(&app.tree);
+                } else if let Some(p) = app.tree_ui.parent_of_cursor() {
+                    app.tree_ui.cursor = p;
+                }
+            }
+        }
+        Action::TreeExpand => {
+            if let Some(row) = app.tree_ui.current().cloned() {
+                if row.expandable && !row.expanded {
+                    app.tree_ui.set_expanded(&row.key, true);
+                    app.tree_ui.rebuild(&app.tree);
+                    app.want_set(row.key.set());
+                } else if row.expanded {
+                    tree_move(app, 1);
+                }
+            }
+        }
+        Action::Activate => activate(app),
+        Action::FocusTree => app.focus = Focus::Tree,
+        Action::FocusPane => {
+            if !app.tabs.is_empty() {
+                app.focus = Focus::Pane;
+            }
+        }
+        Action::SetView(v) => {
+            if let Some(t) = app.tab_mut() {
+                t.view = v;
+                app.focus = Focus::Pane;
+            }
+        }
+        Action::NextView => {
+            if let Some(t) = app.tab_mut() {
+                t.view = t.view.next();
+            }
+        }
+        Action::PrevView => {
+            if let Some(t) = app.tab_mut() {
+                t.view = t.view.prev();
+                app.focus = Focus::Pane;
+            }
+        }
+        Action::NextTab => {
+            if !app.tabs.is_empty() {
+                app.active = (app.active + 1) % app.tabs.len();
+            }
+        }
+        Action::PrevTab => {
+            if !app.tabs.is_empty() {
+                app.active = (app.active + app.tabs.len() - 1) % app.tabs.len();
+            }
+        }
+        Action::CloseTab => {
+            if app.active < app.tabs.len() {
+                let tab = app.tabs.remove(app.active);
+                app.pending_open.remove(&tab.id);
+                app.pending_close.insert(tab.id.clone());
+                app.send(Command::Close(tab.id));
+                app.active = app.active.min(app.tabs.len().saturating_sub(1));
+                if app.tabs.is_empty() {
+                    app.focus = Focus::Tree;
+                }
+            }
+        }
+        Action::Scroll { dx, dy } => scroll(app, dx, dy),
+        Action::ScrollTop => {
+            if let Some(t) = app.tab_mut() {
+                match t.view {
+                    View::Description => t.desc_scroll = 0,
+                    View::Log => t.log_scroll = Some(0),
+                    View::Output => {
+                        if let Some(c) = t.focused_ctx() {
+                            c.scroll.1 = 0;
+                        }
+                    }
+                    View::Runs => t.runs_cursor = 0,
+                }
+            }
+        }
+        Action::ScrollBottom => {
+            if let Some(t) = app.tab_mut() {
+                match t.view {
+                    View::Description => t.desc_scroll = u16::MAX,
+                    View::Log => t.log_scroll = None,
+                    View::Output => {
+                        if let Some(c) = t.focused_ctx() {
+                            c.scroll.1 = u16::MAX;
+                        }
+                    }
+                    View::Runs => t.runs_cursor = usize::MAX,
+                }
+            }
+        }
+        Action::Scrub(d) => {
+            if let Some(t) = app.tab_mut() {
+                scrub_by(t, d);
+            }
+        }
+        Action::ScrubStart => {
+            if let Some(t) = app.tab_mut()
+                && let Some(r) = t.current_run()
+                && r.frames > 0
+            {
+                t.scrub = Some(r.first_available);
+                t.playing = false;
+            }
+        }
+        Action::ScrubEnd => {
+            if let Some(t) = app.tab_mut() {
+                t.scrub = None;
+                t.playing = false;
+            }
+        }
+        Action::TogglePlay => {
+            app.last_step = None;
+            if let Some(t) = app.tab_mut() {
+                if t.playing {
+                    t.playing = false;
+                } else if let Some(r) = t.current_run()
+                    && r.frames > 0
+                {
+                    let (first, last) = (r.first_available, r.frames - 1);
+                    if t.scrub.is_none_or(|i| i >= last) {
+                        t.scrub = Some(first);
+                    }
+                    t.playing = true;
+                }
+            }
+        }
+        Action::Speed(d) => {
+            app.speed = (app.speed as i32 + d).clamp(0, SPEEDS.len() as i32 - 1) as usize;
+            let fps = app.fps();
+            app.notice(format!("playback speed {fps} fps"));
+        }
+        Action::ToggleCompact => {
+            if let Some(t) = app.tab_mut() {
+                t.compact = match t.compact {
+                    Some(true) => Some(false),
+                    _ => Some(true),
+                };
+                let on = t.compact == Some(true);
+                app.notice(if on { "compact grids: on" } else { "compact grids: off (1:1 cells)" });
+            }
+        }
+        Action::CycleViewFocus => {
+            if let Some(t) = app.tab_mut()
+                && !t.view_ids.is_empty()
+            {
+                let cur = t.focused_view.as_ref().and_then(|f| t.view_ids.iter().position(|v| v == f)).unwrap_or(0);
+                let next = (cur + 1) % t.view_ids.len();
+                t.focused_view = Some(t.view_ids[next].clone());
+            }
+        }
+        Action::CycleInput(d) => {
+            if let Some(t) = app.tab_mut() {
+                let part = t.current_part();
+                let inputs = t.inputs(part);
+                let cur = t.current_key().map(|(_, k)| k.input).unwrap_or(InputKindKey::Sample(0));
+                let i = inputs.iter().position(|x| *x == cur).unwrap_or(0) as i32;
+                let n = inputs.len() as i32;
+                t.input = Some(inputs[((i + d) % n + n) as usize % n as usize].clone());
+                t.sync_shown();
+            }
+        }
+        Action::TogglePart => {
+            if let Some(t) = app.tab_mut() {
+                let n = t.snap.visible_parts.max(1);
+                let p = t.current_part();
+                t.part = Some(if p >= n { 1 } else { p + 1 });
+                t.input = None;
+                t.runs_cursor = 0;
+                t.sync_shown();
+            }
+        }
+        Action::RunSamples => run_samples(app, None),
+        Action::RunReal => {
+            let Some(t) = app.tab_mut() else { return app.notice("open a puzzle first (Enter in the tree)") };
+            let part = t.part_ref();
+            t.part = Some(part.part);
+            t.input = Some(InputKindKey::Real);
+            t.sync_shown();
+            app.send(Command::RunReal { part: part.clone(), solution: None });
+            app.notice(format!("running part {} on the real input…", part.part));
+        }
+        Action::Submit => submit(app),
+        Action::PickSolution => pick(app),
+        Action::Fetch => {
+            let id = match (app.focus, app.tree_ui.current()) {
+                (Focus::Tree, Some(row)) => row.key.puzzle().cloned(),
+                _ => None,
+            }
+            .or_else(|| app.tab().map(|t| t.id.clone()));
+            match id {
+                Some(id) => {
+                    app.notice(format!("fetching {id}…"));
+                    app.send(Command::Fetch(id));
+                }
+                None => app.notice("select a puzzle to fetch"),
+            }
+        }
+        Action::NewSolution => new_solution(app),
+        Action::RunsMove(d) => {
+            if let Some(t) = app.tab_mut() {
+                let max = t.snap.samples.for_part(t.current_part()).len();
+                t.runs_cursor = (t.runs_cursor.min(max) as i64 + d as i64).clamp(0, max as i64) as usize;
+            }
+        }
+        Action::RunSelected => {
+            let Some(t) = app.tab() else { return };
+            let n = t.snap.samples.for_part(t.current_part()).len();
+            if t.runs_cursor.min(n) == n {
+                update(app, Action::RunReal);
+            } else {
+                let i = t.runs_cursor;
+                run_samples(app, Some(i));
+            }
+        }
+        Action::EditSample => edit_sample(app, false),
+        Action::AddSample => edit_sample(app, true),
+        Action::RemoveSample => {
+            let Some(t) = app.tab() else { return };
+            let part = t.part_ref();
+            let samples = t.snap.samples.for_part(part.part);
+            let i = t.runs_cursor;
+            if i >= samples.len() {
+                return app.notice("select a sample to remove");
+            }
+            app.modal = Some(Modal::Confirm {
+                title: "Remove sample".into(),
+                lines: vec![
+                    format!("Remove sample {} of {} part {}?", i + 1, part.puzzle, part.part),
+                    "Removing the last user sample falls back to the extracted ones.".into(),
+                ],
+                on_yes: vec![Effect::Send(Command::RemoveSample { part, index: i })],
+            });
+        }
+    }
+}
+
+fn tree_move(app: &mut App, d: i32) {
+    let n = app.tree_ui.rows.len();
+    if n == 0 {
+        return;
+    }
+    let cur = app.tree_ui.cursor as i64;
+    app.tree_ui.cursor = (cur + d as i64).clamp(0, n as i64 - 1) as usize;
+    if let Some(set) = app.tree_ui.current().map(|r| r.key.set()) {
+        app.want_set(set);
+    }
+}
+
+fn activate(app: &mut App) {
+    let Some(row) = app.tree_ui.current().cloned() else { return };
+    match &row.key {
+        NodeKey::Set(set) => {
+            app.tree_ui.set_expanded(&row.key, !row.expanded);
+            app.tree_ui.rebuild(&app.tree);
+            app.want_set(*set);
+        }
+        NodeKey::Puzzle(id) => {
+            if tree::puzzle_of(&app.tree, &row).is_some_and(|p| p.locked) {
+                return app.notice(format!("{id} is still locked"));
+            }
+            app.open_puzzle(id.clone());
+        }
+        NodeKey::Part(part) => {
+            let was_open = app.tabs.iter().any(|t| t.id == part.puzzle);
+            app.open_puzzle(part.puzzle.clone());
+            if let Some(t) = app.tab_mut() {
+                t.part = Some(part.part);
+                t.input = None;
+                t.sync_shown();
+            }
+            if was_open {
+                run_samples(app, None);
+            }
+        }
+        NodeKey::Solution(part, sol) => {
+            let was_open = app.tabs.iter().any(|t| t.id == part.puzzle);
+            app.open_puzzle(part.puzzle.clone());
+            let selected = app.tab().and_then(|t| t.snap.selected.get(&part.part).cloned());
+            if let Some(t) = app.tab_mut() {
+                t.part = Some(part.part);
+                t.input = None;
+            }
+            if selected.as_ref() != Some(sol) {
+                // PickSolution re-runs the samples with the new selection.
+                app.send(Command::PickSolution { part: part.clone(), solution: sol.clone() });
+            } else if was_open {
+                app.send(Command::RunSample { part: part.clone(), solution: Some(sol.clone()), sample: None });
+            }
+            if let Some(t) = app.tab_mut() {
+                t.sync_shown();
+            }
+        }
+    }
+}
+
+fn run_samples(app: &mut App, sample: Option<usize>) {
+    let Some(t) = app.tab_mut() else { return app.notice("open a puzzle first (Enter in the tree)") };
+    let part = t.part_ref();
+    t.part = Some(part.part);
+    t.input = sample.map(InputKindKey::Sample);
+    t.sync_shown();
+    app.send(Command::RunSample { part, solution: None, sample });
+}
+
+fn scrub_by(t: &mut TabState, d: i64) {
+    let Some(r) = t.current_run() else { return };
+    if r.frames == 0 {
+        return;
+    }
+    let (first, last) = (r.first_available as i64, r.frames as i64 - 1);
+    let cur = t.scrub.map_or(last, |i| i as i64);
+    t.scrub = Some((cur + d).clamp(first.min(last), last) as usize);
+    t.playing = false;
+}
+
+fn tick(app: &mut App, now: Instant) {
+    let fps = app.fps();
+    let Some(t) = app.tabs.get_mut(app.active) else { return };
+    // Periodic redraw while a run is in flight (elapsed time).
+    if t.any_running() && app.last_live_redraw.is_none_or(|l| now.duration_since(l) >= Duration::from_millis(250)) {
+        app.last_live_redraw = Some(now);
+        app.dirty = true;
+    }
+    if !t.playing {
+        app.last_step = None;
+        return;
+    }
+    let interval = Duration::from_secs_f64(1.0 / fps as f64);
+    let Some(last) = app.last_step else {
+        app.last_step = Some(now);
+        return;
+    };
+    let elapsed = now.saturating_duration_since(last);
+    if elapsed < interval {
+        return;
+    }
+    let steps = (elapsed.as_secs_f64() / interval.as_secs_f64()).floor() as u32;
+    app.last_step = Some(if steps > 4 { now } else { last + interval * steps });
+    let Some(r) = t.current_run() else {
+        t.playing = false;
+        return;
+    };
+    let (len, running) = (r.frames, r.running);
+    if len == 0 {
+        return;
+    }
+    let cur = t.scrub.unwrap_or(0);
+    let next = (cur + steps as usize).min(len - 1);
+    if next != cur {
+        t.scrub = Some(next);
+        app.dirty = true;
+    }
+    if next == len - 1 && !running {
+        t.playing = false;
+        app.dirty = true;
+    }
+}
+
+fn scroll(app: &mut App, dx: i32, dy: i32) {
+    let Some(t) = app.tab_mut() else { return };
+    match t.view {
+        View::Description => t.desc_scroll = add_u16(t.desc_scroll, dy),
+        View::Log => {
+            let max = t.log_max;
+            let next = add_u16(t.log_scroll.unwrap_or(max), dy);
+            t.log_scroll = if next >= max { None } else { Some(next) };
+        }
+        View::Output => {
+            if let Some(c) = t.focused_ctx() {
+                c.scroll = (add_u16(c.scroll.0, dx), add_u16(c.scroll.1, dy));
+            }
+        }
+        View::Runs => update(app, Action::RunsMove(dy)),
+    }
+}
+
+fn submit(app: &mut App) {
+    let Some(t) = app.tab() else { return app.notice("open a puzzle first") };
+    let part = t.part_ref();
+    let Some(sol) = t.solution_for(part.part) else { return app.notice("no solution for this part") };
+    let key = (part.part, RunKey { solution: sol, input: InputKindKey::Real });
+    let Some(run) = t.snap.runs.get(&key) else {
+        return app.notice(format!("no real answer for part {} yet: press R to run the real input", part.part));
+    };
+    if run.running {
+        return app.notice("the real run is still in progress");
+    }
+    let Some(answer) = run.outcome.as_ref().and_then(|o| o.answer.clone()).filter(|a| !a.trim().is_empty()) else {
+        return app.error("the last real run produced no answer");
+    };
+    let mut lines =
+        vec![format!("Puzzle: {} part {}", part.puzzle, part.part), format!("Answer: {answer}"), String::new()];
+    match &run.verdict {
+        Some(Verdict::Pass) => lines.push("This answer is already known to be correct.".into()),
+        Some(Verdict::Fail { expected }) => lines.push(format!("Differs from the accepted answer {expected}.")),
+        Some(Verdict::KnownWrong { reason }) => lines.push(format!("Known wrong: {reason}.")),
+        _ => lines.push("Submit this answer?".into()),
+    }
+    app.modal = Some(Modal::Confirm {
+        title: "Submit answer".into(),
+        lines,
+        on_yes: vec![Effect::Send(Command::Submit { part, answer })],
+    });
+}
+
+fn pick(app: &mut App) {
+    let Some(t) = app.tab() else { return app.notice("open a puzzle first") };
+    let part = t.part_ref();
+    let current = t.solution_for(part.part);
+    let items: Vec<(SolutionId, String)> = tree::find_part(&app.tree, &part)
+        .map(|p| {
+            p.solutions
+                .iter()
+                .map(|s| {
+                    let lang = s.language.as_deref().map(|l| format!(" · {l}")).unwrap_or_default();
+                    (s.id.clone(), format!("{}{lang}", s.name))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    match items.len() {
+        0 => app.notice(format!("no solution for part {} (press n to scaffold one)", part.part)),
+        1 => app.notice(format!("{} is the only solution for part {}", items[0].1, part.part)),
+        _ => {
+            let cursor = items.iter().position(|(id, _)| Some(id) == current.as_ref()).unwrap_or(0);
+            app.modal = Some(Modal::Picker { part, items, cursor });
+        }
+    }
+}
+
+fn new_solution(app: &mut App) {
+    if app.templates.is_empty() {
+        return app.error("no templates found (templates/<name>/adv.toml.tmpl)");
+    }
+    let from_tree = match (app.focus, app.tree_ui.current()) {
+        (Focus::Tree, Some(row)) => Some((row.key.set(), row.key.puzzle().map(|p| p.puzzle))),
+        _ => None,
+    };
+    let (year, day) = from_tree
+        .or_else(|| app.tab().map(|t| (t.id.set, Some(t.id.puzzle))))
+        .or_else(|| app.tree_ui.current().map(|r| (r.key.set(), r.key.puzzle().map(|p| p.puzzle))))
+        .unwrap_or((0, None));
+    let parts: Vec<String> = (1..=app.parts_per_puzzle.max(1)).map(|p| p.to_string()).collect();
+    app.modal = Some(Modal::Scaffold(ScaffoldForm {
+        templates: app.templates.clone(),
+        template: 0,
+        name: String::new(),
+        event: app.event.clone(),
+        year: if year == 0 { String::new() } else { year.to_string() },
+        day: day.map(|d| d.to_string()).unwrap_or_default(),
+        parts: parts.join(","),
+        field: 1,
+        error: None,
+    }));
+}
+
+fn edit_sample(app: &mut App, add: bool) {
+    let Some(t) = app.tab() else { return app.notice("open a puzzle first") };
+    let part = t.part_ref();
+    let samples = t.snap.samples.for_part(part.part);
+    let (index, sample) = if add {
+        (None, Sample { input: String::new(), expected: None, source: SampleSource::User })
+    } else {
+        match samples.get(t.runs_cursor) {
+            Some(s) => (Some(t.runs_cursor), s.clone()),
+            None => return app.notice("select a sample to edit (or press a to add one)"),
+        }
+    };
+    if let Some(_editor) = &app.editor {
+        app.effects.push(Effect::EditExternal { part, index, sample });
+    } else {
+        app.modal = Some(Modal::Sample(SampleForm {
+            part,
+            index,
+            input: if sample.input.is_empty() { TextArea::default() } else { TextArea::from_text(&sample.input) },
+            expected: sample.expected.unwrap_or_default(),
+            field: 0,
+        }));
+    }
+}
+
+fn mouse(app: &mut App, m: MouseEvent) {
+    let h = app.hits.clone();
+    match m.kind {
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
+            let d = if m.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
+            if app.modal.is_some() {
+                return;
+            }
+            if hit(h.tree, &m) {
+                tree_move(app, d);
+            } else if hit(h.pane, &m) {
+                update(app, Action::Scroll { dx: 0, dy: d });
+            }
+        }
+        MouseEventKind::Down(MouseButton::Left) => {
+            if app.modal.is_some() {
+                return;
+            }
+            if hit(h.tree, &m) {
+                app.focus = Focus::Tree;
+                let row = app.tree_ui.offset + (m.row - h.tree.y) as usize;
+                if row < app.tree_ui.rows.len() {
+                    if row == app.tree_ui.cursor {
+                        activate(app);
+                    } else {
+                        app.tree_ui.cursor = row;
+                        tree_move(app, 0);
+                    }
+                }
+                return;
+            }
+            if !hit(h.pane, &m) {
+                return;
+            }
+            if !app.tabs.is_empty() {
+                app.focus = Focus::Pane;
+            }
+            if let Some((_, i)) = h.tabs.iter().find(|(r, _)| hit(*r, &m)) {
+                app.active = *i;
+            } else if let Some((_, v)) = h.views.iter().find(|(r, _)| hit(*r, &m)) {
+                update(app, Action::SetView(*v));
+            } else if h.sel_part.is_some_and(|r| hit(r, &m)) {
+                update(app, Action::TogglePart);
+            } else if h.sel_solution.is_some_and(|r| hit(r, &m)) {
+                update(app, Action::PickSolution);
+            } else if let Some((_, input)) = h.sel_inputs.iter().find(|(r, _)| hit(*r, &m)) {
+                if let Some(t) = app.tab_mut() {
+                    t.input = Some(input.clone());
+                    t.sync_shown();
+                }
+            } else if let Some(r) = h.timeline.filter(|r| hit(*r, &m)) {
+                if let Some(t) = app.tab_mut()
+                    && let Some(run) = t.current_run()
+                    && run.frames > 0
+                {
+                    let frac = (m.column - r.x) as f64 / r.width.max(1) as f64;
+                    let i = (frac * run.frames as f64) as usize;
+                    t.scrub = Some(i.clamp(run.first_available, run.frames - 1));
+                    t.playing = false;
+                }
+            } else if let Some((_, i)) = h.runs_rows.iter().find(|(r, _)| hit(*r, &m))
+                && let Some(t) = app.tab_mut()
+            {
+                t.runs_cursor = *i;
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use adv_app::{TreePart, TreePuzzle, TreeSet, TreeSolution};
+    use adv_core::run::RunStatus;
+
+    pub(crate) fn sol(name: &str) -> SolutionId {
+        SolutionId(format!("solutions/{name}"))
+    }
+
+    pub(crate) fn sample_tree() -> TreeModel {
+        let puzzle = |day: u32, locked: bool, sols: &[&str]| TreePuzzle {
+            id: PuzzleId::aoc(2025, day),
+            title: (!locked).then(|| format!("Day {day} title")),
+            locked,
+            stars: if day == 1 { 1 } else { 0 },
+            parts: (1..=2)
+                .map(|p| TreePart {
+                    part: PuzzleId::aoc(2025, day).part(p),
+                    solved: day == 1 && p == 1,
+                    solutions: sols
+                        .iter()
+                        .map(|n| TreeSolution {
+                            id: sol(n),
+                            name: n.to_string(),
+                            language: Some("rust".into()),
+                            sample_verdict: Some(Verdict::Pass),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        };
+        TreeModel {
+            sets: vec![
+                TreeSet {
+                    set: 2025,
+                    label: "2025".into(),
+                    puzzles: vec![puzzle(1, false, &["fast", "slow"]), puzzle(2, false, &[]), puzzle(3, true, &[])],
+                },
+                TreeSet { set: 2024, label: "2024".into(), puzzles: vec![puzzle(1, false, &[])] },
+            ],
+        }
+    }
+
+    pub(crate) fn app() -> App {
+        let mut app = App::new(TuiRegistry::builtin(), 2);
+        app.set_tree(sample_tree());
+        app
+    }
+
+    fn key(c: KeyCode) -> Action {
+        Action::Key(KeyEvent::new(c, KeyModifiers::NONE))
+    }
+
+    fn sends(app: &mut App) -> Vec<Command> {
+        app.take_effects()
+            .into_iter()
+            .filter_map(|e| match e {
+                Effect::Send(c) => Some(c),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn summary(part: u8, sol: SolutionId, input: InputKindKey, frames: usize, running: bool) -> RunSummary {
+        RunSummary {
+            key: RunKey { solution: sol, input },
+            running,
+            verdict: (!running).then_some(Verdict::Unknown),
+            outcome: (!running).then(|| RunOutcome {
+                status: RunStatus::Exited { code: Some(0) },
+                answer: Some(format!("ans{part}")),
+                duration: Duration::from_millis(5),
+            }),
+            started_at: Utc::now(),
+            frames,
+            first_available: 0,
+            labels: vec![],
+            log_len: 0,
+            build_len: 0,
+        }
+    }
+
+    /// An app with day 1 open and a sample run with `frames` frames.
+    pub(crate) fn app_with_run(frames: usize, running: bool) -> App {
+        let mut app = app();
+        app.open_puzzle(PuzzleId::aoc(2025, 1));
+        app.take_effects();
+        let t = app.tab_mut().unwrap();
+        t.snap.loaded = true;
+        t.snap.visible_parts = 1;
+        t.snap.selected.insert(1, sol("fast"));
+        t.snap.samples.part1 =
+            vec![Sample { input: "1\n2\n".into(), expected: Some("3".into()), source: SampleSource::Extracted }];
+        let s = summary(1, sol("fast"), InputKindKey::Sample(0), frames, running);
+        t.snap.runs.insert((1, s.key.clone()), s);
+        t.sync_shown();
+        app
+    }
+
+    #[test]
+    fn initial_tree_expands_newest_set_and_selects_it() {
+        let mut app = app();
+        let keys: Vec<&NodeKey> = app.tree_ui.rows.iter().map(|r| &r.key).collect();
+        assert_eq!(keys.len(), 5, "2025 + 3 days + 2024: {keys:?}");
+        assert!(matches!(keys[0], NodeKey::Set(2025)));
+        assert!(matches!(keys[4], NodeKey::Set(2024)));
+        assert!(matches!(app.take_effects().as_slice(), [Effect::SelectSet(2025)]));
+    }
+
+    #[test]
+    fn tree_navigation_expand_collapse_and_open() {
+        let mut app = app();
+        app.take_effects();
+        update(&mut app, key(KeyCode::Down)); // day 1
+        update(&mut app, key(KeyCode::Right)); // expand day 1 → parts → solutions
+        let n = app.tree_ui.rows.len();
+        assert_eq!(n, 5 + 2 + 4, "two parts with two solutions each");
+        update(&mut app, key(KeyCode::Right)); // into part 1
+        assert!(matches!(app.tree_ui.current().unwrap().key, NodeKey::Part(_)));
+        update(&mut app, key(KeyCode::Left)); // collapse part 1
+        assert_eq!(app.tree_ui.rows.len(), n - 2);
+        update(&mut app, key(KeyCode::Left)); // to parent (day 1)
+        assert!(matches!(&app.tree_ui.current().unwrap().key, NodeKey::Puzzle(p) if p.puzzle == 1));
+        // Moving onto 2024 asks for its progress (once).
+        update(&mut app, key(KeyCode::End));
+        assert!(matches!(app.take_effects().as_slice(), [Effect::SelectSet(2024)]));
+        // Locked day: a notice, no command.
+        update(&mut app, key(KeyCode::Up)); // 2024 is last, day 3 above
+        assert!(matches!(&app.tree_ui.current().unwrap().key, NodeKey::Puzzle(p) if p.puzzle == 3));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(sends(&mut app).is_empty());
+        assert!(app.status.as_ref().unwrap().text.contains("locked"));
+        update(&mut app, key(KeyCode::Down));
+        assert!(app.take_effects().is_empty());
+        // Open day 2.
+        app.tree_ui.focus(&NodeKey::Puzzle(PuzzleId::aoc(2025, 2)));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::Open(p)] if p.puzzle == 2));
+        assert_eq!(app.tabs.len(), 1);
+        // Enter again only focuses the tab.
+        update(&mut app, key(KeyCode::Enter));
+        assert!(sends(&mut app).is_empty());
+    }
+
+    #[test]
+    fn enter_on_solution_picks_or_runs() {
+        let mut app = app_with_run(0, false);
+        app.tree_ui.focus(&NodeKey::Solution(PuzzleId::aoc(2025, 1).part(1), sol("slow")));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(sends(&mut app).as_slice(), [Command::PickSolution { solution, .. }] if *solution == sol("slow"))
+        );
+        app.tree_ui.focus(&NodeKey::Solution(PuzzleId::aoc(2025, 1).part(1), sol("fast")));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(sends(&mut app).as_slice(), [Command::RunSample { solution: Some(s), sample: None, .. }] if *s == sol("fast"))
+        );
+        app.tree_ui.focus(&NodeKey::Part(PuzzleId::aoc(2025, 1).part(1)));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RunSample { solution: None, .. }]));
+    }
+
+    #[test]
+    fn tabs_views_and_reconcile() {
+        let mut app = app();
+        app.open_puzzle(PuzzleId::aoc(2025, 1));
+        app.open_puzzle(PuzzleId::aoc(2025, 2));
+        assert_eq!(app.active, 1);
+        // Engine has only processed the first Open: the second stays as pending.
+        app.set_tab_ids(vec![PuzzleId::aoc(2025, 1)]);
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.tab().unwrap().id.puzzle, 2);
+        let ctrl = |c| Action::Key(KeyEvent::new(c, KeyModifiers::CONTROL));
+        update(&mut app, ctrl(KeyCode::Right));
+        assert_eq!(app.active, 0);
+        update(&mut app, ctrl(KeyCode::Left));
+        assert_eq!(app.active, 1);
+        // Tab from the tree focuses the pane, then cycles views; digits pick one.
+        assert_eq!(app.focus, Focus::Tree);
+        update(&mut app, key(KeyCode::Tab));
+        assert_eq!((app.focus, app.tab().unwrap().view), (Focus::Pane, View::Output));
+        update(&mut app, key(KeyCode::Tab));
+        assert_eq!(app.tab().unwrap().view, View::Log);
+        update(&mut app, key(KeyCode::Char('1')));
+        assert_eq!(app.tab().unwrap().view, View::Description);
+        update(&mut app, key(KeyCode::Esc));
+        assert_eq!(app.focus, Focus::Tree);
+        // Close: the engine still lists it for a moment; it must not come back.
+        app.take_effects();
+        update(&mut app, key(KeyCode::Char('w')));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::Close(p)] if p.puzzle == 2));
+        app.set_tab_ids(vec![PuzzleId::aoc(2025, 1), PuzzleId::aoc(2025, 2)]);
+        assert_eq!(app.tabs.len(), 1);
+        app.set_tab_ids(vec![PuzzleId::aoc(2025, 1)]);
+        assert!(app.pending_close.is_empty());
+    }
+
+    #[test]
+    fn scrub_follow_and_play() {
+        let mut app = app_with_run(10, true);
+        app.focus = Focus::Pane;
+        assert!(app.tab().unwrap().following());
+        assert_eq!(app.tab().unwrap().timeline_pos(), (10, 9));
+        update(&mut app, key(KeyCode::Left));
+        assert_eq!(app.tab().unwrap().scrub, Some(8));
+        // New frames arrive: the scrubbed position stays put.
+        app.tab_mut().unwrap().snap.runs.values_mut().next().unwrap().frames = 20;
+        assert_eq!(app.tab().unwrap().timeline_pos(), (20, 8));
+        update(&mut app, key(KeyCode::Home));
+        assert_eq!(app.tab().unwrap().scrub, Some(0));
+        update(&mut app, key(KeyCode::Char(']')));
+        assert_eq!(app.tab().unwrap().scrub, Some(1));
+        update(&mut app, key(KeyCode::End));
+        assert!(app.tab().unwrap().following());
+        assert_eq!(app.tab().unwrap().timeline_pos(), (20, 19));
+        // Play from the end restarts at the first frame, at 10 fps.
+        update(&mut app, key(KeyCode::Char(' ')));
+        assert!(app.tab().unwrap().playing);
+        assert_eq!(app.tab().unwrap().scrub, Some(0));
+        let t0 = Instant::now();
+        update(&mut app, Action::Tick(t0));
+        update(&mut app, Action::Tick(t0 + Duration::from_millis(50)));
+        assert_eq!(app.tab().unwrap().scrub, Some(0));
+        update(&mut app, Action::Tick(t0 + Duration::from_millis(100)));
+        assert_eq!(app.tab().unwrap().scrub, Some(1));
+        update(&mut app, Action::Tick(t0 + Duration::from_millis(300)));
+        assert_eq!(app.tab().unwrap().scrub, Some(3));
+        // Finished run: playback stops on the last frame.
+        let r = app.tab_mut().unwrap().snap.runs.values_mut().next().unwrap();
+        r.running = false;
+        update(&mut app, Action::Tick(t0 + Duration::from_secs(60)));
+        assert_eq!(app.tab().unwrap().scrub, Some(19));
+        assert!(!app.tab().unwrap().playing);
+        // Speed.
+        update(&mut app, key(KeyCode::Char('+')));
+        assert_eq!(app.fps(), 20);
+        // A restarted run resets the scrubber to following.
+        let t = app.tab_mut().unwrap();
+        t.snap.runs.values_mut().next().unwrap().started_at = Utc::now() + chrono::Duration::seconds(5);
+        t.sync_shown();
+        assert!(t.following());
+    }
+
+    #[test]
+    fn real_run_selection_and_submit_confirm() {
+        let mut app = app_with_run(0, false);
+        update(&mut app, key(KeyCode::Char('S')));
+        assert!(app.modal.is_none());
+        assert!(app.status.as_ref().unwrap().text.contains("press R"));
+        update(&mut app, key(KeyCode::Char('R')));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RunReal { part, solution: None }] if part.part == 1));
+        let mut real = summary(1, sol("fast"), InputKindKey::Real, 0, false);
+        real.started_at = Utc::now() + chrono::Duration::seconds(1);
+        let t = app.tab_mut().unwrap();
+        t.input = None;
+        t.snap.runs.insert((1, real.key.clone()), real);
+        assert_eq!(t.current_key().unwrap().1.input, InputKindKey::Real, "the newest run (real) is shown");
+        // Cancel.
+        update(&mut app, key(KeyCode::Char('S')));
+        let Some(Modal::Confirm { lines, .. }) = &app.modal else { panic!("confirm expected") };
+        assert!(lines.iter().any(|l| l.contains("ans1")), "{lines:?}");
+        update(&mut app, key(KeyCode::Char('n')));
+        assert!(app.modal.is_none());
+        assert!(sends(&mut app).is_empty());
+        // Accept.
+        update(&mut app, key(KeyCode::Char('S')));
+        update(&mut app, key(KeyCode::Char('q'))); // modal swallows global keys: cancels, doesn't quit
+        assert!(!app.quit && app.modal.is_none());
+        update(&mut app, key(KeyCode::Char('S')));
+        update(&mut app, key(KeyCode::Enter));
+        let cmds = sends(&mut app);
+        assert!(
+            matches!(cmds.as_slice(), [Command::Submit { part, answer }] if part.part == 1 && answer == "ans1"),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn picker_modal_sends_pick() {
+        let mut app = app_with_run(0, false);
+        update(&mut app, key(KeyCode::Char('p')));
+        let Some(Modal::Picker { items, cursor, .. }) = &app.modal else { panic!() };
+        assert_eq!((items.len(), *cursor), (2, 0));
+        update(&mut app, key(KeyCode::Down));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(sends(&mut app).as_slice(), [Command::PickSolution { solution, .. }] if *solution == sol("slow"))
+        );
+    }
+
+    #[test]
+    fn scaffold_modal_defaults_from_selection() {
+        let mut app = app();
+        app.templates = vec!["python".into(), "rust".into()];
+        update(&mut app, Action::TreeMove(2)); // day 2
+        update(&mut app, key(KeyCode::Char('n')));
+        let Some(Modal::Scaffold(f)) = &app.modal else { panic!() };
+        assert_eq!((f.year.as_str(), f.day.as_str(), f.parts.as_str()), ("2025", "2", "1,2"));
+        for c in "mine".chars() {
+            update(&mut app, key(KeyCode::Char(c)));
+        }
+        update(&mut app, key(KeyCode::BackTab)); // template field
+        update(&mut app, key(KeyCode::Right));
+        update(&mut app, key(KeyCode::Enter));
+        let cmds = sends(&mut app);
+        let [Command::Scaffold(req)] = cmds.as_slice() else { panic!("{cmds:?}") };
+        assert_eq!((req.template.as_str(), req.name.as_str(), req.day), ("rust", "mine", 2));
+    }
+
+    #[test]
+    fn auth_required_opens_login_and_sends_token() {
+        let mut app = app();
+        update(&mut app, Action::Help);
+        update(&mut app, Action::Core(Event::AuthRequired));
+        assert!(matches!(app.modal, Some(Modal::Help)), "deferred while another modal is open");
+        update(&mut app, key(KeyCode::Esc));
+        assert!(matches!(app.modal, Some(Modal::Login { .. })));
+        for c in "abc".chars() {
+            update(&mut app, key(KeyCode::Char(c)));
+        }
+        update(&mut app, key(KeyCode::Enter));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::Login { token }] if token == "abc"));
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn sample_editing_in_app_and_external() {
+        let mut app = app_with_run(0, false);
+        app.focus = Focus::Pane;
+        update(&mut app, key(KeyCode::Char('4')));
+        update(&mut app, key(KeyCode::Char('e')));
+        let Some(Modal::Sample(f)) = &app.modal else { panic!() };
+        assert_eq!((f.input.text().as_str(), f.expected.as_str()), ("1\n2\n", "3"));
+        update(&mut app, key(KeyCode::Char('9')));
+        update(&mut app, key(KeyCode::Tab));
+        update(&mut app, key(KeyCode::Backspace));
+        update(&mut app, key(KeyCode::Char('4')));
+        update(&mut app, key(KeyCode::Enter));
+        let cmds = sends(&mut app);
+        let [Command::SetSample { index: Some(0), sample, .. }] = cmds.as_slice() else { panic!("{cmds:?}") };
+        assert_eq!((sample.input.as_str(), sample.expected.as_deref()), ("1\n29\n", Some("4")));
+        // External editor.
+        app.editor = Some("vi".into());
+        update(&mut app, key(KeyCode::Char('a')));
+        assert!(matches!(app.take_effects().as_slice(), [Effect::EditExternal { index: None, .. }]));
+        // Remove asks first.
+        update(&mut app, key(KeyCode::Char('x')));
+        assert!(matches!(app.modal, Some(Modal::Confirm { .. })));
+        update(&mut app, key(KeyCode::Char('y')));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RemoveSample { index: 0, .. }]));
+        // The real row runs the real input.
+        update(&mut app, key(KeyCode::Down));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RunReal { .. }]));
+    }
+
+    #[test]
+    fn compact_toggle_and_scroll_targets() {
+        let mut app = app_with_run(3, false);
+        app.focus = Focus::Pane;
+        app.tab_mut().unwrap().view_ids = vec!["a".into(), "b".into()];
+        update(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(app.tab().unwrap().compact, Some(true));
+        update(&mut app, key(KeyCode::Char('c')));
+        assert_eq!(app.tab().unwrap().compact, Some(false));
+        update(&mut app, key(KeyCode::PageDown));
+        assert_eq!(app.tab().unwrap().ctxs["a"].scroll, (0, PAGE as u16));
+        update(&mut app, key(KeyCode::Char('v')));
+        update(&mut app, key(KeyCode::Down));
+        assert_eq!(app.tab().unwrap().ctxs["b"].scroll, (0, 1));
+        // Log follow: scrolling up stops following, scrolling back to the bottom resumes.
+        update(&mut app, key(KeyCode::Char('3')));
+        app.tab_mut().unwrap().log_max = 50;
+        update(&mut app, key(KeyCode::Up));
+        assert_eq!(app.tab().unwrap().log_scroll, Some(49));
+        update(&mut app, key(KeyCode::PageDown));
+        assert_eq!(app.tab().unwrap().log_scroll, None);
+    }
+
+    #[test]
+    fn quit_and_help() {
+        let mut app = app();
+        update(&mut app, key(KeyCode::Char('?')));
+        assert!(matches!(app.modal, Some(Modal::Help)));
+        update(&mut app, key(KeyCode::Char('?')));
+        assert!(app.modal.is_none());
+        update(&mut app, key(KeyCode::Char('q')));
+        assert!(app.quit);
+    }
+}

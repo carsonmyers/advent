@@ -1,0 +1,919 @@
+//! Drawing: `draw(frame, &mut App, &dyn CoreView)`. Reads the [`App`] snapshots and borrows
+//! scenes/logs from the engine through [`CoreView`]. The only state it writes back is render
+//! bookkeeping: clamped scroll offsets, `TuiCtx`s, the visible view ids and mouse [`Hits`].
+
+use crate::app::{App, Focus, Hits, RunSummary, TabState, View};
+use crate::doc::render_doc;
+use crate::modal::{Modal, SCAFFOLD_FIELDS};
+use crate::tree::{self, NodeKey};
+use adv_app::{AppCore, InputKindKey, LogLine, RunKey, RunRecord, Scene};
+use adv_core::PartRef;
+use adv_core::run::RunStatus;
+use adv_core::verdict::Verdict;
+use adv_protocol::LogLevel;
+use adv_viz_tui::{FOCUS_COLOR, TimelineBar};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
+use std::time::Duration;
+
+/// Read access to engine data that is too big to snapshot (scenes, logs).
+pub trait CoreView {
+    /// Call `f` with the scene of a run (`frame = None` = live). Returns false when the run or
+    /// the frame does not exist.
+    fn scene(&self, part: &PartRef, key: &RunKey, frame: Option<usize>, f: &mut dyn FnMut(&Scene)) -> bool;
+    /// Call `f` with a run record (for its logs). Returns false when there is no such run.
+    fn record(&self, part: &PartRef, key: &RunKey, f: &mut dyn FnMut(&RunRecord)) -> bool;
+}
+
+impl CoreView for AppCore {
+    fn scene(&self, part: &PartRef, key: &RunKey, frame: Option<usize>, f: &mut dyn FnMut(&Scene)) -> bool {
+        self.with_scene(part, key, frame, |s| f(s)).is_some()
+    }
+    fn record(&self, part: &PartRef, key: &RunKey, f: &mut dyn FnMut(&RunRecord)) -> bool {
+        self.with_session(&part.puzzle, |s| s.run(part.part, key).map(&mut *f).is_some()).unwrap_or(false)
+    }
+}
+
+/// Key hints and descriptions, shown by the help overlay (and documented in GUIDE.md).
+pub const HELP: &[(&str, &str)] = &[
+    ("Tree", ""),
+    ("↑/↓ j/k PgUp/PgDn", "move"),
+    ("←/→ h/l", "collapse / expand"),
+    ("Enter", "open puzzle · run samples (part) · select + run solution"),
+    ("Tabs & views", ""),
+    ("Tab / Shift-Tab", "focus pane / next · previous view"),
+    ("1 2 3 4", "Description · Output · Log · Runs"),
+    ("Esc", "focus the tree"),
+    ("Ctrl-← / Ctrl-→", "previous / next tab"),
+    ("w", "close tab"),
+    ("Runs", ""),
+    ("Enter / r", "run samples of the selected part"),
+    ("R", "run the real input"),
+    ("S", "submit the latest real answer (confirm)"),
+    ("p", "pick the solution (when several)"),
+    ("t / i / I", "switch part / next · previous input"),
+    ("f", "fetch description + input"),
+    ("n", "new solution from a template"),
+    ("Output", ""),
+    ("← → [ ]", "scrub frames"),
+    ("Home / End", "first frame / follow live"),
+    ("space  + -", "play · pause  /  speed"),
+    ("c / v", "compact grids / focus next view"),
+    ("↑↓ PgUp/PgDn Shift-←→", "scroll the focused view (wheel too)"),
+    ("Runs view", ""),
+    ("e / a / x", "edit / add / remove sample"),
+    ("Enter", "run the selected sample (or real)"),
+    ("", ""),
+    ("?", "help    q quit"),
+];
+
+fn dim() -> Style {
+    Style::new().fg(Color::DarkGray)
+}
+
+fn border(focused: bool) -> Style {
+    if focused { Style::new().fg(FOCUS_COLOR) } else { Style::new().fg(Color::DarkGray) }
+}
+
+/// `(symbol, style)` badge for a verdict.
+pub fn badge(v: Option<&Verdict>) -> (&'static str, Style) {
+    match v {
+        Some(Verdict::Pass) => ("✓", Style::new().fg(Color::Green)),
+        Some(Verdict::Fail { .. } | Verdict::KnownWrong { .. }) => ("✗", Style::new().fg(Color::Red)),
+        Some(Verdict::Unknown | Verdict::NoAnswer) => ("?", Style::new().fg(Color::Yellow)),
+        None => ("·", dim()),
+    }
+}
+
+fn verdict_text(v: &Verdict) -> String {
+    match v {
+        Verdict::Pass => "PASS".into(),
+        Verdict::Fail { expected } => format!("FAIL (expected {expected})"),
+        Verdict::KnownWrong { reason } => format!("KNOWN WRONG ({reason})"),
+        Verdict::Unknown => "unknown".into(),
+        Verdict::NoAnswer => "no answer".into(),
+    }
+}
+
+pub fn fmt_duration(d: Duration) -> String {
+    let ms = d.as_secs_f64() * 1000.0;
+    if ms < 1.0 {
+        format!("{}µs", d.as_micros())
+    } else if ms < 1000.0 {
+        format!("{ms:.0}ms")
+    } else {
+        format!("{:.2}s", d.as_secs_f64())
+    }
+}
+
+fn input_label(i: &InputKindKey) -> String {
+    match i {
+        InputKindKey::Sample(n) => format!("sample {}", n + 1),
+        InputKindKey::Real => "real".into(),
+    }
+}
+
+/// Spans describing a run's state (running / verdict / answer / duration).
+pub fn run_status_spans(r: Option<&RunSummary>) -> Vec<Span<'static>> {
+    let Some(r) = r else {
+        return vec![Span::styled("no run yet: r runs the samples, R the real input", dim())];
+    };
+    if r.running {
+        let secs = (chrono::Utc::now() - r.started_at).num_milliseconds().max(0) as f64 / 1000.0;
+        return vec![
+            Span::styled("● running ", Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+            Span::raw(format!("{secs:.1}s")),
+            Span::styled(format!("  {} frames", r.frames), dim()),
+        ];
+    }
+    let mut spans = Vec::new();
+    match r.outcome.as_ref().map(|o| &o.status) {
+        Some(RunStatus::BuildFailed) => {
+            spans.push(Span::styled("✗ build failed (see Log)", Style::new().fg(Color::Red)))
+        }
+        Some(RunStatus::TimedOut) => spans.push(Span::styled("✗ timed out", Style::new().fg(Color::Red))),
+        Some(RunStatus::Cancelled) => spans.push(Span::styled("cancelled", dim())),
+        Some(RunStatus::SpawnFailed(e)) => {
+            spans.push(Span::styled(format!("✗ could not start: {e}"), Style::new().fg(Color::Red)))
+        }
+        Some(RunStatus::Exited { code }) => {
+            if let Some(v) = &r.verdict {
+                let (sym, st) = badge(Some(v));
+                spans.push(Span::styled(format!("{sym} {}", verdict_text(v)), st.add_modifier(Modifier::BOLD)));
+            }
+            if !matches!(code, Some(0)) {
+                let c = code.map_or("signal".to_string(), |c| c.to_string());
+                spans.push(Span::styled(format!("  exit {c}"), Style::new().fg(Color::Red)));
+            }
+        }
+        None => spans.push(Span::styled("pending", dim())),
+    }
+    if let Some(o) = &r.outcome {
+        if let Some(a) = &o.answer {
+            spans.push(Span::raw("  answer "));
+            spans.push(Span::styled(a.clone(), Style::new().add_modifier(Modifier::BOLD)));
+        }
+        if matches!(o.status, RunStatus::Exited { .. }) {
+            spans.push(Span::styled(format!("  {}", fmt_duration(o.duration)), dim()));
+        }
+    }
+    spans
+}
+
+/// Draw the whole UI.
+pub fn draw(frame: &mut Frame, app: &mut App, core: &dyn CoreView) {
+    let area = frame.area();
+    app.hits = Hits::default();
+    let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
+    let tree_w = (main.width / 3).clamp(24.min(main.width), 44.min(main.width));
+    let [left, right] = Layout::horizontal([Constraint::Length(tree_w), Constraint::Min(1)]).areas(main);
+    draw_tree(frame, left, app);
+    draw_pane(frame, right, app, core);
+    draw_status(frame, status, app);
+    if app.modal.is_some() {
+        draw_modal(frame, area, app);
+    }
+}
+
+fn draw_tree(frame: &mut Frame, area: Rect, app: &mut App) {
+    let focused = app.focus == Focus::Tree && app.modal.is_none();
+    let block = Block::bordered().title(format!(" {} ", app.event_label)).border_style(border(focused));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    app.hits.tree = inner;
+    let h = inner.height as usize;
+    let ui = &mut app.tree_ui;
+    if h == 0 {
+        return;
+    }
+    if ui.cursor < ui.offset {
+        ui.offset = ui.cursor;
+    } else if ui.cursor >= ui.offset + h {
+        ui.offset = ui.cursor + 1 - h;
+    }
+    ui.offset = ui.offset.min(ui.rows.len().saturating_sub(h));
+    let ppp = app.parts_per_puzzle.max(1);
+    let open: Vec<&adv_core::PuzzleId> = app.tabs.iter().map(|t| &t.id).collect();
+    let mut lines = Vec::new();
+    for (i, row) in ui.rows.iter().enumerate().skip(ui.offset).take(h) {
+        let mut spans = vec![Span::raw("  ".repeat(row.depth as usize))];
+        spans.push(Span::styled(
+            if !row.expandable {
+                "  "
+            } else if row.expanded {
+                "▾ "
+            } else {
+                "▸ "
+            },
+            dim(),
+        ));
+        match &row.key {
+            NodeKey::Set(_) => {
+                if let Some(s) = tree::set_of(&app.tree, row) {
+                    let stars: u32 = s.puzzles.iter().map(|p| p.stars as u32).sum();
+                    spans.push(Span::styled(s.label.clone(), Style::new().add_modifier(Modifier::BOLD)));
+                    if stars > 0 {
+                        spans.push(Span::styled(format!("  {stars}★"), Style::new().fg(Color::Yellow)));
+                    }
+                }
+            }
+            NodeKey::Puzzle(id) => {
+                if let Some(p) = tree::puzzle_of(&app.tree, row) {
+                    let is_open = open.contains(&id);
+                    let num = Style::new().add_modifier(if is_open { Modifier::BOLD } else { Modifier::empty() });
+                    spans.push(Span::styled(format!("{:02} ", p.id.puzzle), num));
+                    if p.locked {
+                        spans.push(Span::styled("locked", dim()));
+                    } else {
+                        let s = p.stars.min(ppp);
+                        spans.push(Span::styled("★".repeat(s as usize), Style::new().fg(Color::Yellow)));
+                        spans.push(Span::styled("☆".repeat((ppp - s) as usize), dim()));
+                        if let Some(t) = &p.title {
+                            spans.push(Span::styled(format!(" {t}"), num));
+                        }
+                    }
+                    if is_open {
+                        spans.push(Span::styled(" ●", Style::new().fg(FOCUS_COLOR)));
+                    }
+                }
+            }
+            NodeKey::Part(_) => {
+                if let Some(p) = tree::part_of(&app.tree, row) {
+                    spans.push(Span::raw(format!("part {}", p.part.part)));
+                    if p.solved {
+                        spans.push(Span::styled(" ★", Style::new().fg(Color::Yellow)));
+                    }
+                    if p.solutions.is_empty() {
+                        spans.push(Span::styled("  (no solution)", dim()));
+                    }
+                }
+            }
+            NodeKey::Solution(part, id) => {
+                if let Some(s) = tree::solution_of(&app.tree, row) {
+                    let (sym, st) = badge(s.sample_verdict.as_ref());
+                    spans.push(Span::styled(format!("{sym} "), st));
+                    let selected = app
+                        .tabs
+                        .iter()
+                        .find(|t| t.id == part.puzzle)
+                        .is_some_and(|t| t.snap.selected.get(&part.part) == Some(id));
+                    let name_style = if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
+                    spans.push(Span::styled(s.name.clone(), name_style));
+                    if let Some(l) = &s.language {
+                        spans.push(Span::styled(format!(" · {l}"), dim()));
+                    }
+                }
+            }
+        }
+        let mut line = Line::from(spans);
+        if i == ui.cursor {
+            line = line.style(if focused {
+                Style::new().bg(Color::Rgb(0x30, 0x40, 0x60)).add_modifier(Modifier::BOLD)
+            } else {
+                Style::new().bg(Color::Rgb(0x30, 0x30, 0x30))
+            });
+        }
+        lines.push(line);
+    }
+    if ui.rows.is_empty() {
+        lines.push(Line::styled("(nothing discovered yet)", dim()));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_pane(frame: &mut Frame, area: Rect, app: &mut App, core: &dyn CoreView) {
+    let focused = app.focus == Focus::Pane && app.modal.is_none();
+    let block = Block::bordered().border_style(border(focused));
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    app.hits.pane = area;
+    if app.tabs.is_empty() {
+        let text = vec![
+            Line::from(""),
+            Line::styled("No puzzle open.", Style::new().add_modifier(Modifier::BOLD)),
+            Line::from(""),
+            Line::from("Select a day in the tree and press Enter to open it; its samples run right away."),
+            Line::from("Press n to scaffold a new solution, ? for all keys, q to quit."),
+        ];
+        frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), inner);
+        return;
+    }
+    if inner.height < 3 {
+        return;
+    }
+    // Tab bar.
+    let mut x = inner.x;
+    let mut spans = Vec::new();
+    for (i, t) in app.tabs.iter().enumerate() {
+        let mut label = format!("{} {:02}", t.id.set, t.id.puzzle);
+        if let Some(title) = t.snap.title() {
+            let short: String = title.chars().take(18).collect();
+            label.push(' ');
+            label.push_str(&short);
+        }
+        if t.any_running() {
+            label.push_str(" ●");
+        }
+        let label = format!(" {label} ");
+        let w = label.chars().count() as u16;
+        let style = if i == app.active {
+            Style::new().fg(Color::Black).bg(FOCUS_COLOR).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(Color::Gray)
+        };
+        app.hits.tabs.push((Rect { x, y: inner.y, width: w.min(inner.right().saturating_sub(x)), height: 1 }, i));
+        x = x.saturating_add(w + 1);
+        spans.push(Span::styled(label, style));
+        spans.push(Span::raw(" "));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), Rect { height: 1, ..inner });
+    // View bar.
+    let active = app.active.min(app.tabs.len() - 1);
+    let view = app.tabs[active].view;
+    let mut x = inner.x;
+    let mut spans = Vec::new();
+    for v in View::ALL {
+        let label = format!(" {} {} ", v.index() + 1, v.title());
+        let w = label.chars().count() as u16;
+        let style = if v == view {
+            Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED).fg(Color::White)
+        } else {
+            dim()
+        };
+        app.hits.views.push((Rect { x, y: inner.y + 1, width: w, height: 1 }, v));
+        x = x.saturating_add(w + 1);
+        spans.push(Span::styled(label, style));
+        spans.push(Span::raw(" "));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), Rect { y: inner.y + 1, height: 1, ..inner });
+    let content = Rect { y: inner.y + 2, height: inner.height - 2, ..inner };
+    app.hits.content = content;
+    let pane_focused = focused;
+    let App { tabs, hits, tree, tui, state, parts_per_puzzle, .. } = app;
+    let tab = &mut tabs[active];
+    match view {
+        View::Description => draw_description(frame, content, tab, *parts_per_puzzle),
+        View::Output => draw_output(frame, content, tab, hits, tree, tui, core, pane_focused),
+        View::Log => draw_log(frame, content, tab, core),
+        View::Runs => draw_runs(frame, content, tab, hits, tree, state.as_ref()),
+    }
+}
+
+fn solution_label(tree: &adv_app::TreeModel, part: &PartRef, tab: &TabState) -> (String, usize) {
+    let sol = tab.solution_for(part.part);
+    let tp = tree::find_part(tree, part);
+    let n = tp.map_or(0, |p| p.solutions.len());
+    let name = match (&sol, tp) {
+        (Some(id), Some(p)) => p
+            .solutions
+            .iter()
+            .find(|s| &s.id == id)
+            .map(|s| match &s.language {
+                Some(l) => format!("{} ({l})", s.name),
+                None => s.name.clone(),
+            })
+            .unwrap_or_else(|| id.0.clone()),
+        (Some(id), None) => id.0.clone(),
+        (None, _) => "no solution".into(),
+    };
+    (name, n)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_output(
+    frame: &mut Frame,
+    area: Rect,
+    tab: &mut TabState,
+    hits: &mut Hits,
+    tree: &adv_app::TreeModel,
+    tui: &adv_viz_tui::TuiRegistry,
+    core: &dyn CoreView,
+    pane_focused: bool,
+) {
+    if area.height < 3 {
+        return;
+    }
+    let part = tab.part_ref();
+    let key = tab.current_key();
+    // Run selector.
+    let mut spans = Vec::new();
+    let mut x = area.x;
+    let mut push = |spans: &mut Vec<Span<'static>>, text: String, style: Style| -> Rect {
+        let w = text.chars().count() as u16;
+        let r = Rect { x, y: area.y, width: w, height: 1 };
+        x = x.saturating_add(w);
+        spans.push(Span::styled(text, style));
+        r
+    };
+    let sel = Style::new().fg(Color::Black).bg(Color::Gray).add_modifier(Modifier::BOLD);
+    hits.sel_part = Some(push(&mut spans, format!(" part {}/{} ", part.part, tab.snap.visible_parts.max(1)), sel));
+    push(&mut spans, " │ ".into(), dim());
+    let (name, n) = solution_label(tree, &part, tab);
+    let sol_text = if n > 1 { format!("{name} [p: 1 of {n}]") } else { name };
+    hits.sel_solution = Some(push(&mut spans, sol_text, Style::new().fg(Color::Cyan)));
+    push(&mut spans, " │ ".into(), dim());
+    let cur_input = key.as_ref().map(|(_, k)| k.input.clone());
+    for input in tab.inputs(part.part) {
+        let label = format!(" {} ", input_label(&input));
+        let verdict = key
+            .as_ref()
+            .and_then(|(p, k)| tab.snap.runs.get(&(*p, RunKey { solution: k.solution.clone(), input: input.clone() })));
+        let style = if Some(&input) == cur_input.as_ref() {
+            sel
+        } else {
+            verdict
+                .map_or(dim(), |r| if r.running { Style::new().fg(Color::Yellow) } else { badge(r.verdict.as_ref()).1 })
+        };
+        let r = push(&mut spans, label, style);
+        hits.sel_inputs.push((r, input));
+    }
+    frame.render_widget(Paragraph::new(Line::from(spans)), Rect { height: 1, ..area });
+    // Status.
+    let run = tab.current_run().cloned();
+    frame.render_widget(
+        Paragraph::new(Line::from(run_status_spans(run.as_ref()))),
+        Rect { y: area.y + 1, height: 1, ..area },
+    );
+    let scene_area = Rect { y: area.y + 2, height: area.height.saturating_sub(3), ..area };
+    let tl_area = Rect { y: area.bottom() - 1, height: 1, ..area };
+    let Some((p, k)) = key else {
+        frame.render_widget(
+            Paragraph::new(Line::styled("No solution for this part yet: press n to scaffold one.", dim())),
+            scene_area,
+        );
+        return;
+    };
+    let Some(run) = run else {
+        frame.render_widget(Paragraph::new(Line::styled("(no run for this input yet)", dim())), scene_area);
+        return;
+    };
+    // Scene.
+    let frame_arg = tab.scrub;
+    let focused_view = tab.focused_view.clone();
+    let compact = tab.compact;
+    let mut view_ids = Vec::new();
+    let mut empty = false;
+    let found = {
+        let ctxs = &mut tab.ctxs;
+        let buf = frame.buffer_mut();
+        core.scene(&id_part(&part, p), &k, frame_arg, &mut |scene: &Scene| {
+            view_ids = scene.views.keys().cloned().collect();
+            if view_ids.is_empty() && scene.values.is_empty() && scene.progress.is_none() {
+                empty = true;
+                return;
+            }
+            let focus = focused_view.clone().or_else(|| view_ids.first().cloned());
+            for id in &view_ids {
+                let c = ctxs.entry(id.clone()).or_default();
+                c.focused = pane_focused && focus.as_ref() == Some(id) && view_ids.len() > 1;
+                c.compact = compact;
+            }
+            tui.render_scene(scene, scene_area, buf, ctxs);
+        })
+    };
+    tab.view_ids = view_ids;
+    if tab.focused_view.as_ref().is_some_and(|f| !tab.view_ids.contains(f)) {
+        tab.focused_view = None;
+    }
+    if !found {
+        let msg = match frame_arg {
+            Some(i) => format!("frame {} is no longer available (thinned); End follows the live frame", i + 1),
+            None => "(no scene)".into(),
+        };
+        frame.render_widget(Paragraph::new(Line::styled(msg, dim())), scene_area);
+    } else if empty {
+        let msg = if run.running {
+            "waiting for output…"
+        } else {
+            "This run declared no views (run with sample_verbosity ≥ 2 to get the visualization)."
+        };
+        frame.render_widget(Paragraph::new(Line::styled(msg, dim())), scene_area);
+    }
+    // Timeline.
+    let (len, current) = tab.timeline_pos();
+    let labels: Vec<(usize, &str)> = run.labels.iter().map(|(i, l)| (*i, l.as_str())).collect();
+    let bar = TimelineBar { len, current, playing: tab.playing, labels: &labels };
+    frame.render_widget(bar, tl_area);
+    if !tab.following() && run.running {
+        let tag = " scrubbed · End = live ";
+        let w = tag.chars().count() as u16;
+        if tl_area.width > w + 20 {
+            let r = Rect { x: tl_area.right() - w, width: w, ..tl_area };
+            frame.render_widget(Paragraph::new(Span::styled(tag, Style::new().fg(Color::Black).bg(Color::Yellow))), r);
+        }
+    }
+    hits.timeline = Some(tl_area);
+}
+
+fn id_part(part: &PartRef, p: u8) -> PartRef {
+    part.puzzle.part(p)
+}
+
+fn draw_description(frame: &mut Frame, area: Rect, tab: &mut TabState, ppp: u8) {
+    let width = area.width.saturating_sub(1) as usize;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    match &tab.snap.description {
+        Some(d) => {
+            for (i, part) in d.parts.iter().enumerate() {
+                if i > 0 {
+                    lines.push(Line::from(""));
+                }
+                lines.extend(render_doc(&part.doc, width));
+                if let Some(a) = &part.answer {
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(vec![
+                        Span::styled("✓ Your puzzle answer was ", Style::new().fg(Color::Green)),
+                        Span::styled(a.clone(), Style::new().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                    ]));
+                }
+            }
+            let visible = d.parts.len() as u8;
+            if visible < ppp {
+                lines.push(Line::from(""));
+                lines.push(Line::styled(
+                    format!("🔒 Part {} is locked: solve part {visible} to unlock it.", visible + 1),
+                    dim().add_modifier(Modifier::ITALIC),
+                ));
+            }
+        }
+        None => {
+            lines.push(Line::styled(
+                if tab.snap.loaded { "No description yet." } else { "Loading…" },
+                Style::new().add_modifier(Modifier::BOLD),
+            ));
+            lines.push(Line::from(""));
+            lines.push(Line::from("It is loaded from the cache or fetched when logged in; press f to fetch it."));
+            if let Some(e) = &tab.snap.last_error {
+                lines.push(Line::styled(e.clone(), Style::new().fg(Color::Red)));
+            }
+        }
+    }
+    let max = lines.len().saturating_sub(area.height as usize).min(u16::MAX as usize) as u16;
+    tab.desc_scroll = tab.desc_scroll.min(max);
+    frame.render_widget(Paragraph::new(lines).scroll((tab.desc_scroll, 0)), area);
+}
+
+fn log_line(l: &LogLine) -> Line<'static> {
+    match l {
+        LogLine::Stdout(s) => Line::raw(s.clone()),
+        LogLine::Stderr(s) => Line::styled(s.clone(), Style::new().fg(Color::Red)),
+        LogLine::Error(s) => Line::styled(s.clone(), Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)),
+        LogLine::Log { level, msg } => {
+            let (tag, st) = match level {
+                LogLevel::Trace => ("trace", dim()),
+                LogLevel::Debug => ("debug", Style::new().fg(Color::Blue)),
+                LogLevel::Info => ("info", Style::new().fg(Color::Cyan)),
+                LogLevel::Warn => ("warn", Style::new().fg(Color::Yellow)),
+                LogLevel::Error => ("error", Style::new().fg(Color::Red)),
+            };
+            Line::from(vec![Span::styled(format!("[{tag}] "), st), Span::raw(msg.clone())])
+        }
+    }
+}
+
+fn draw_log(frame: &mut Frame, area: Rect, tab: &mut TabState, core: &dyn CoreView) {
+    if area.height < 2 {
+        return;
+    }
+    let Some((p, k)) = tab.current_key() else {
+        frame.render_widget(Paragraph::new(Line::styled("(no run)", dim())), area);
+        return;
+    };
+    let header = Rect { height: 1, ..area };
+    let body = Rect { y: area.y + 1, height: area.height - 1, ..area };
+    let h = body.height as usize;
+    let mut lines = Vec::new();
+    let mut total = 0usize;
+    let mut scroll = 0usize;
+    let follow = tab.log_scroll;
+    let found = core.record(&tab.id.part(p), &k, &mut |r: &RunRecord| {
+        total = r.build_log.len() + r.log.len();
+        let max = total.saturating_sub(h);
+        scroll = follow.map_or(max, |s| (s as usize).min(max));
+        for i in scroll..(scroll + h).min(total) {
+            lines.push(if i < r.build_log.len() {
+                Line::from(vec![Span::styled("build │ ", dim()), Span::styled(r.build_log[i].clone(), dim())])
+            } else {
+                log_line(&r.log[i - r.build_log.len()])
+            });
+        }
+    });
+    let max = total.saturating_sub(h).min(u16::MAX as usize) as u16;
+    tab.log_max = max;
+    if let Some(s) = tab.log_scroll
+        && s >= max
+    {
+        tab.log_scroll = None;
+    }
+    let state = if tab.log_scroll.is_none() { "following" } else { "scrolled · End = follow" };
+    frame.render_widget(
+        Paragraph::new(Line::styled(
+            format!("log · part {p} · {} · {total} lines · {state}", input_label(&k.input)),
+            dim(),
+        )),
+        header,
+    );
+    if !found {
+        frame.render_widget(Paragraph::new(Line::styled("(no run for this input yet)", dim())), body);
+    } else if total == 0 {
+        frame.render_widget(Paragraph::new(Line::styled("(empty)", dim())), body);
+    } else {
+        frame.render_widget(Paragraph::new(lines), body);
+    }
+}
+
+fn draw_runs(
+    frame: &mut Frame,
+    area: Rect,
+    tab: &mut TabState,
+    hits: &mut Hits,
+    tree: &adv_app::TreeModel,
+    state: Option<&adv_core::state::State>,
+) {
+    let part = tab.part_ref();
+    let (name, _) = solution_label(tree, &part, tab);
+    let sol = tab.solution_for(part.part);
+    let samples = tab.snap.samples.for_part(part.part);
+    tab.runs_cursor = tab.runs_cursor.min(samples.len());
+    let mut lines: Vec<Line<'static>> = vec![
+        Line::from(vec![
+            Span::styled(format!("Part {}", part.part), Style::new().add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" (t: switch) · {name}"), dim()),
+        ]),
+        Line::styled(
+            format!("   {:<8}{:<12}{:<14}{:<14}{:<22}{}", "#", "source", "expected", "answer", "verdict", "time"),
+            dim(),
+        ),
+    ];
+    let run_of = |input: InputKindKey| {
+        sol.as_ref().and_then(|s| tab.snap.runs.get(&(part.part, RunKey { solution: s.clone(), input })))
+    };
+    let cell = |s: &str, w: usize| {
+        let t: String = s.chars().take(w - 1).collect();
+        format!("{t:<w$}")
+    };
+    let row_line = |cursor: bool, label: String, source: &str, expected: String, r: Option<&RunSummary>| {
+        let (answer, verdict, time, vstyle) = match r {
+            Some(r) if r.running => {
+                ("…".to_string(), "running".to_string(), String::new(), Style::new().fg(Color::Yellow))
+            }
+            Some(r) => {
+                let a = r.outcome.as_ref().and_then(|o| o.answer.clone()).unwrap_or_else(|| "-".into());
+                let (sym, st) = badge(r.verdict.as_ref());
+                let v = match (&r.verdict, r.outcome.as_ref().map(|o| &o.status)) {
+                    (Some(v), _) => format!("{sym} {}", verdict_text(v)),
+                    (None, Some(RunStatus::BuildFailed)) => "✗ build failed".into(),
+                    (None, Some(RunStatus::TimedOut)) => "✗ timed out".into(),
+                    (None, Some(RunStatus::Cancelled)) => "cancelled".into(),
+                    (None, Some(RunStatus::SpawnFailed(_))) => "✗ spawn failed".into(),
+                    _ => "-".into(),
+                };
+                let t = r.outcome.as_ref().map(|o| fmt_duration(o.duration)).unwrap_or_default();
+                (a, v, t, st)
+            }
+            None => ("-".into(), "not run".into(), String::new(), dim()),
+        };
+        let marker = if cursor { "▶ " } else { "  " };
+        let mut l = Line::from(vec![
+            Span::styled(marker.to_string(), Style::new().fg(FOCUS_COLOR)),
+            Span::raw(" "),
+            Span::raw(cell(&label, 8)),
+            Span::styled(cell(source, 12), dim()),
+            Span::raw(cell(&expected, 14)),
+            Span::styled(cell(&answer, 14), Style::new().add_modifier(Modifier::BOLD)),
+            Span::styled(cell(&verdict, 22), vstyle),
+            Span::styled(time, dim()),
+        ]);
+        if cursor {
+            l = l.style(Style::new().bg(Color::Rgb(0x30, 0x30, 0x30)));
+        }
+        l
+    };
+    for (i, s) in samples.iter().enumerate() {
+        let source = match s.source {
+            adv_core::samples::SampleSource::Extracted => "extracted",
+            adv_core::samples::SampleSource::User => "user",
+        };
+        let y = area.y + lines.len() as u16;
+        hits.runs_rows.push((Rect { y, height: 1, ..area }, i));
+        lines.push(row_line(
+            tab.runs_cursor == i,
+            format!("{}", i + 1),
+            source,
+            s.expected.clone().unwrap_or_else(|| "?".into()),
+            run_of(InputKindKey::Sample(i)),
+        ));
+    }
+    if samples.is_empty() {
+        lines.push(Line::styled("   (no samples: press a to add one)", dim()));
+    }
+    // Real input row + what is known about it.
+    let expected = state.map(|s| s.expected_real(&part)).unwrap_or_default();
+    let page_answer = tab
+        .snap
+        .description
+        .as_ref()
+        .and_then(|d| d.parts.iter().find(|p| p.part == part.part))
+        .and_then(|p| p.answer.clone());
+    let known = expected.correct.clone().or(page_answer);
+    let y = area.y + lines.len() as u16;
+    hits.runs_rows.push((Rect { y, height: 1, ..area }, samples.len()));
+    lines.push(row_line(
+        tab.runs_cursor == samples.len(),
+        "real".into(),
+        if tab.snap.has_real_input { "fetched" } else { "not fetched" },
+        known.clone().unwrap_or_else(|| "?".into()),
+        run_of(InputKindKey::Real),
+    ));
+    lines.push(Line::from(""));
+    let mut facts = vec![Span::styled("Known: ", Style::new().add_modifier(Modifier::BOLD))];
+    let mut any = false;
+    if let Some(k) = &known {
+        facts.push(Span::styled(format!("accepted {k}  "), Style::new().fg(Color::Green)));
+        any = true;
+    }
+    if !expected.wrong.is_empty() {
+        facts.push(Span::styled(format!("rejected {}  ", expected.wrong.join(", ")), Style::new().fg(Color::Red)));
+        any = true;
+    }
+    if let Some(lo) = expected.lower_exclusive {
+        facts.push(Span::raw(format!("> {lo}  ")));
+        any = true;
+    }
+    if let Some(hi) = expected.upper_exclusive {
+        facts.push(Span::raw(format!("< {hi}  ")));
+        any = true;
+    }
+    if !any {
+        facts.push(Span::styled("nothing submitted yet", dim()));
+    }
+    lines.push(Line::from(facts));
+    lines.push(Line::from(""));
+    lines.push(Line::styled("Enter run · e edit · a add · x remove · R real · S submit", dim()));
+    frame.render_widget(Paragraph::new(lines), area);
+    hits.runs_rows.retain(|(r, _)| r.y < area.bottom());
+}
+
+fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
+    let hints = match (&app.modal, app.focus, app.tab().map(|t| t.view)) {
+        (Some(_), ..) => "Esc close",
+        (None, Focus::Tree, _) => "↑↓ move · ←→ fold · Enter open/run · Tab pane · n new · f fetch · ? help · q quit",
+        (None, Focus::Pane, Some(View::Output)) => {
+            "←→ scrub · space play · End live · r run · R real · S submit · c compact · ? help"
+        }
+        (None, Focus::Pane, Some(View::Runs)) => "↑↓ select · Enter run · e edit · a add · x remove · ? help",
+        (None, Focus::Pane, _) => "↑↓ PgUp/PgDn scroll · Tab view · Esc tree · ? help",
+    };
+    let mut spans = Vec::new();
+    if let Some(s) = &app.status {
+        let st = if s.error {
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new().fg(Color::Cyan)
+        };
+        spans.push(Span::styled(format!(" {} ", s.text), st));
+        spans.push(Span::styled("│ ", dim()));
+    }
+    spans.push(Span::styled(hints, dim()));
+    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+fn centered(area: Rect, w: u16, h: u16) -> Rect {
+    let w = w.min(area.width);
+    let h = h.min(area.height);
+    Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
+}
+
+fn modal_block(title: &str) -> Block<'static> {
+    Block::bordered()
+        .title(format!(" {title} "))
+        .border_style(Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD))
+}
+
+fn field_line(label: &str, value: String, active: bool) -> Line<'static> {
+    let st = if active { Style::new().fg(Color::Black).bg(FOCUS_COLOR) } else { Style::new().fg(Color::White) };
+    let cursor = if active { "▏" } else { "" };
+    Line::from(vec![Span::styled(format!("{label:>10}: "), dim()), Span::styled(format!("{value}{cursor}"), st)])
+}
+
+fn draw_modal(frame: &mut Frame, area: Rect, app: &App) {
+    let Some(modal) = &app.modal else { return };
+    let (title, lines, w, h): (&str, Vec<Line<'static>>, u16, u16) = match modal {
+        Modal::Help => {
+            let lines: Vec<Line> = HELP
+                .iter()
+                .map(|(k, d)| {
+                    if d.is_empty() {
+                        Line::styled(k.to_string(), Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD))
+                    } else {
+                        Line::from(vec![
+                            Span::styled(format!("  {k:<24}"), Style::new().fg(Color::Cyan)),
+                            Span::raw(*d),
+                        ])
+                    }
+                })
+                .collect();
+            let h = lines.len() as u16 + 2;
+            ("Keys", lines, 84, h)
+        }
+        Modal::Confirm { title, lines, .. } => {
+            let mut l: Vec<Line> = lines.iter().map(|s| Line::raw(s.clone())).collect();
+            l.push(Line::from(""));
+            l.push(Line::from(vec![
+                Span::styled(" y ", Style::new().fg(Color::Black).bg(Color::Green)),
+                Span::raw(" yes    "),
+                Span::styled(" n ", Style::new().fg(Color::Black).bg(Color::Red)),
+                Span::raw(" no"),
+            ]));
+            let h = l.len() as u16 + 2;
+            (title.as_str(), l, 64, h)
+        }
+        Modal::Picker { part, items, cursor } => {
+            let mut l = vec![Line::styled(format!("Solution for {} part {}:", part.puzzle, part.part), dim())];
+            for (i, (_, label)) in items.iter().enumerate() {
+                let sel = i == *cursor;
+                l.push(Line::styled(
+                    format!("{} {label}", if sel { "▶" } else { " " }),
+                    if sel { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { Style::new() },
+                ));
+            }
+            l.push(Line::from(""));
+            l.push(Line::styled("↑↓ select · Enter pick (re-runs samples) · Esc cancel", dim()));
+            let h = l.len() as u16 + 2;
+            ("Pick solution", l, 60, h)
+        }
+        Modal::Scaffold(f) => {
+            let template = match f.templates.get(f.template) {
+                Some(t) => format!("◂ {t} ▸  ({}/{})", f.template + 1, f.templates.len()),
+                None => "(none)".into(),
+            };
+            let values = [template, f.name.clone(), f.year.clone(), f.day.clone(), f.parts.clone()];
+            let mut l: Vec<Line> = SCAFFOLD_FIELDS
+                .iter()
+                .zip(values)
+                .enumerate()
+                .map(|(i, (label, v))| field_line(label, v, i == f.field))
+                .collect();
+            l.push(Line::from(""));
+            if let Some(e) = &f.error {
+                l.push(Line::styled(e.clone(), Style::new().fg(Color::Red)));
+            }
+            l.push(Line::styled("Tab/↑↓ field · ←→ template · Enter create · Esc cancel", dim()));
+            let h = l.len() as u16 + 2;
+            ("New solution", l, 64, h)
+        }
+        Modal::Login { instructions, token } => {
+            let mut l: Vec<Line> = instructions.lines().map(|s| Line::raw(s.to_string())).collect();
+            l.push(Line::from(""));
+            l.push(field_line("token", "•".repeat(token.chars().count()), true));
+            l.push(Line::from(""));
+            l.push(Line::styled("Paste the session cookie · Enter log in · Esc cancel", dim()));
+            let h = l.len() as u16 + 4;
+            ("Log in", l, 90, h)
+        }
+        Modal::Sample(f) => {
+            let mut l = vec![Line::styled(
+                format!(
+                    "{} sample for {} part {}",
+                    if f.index.is_some() { "Edit" } else { "New" },
+                    f.part.puzzle,
+                    f.part.part
+                ),
+                dim(),
+            )];
+            l.push(Line::styled("Input:", Style::new().add_modifier(Modifier::BOLD)));
+            let max_rows = (area.height as usize).saturating_sub(12).max(3);
+            let start = f.input.row.saturating_sub(max_rows - 1);
+            for (r, text) in f.input.lines.iter().enumerate().skip(start).take(max_rows) {
+                let mut spans = vec![Span::styled("│ ", dim())];
+                if f.field == 0 && r == f.input.row {
+                    let (a, b): (String, String) =
+                        (text.chars().take(f.input.col).collect(), text.chars().skip(f.input.col).collect());
+                    let mut rest = b.chars();
+                    let at = rest.next().map_or(" ".to_string(), |c| c.to_string());
+                    spans.push(Span::raw(a));
+                    spans.push(Span::styled(at, Style::new().add_modifier(Modifier::REVERSED)));
+                    spans.push(Span::raw(rest.collect::<String>()));
+                } else {
+                    spans.push(Span::raw(text.clone()));
+                }
+                l.push(Line::from(spans));
+            }
+            l.push(Line::from(""));
+            l.push(field_line("expected", f.expected.clone(), f.field == 1));
+            l.push(Line::from(""));
+            l.push(Line::styled("Tab switch field · Ctrl-S save · Enter on expected saves · Esc cancel", dim()));
+            let h = l.len() as u16 + 2;
+            ("Sample", l, 80, h)
+        }
+    };
+    let r = centered(area, w, h);
+    frame.render_widget(Clear, r);
+    let block = modal_block(title);
+    let inner = block.inner(r);
+    frame.render_widget(block, r);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
