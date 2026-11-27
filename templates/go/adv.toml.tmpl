@@ -1,0 +1,19 @@
+name = "{{name}}"
+language = "go"
+
+# `go run .` compiles (with Go's build cache) and runs in one step. No binary is written
+# into the solution dir, so the file watcher never sees build output, and nothing depends on
+# the platform's executable suffix. GOWORK=off makes the replace directives in go.mod
+# authoritative even if a go.work file exists somewhere above this directory.
+[run]
+command = ["go", "run", "."]
+env = { GOWORK = "off" }
+
+[watch]
+include = ["**/*.go", "go.mod"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}
