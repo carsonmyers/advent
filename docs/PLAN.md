@@ -338,7 +338,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 3b gui | in progress | |
 | 3c custom-viz | in progress | started early |
 | 4a python | in progress | |
-| 4b typescript | in progress | |
+| 4b typescript | merged | 92/92 conformance; console capture; ts-demo e2e |
 | 4c webview-login | todo | |
 
 ### Deviations from the plan

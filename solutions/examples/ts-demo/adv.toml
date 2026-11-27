@@ -1,0 +1,13 @@
+# Example solution (TypeScript SDK) used by apps/adv/tests/e2e.rs. Invented puzzle: see main.ts.
+name = "ts-demo"
+language = "typescript"
+description = "TypeScript SDK demo: sum of ints (part 1, with a grid view), sum of line maxima (part 2)"
+
+[run]
+command = ["node", "main.ts"]
+
+[[solves]]
+event = "aoc"
+year = 2015
+day = 1
+parts = [1, 2]
