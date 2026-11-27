@@ -11,16 +11,29 @@ in the library so the headless smoke test can drive it.
 ## UI tour
 - **Top bar:** `adv` with the provider's name, **⟳ Refresh** (`Command::Refresh`), the auth status
   (token found / logged in as … / not logged in), **Login…**, and a theme toggle (persisted).
-- **Left panel, the tree:** sets newest first (`Year 2025  ★ 7`, as `CollapsingHeader`s; expanding one calls
-  `core.select_set`), then puzzles (`★☆ Day 1: Title`, `🔒 Day 9` for locked ones), then parts
-  (`Part 1 ✔`), then solutions (`name (language)` plus a verdict badge).
-  - Clicking a puzzle opens or focuses its tab.
-  - Clicking a solution opens the puzzle and sends `PickSolution`.
-  - Right-clicking a puzzle or part shows **New solution…**, which opens the scaffold dialog.
+- **Left panel, the puzzle list** (built from the shared view-model
+  [`adv_app::days`](../../crates/adv-app/GUIDE.md), one year at a time):
+  - **Year picker** at the top: **◀** (older year), a combo showing `2024 · 11★` whose entries read
+    `2024 · 11★ · 5 with solutions` (from `days::sets`), and **▶** (newer year). The first year shown is
+    `days::default_set(tree, persisted, None)`: the persisted year if it still exists, else the newest
+    year with solutions, else the newest. Changing the year calls `core.select_set` (fetches progress) and
+    is persisted (`adv.year`).
+  - **One row per day** (`days::day_rows`): stars (`★☆`, `🔒` when locked), `Day 1: Title`, a part chip
+    (`part 2`, green once that part is solved), then:
+    - one solution: `name (language)` and its PASS/FAIL badge inline. The row never expands.
+    - no solution: `no solution`.
+    - several solutions: the row is collapsible (open by default) and says `N solutions`. Its body lists
+      them with badges, the selected one highlighted. Clicking one opens the puzzle and sends `PickSolution`.
+  - The row shows the day's *current part*: part 1 until it is solved, then part 2. When the day's tab is
+    open, the row follows the part shown there (`TabState::list_part`), so picking part 1 in the tab's part
+    selector takes the row back to part 1.
+  - Locked days are dimmed and not clickable. Clicking a day opens or focuses its tab. Right-clicking a
+    day shows **Open** and **New solution…** (for the row's part), which opens the scaffold dialog.
 - **Dock:** one tab per `core.open_sessions()` entry. Tabs can be dragged and split. Closing a tab sends `Close`.
   Each tab has:
   - **Header:** the title, a **puzzle page ↗** link (`core.web_url`), **Fetch**, the part selector (✔ =
-    solved), a solution combo (with *New solution…*), the **Description**/**Log** toggles, the
+    solved; the tab follows the day's current part, so it moves on to part 2 once part 1 is solved, until
+    the user picks a part here), a solution combo (with *New solution…*), the **Description**/**Log** toggles, the
     session's `last_error` and the accepted answer.
   - **Description:** a resizable left panel. The `Doc` is rendered with `LayoutJob`s: headings, em (yellow/amber),
     code and code-em on the code background, code blocks in a frame, and links via `hyperlink_to`.
@@ -51,13 +64,13 @@ in the library so the headless smoke test can drive it.
 |---|---|
 | [src/main.rs](src/main.rs) | `main`: `NativeOptions` (title "adv", `persist_window`), and the creation callback that stores the `egui::Context` in a `OnceLock` read by the waker, starts `AppCore::start` with `kinds` = builtin + custom, restores the theme and checks the credential store once |
 | [src/lib.rs](src/lib.rs) | `Action` ([:27](src/lib.rs:27)), `tone_color`, `badge_ui`, `shape_texts` (test helper) |
-| [src/app.rs](src/app.rs) | `AdvApp` ([:54](src/app.rs:54)) with `new`, `with_core`, `show` ([:451](src/app.rs:451)) and the `eframe::App` impl; `CoreStarter`; `AuthStatus`; `egui_registry`/`kind_registry`; the private `Workspace` (`handle_events` [:130](src/app.rs:130), `sync_dock` [:178](src/app.rs:178), `ui` [:203](src/app.rs:203), `apply` [:313](src/app.rs:313)); `Viewer` (the `TabViewer`) |
-| [src/tree.rs](src/tree.rs) | pure `tree_view` ([:57](src/tree.rs:57)) → `SetView/PuzzleView/PartView/SolutionView`, `stars_text`; `tree_ui` ([:113](src/tree.rs:113)) |
-| [src/tab.rs](src/tab.rs) | `TabState` ([:43](src/tab.rs:43)), `SampleEditor`, `tab_ui` ([:145](src/tab.rs:145)), `samples_ui`, `output_ui` ([:393](src/tab.rs:393)), `log_ui`, `tab_title` |
+| [src/app.rs](src/app.rs) | `AdvApp` ([:56](src/app.rs:56)) with `new`, `with_core`, `load_settings`/`save_settings` ([:447](src/app.rs:447)), `year`/`set_year`, `show` ([:530](src/app.rs:530)); `THEME_KEY`, `YEAR_KEY` and the `eframe::App` impl; `CoreStarter`; `AuthStatus`; `egui_registry`/`kind_registry`; the private `Workspace` (`handle_events` [:150](src/app.rs:150), `sync_dock` [:198](src/app.rs:198), `ui` [:223](src/app.rs:223), `apply` [:349](src/app.rs:349); `year`, `fix_year`); `Viewer` (the `TabViewer`) |
+| [src/list.rs](src/list.rs) | pure `year_entries`/`neighbours` → `YearEntry`; `year_picker_ui` ([:50](src/list.rs:50)); pure `list_view` ([:159](src/list.rs:159)) → `RowView` + `RowBody::{None, Single, Many}`, `stars_text`; `list_ui` ([:177](src/list.rs:177)) |
+| [src/tab.rs](src/tab.rs) | `TabState` ([:43](src/tab.rs:43), `list_part`), `SampleEditor`, `tab_ui` ([:154](src/tab.rs:154)), `samples_ui`, `output_ui` ([:404](src/tab.rs:404)), `log_ui`, `tab_title` |
 | [src/doc.rs](src/doc.rs) | `segments` (pure grouping of inlines), `doc_ui` ([:99](src/doc.rs:99)), `em_color` |
 | [src/modals.rs](src/modals.rs) | `SubmitDialog`, `ScaffoldDialog` (`request()` validation), `LoginDialog`, `DialogResult` |
 | [src/toasts.rs](src/toasts.rs) | `Toasts` (`push`, `prune` → time until the next expiry, `ui`) |
-| [src/logic.rs](src/logic.rs) | pure logic: `verdict_badge`/`run_badge`, `submit_state` ([:120](src/logic.rs:120)), `choose_run` ([:176](src/logic.rs:176)), `Playback` ([:219](src/logic.rs:219)), `sync_tabs`, `default_part`, `log_row`, `submit_outcome_text`, `format_duration` |
+| [src/logic.rs](src/logic.rs) | pure logic: `verdict_badge`/`run_badge`, `submit_state` ([:120](src/logic.rs:120)), `choose_run` ([:176](src/logic.rs:176)), `Playback` ([:219](src/logic.rs:219)), `sync_tabs`, `selectable_parts`, `log_row`, `submit_outcome_text`, `format_duration` |
 | [tests/smoke.rs](tests/smoke.rs), [tests/bin/fake.rs](tests/bin/fake.rs) | the headless smoke test and its helper solution binary (`adv-gui-fake-solution`) |
 
 ## Data flow & concurrency model
@@ -66,12 +79,13 @@ in the library so the headless smoke test can drive it.
   fire-and-forget (`core.send`).
 - **Per frame** (`Workspace::ui`):
   1. `drain_events`: `TreeChanged` re-clones the tree (it is not cloned every frame); auth, toast and dialog events are handled.
-  2. Top bar, then the tree panel.
+  2. Top bar, then the list panel. The rows are rebuilt each frame from the cached tree (cheap), so
+     they follow the open tabs' parts.
   3. `sync_dock`: the dock tabs are diffed against `open_sessions()`. Tabs the user just closed are kept out
      (`closing`) until the engine has applied `Close`, so they don't flicker back.
   4. `DockArea::show_inside` → `tab_ui` for each visible tab.
   5. Dialogs.
-  6. The collected `Action`s are applied: send, focus, select_set, or open a dialog.
+  6. The collected `Action`s are applied: send, focus, change the year (`SelectSet` → `select_set`), or open a dialog.
 - **Reading sessions.** `tab_ui` takes a small `Snap` (title, selection, the current part's samples and
   run summaries) under one `with_session`. The description and the log are drawn *inside*
   `with_session`, so nothing large is cloned; the log draws only its visible rows. The scene is drawn inside `with_scene(part, key,
@@ -90,7 +104,7 @@ in the library so the headless smoke test can drive it.
 - **Submit enablement** (`logic::submit_state`): this uses the latest *real* run of the selected solution. Submit is disabled
   while that run is running, has no answer, is Pass (already accepted), is KnownWrong, is Fail (it differs from the accepted
   answer), or the part is already solved. The tooltip shows the reason.
-- **Persistence:** eframe `persistence` stores the window geometry (`persist_window`) and `adv.theme`.
+- **Persistence:** eframe `persistence` stores the window geometry (`persist_window`), `adv.theme` and `adv.year` (`AdvApp::load_settings`/`save_settings`).
   Open tabs are restored by the engine (`state.open_tabs`), not by the GUI.
 
 ## Extension points
@@ -110,27 +124,31 @@ in the library so the headless smoke test can drive it.
 
 ## Testing
 `cargo test -p adv-gui` (about 1 s after the build) and `cargo clippy -p adv-gui --all-targets` (clean).
-- **Unit tests (18):**
+- **Unit tests (21):**
   - badges and durations
   - submit enablement for every verdict, running, no answer and solved
   - submit outcome texts
   - run choice (auto, sample batch, pinned, vanished)
   - playback (follow, scrub, resume, new run, fps accumulation, end stop)
-  - `sync_tabs`, `default_part`, `log_row`
-  - tree rows (newest first, stars, lock, labels, badges)
+  - `sync_tabs`, `selectable_parts`, `log_row`
+  - the list (`list.rs`): year entries and ◀/▶ neighbours; only the chosen year's days are drawn;
+    a row shows part 2 after part 1 is solved and follows a tab override; one solution inline vs. several listed;
+    stars and locked rows
   - doc segment grouping, plus a headless doc render
   - scaffold dialog defaults and validation, the submit and login commands
   - toast expiry, cap and dismiss
   - the sample editor
-- **`tests/smoke.rs` (3):** a real `AppCore::start_with_services` over a temp project, with a fake provider,
+- **`tests/smoke.rs` (4):** a real `AppCore::start_with_services` over a temp project, with a fake provider,
   an in-memory credential store and the `adv-gui-fake-solution` process. It draws frames with
   `Context::run_ui` + `RawInput` (1400×900) and asserts on painted text shapes:
-  - the tree and the "No puzzle open" screen
-  - opening day 1 → description, `Samples (1)`, **PASS**, the scene (`Accumulator`, `acc=6`), the tree
+  - the list (year `2025 · 0★`, `Day 1`, `part 1`, the inline solution, `no solution`, no 2024 days) and the "No puzzle open" screen
+  - opening day 1 → description, `Samples (1)`, **PASS**, the scene (`Accumulator`, `acc=6`), the list
     solution, the log (stdout and stderr), and a real run's answer in the output area
   - the submit modal ("Submit answer?" / "Confirm submit")
   - `AuthRequired` → the login modal opens by itself
   - the no-project screen
+  - the year picker: a persisted `adv.year` is restored (only 2024's days drawn), `set_year` switches
+    and `save_settings` writes it back, and an unknown persisted year falls back to the default
 
   No window is opened and nothing touches the network.
 
@@ -141,8 +159,9 @@ in the library so the headless smoke test can drive it.
 - The auth status at startup only says whether a token is stored; the token is not validated until the engine uses it.
 - The login service id is hardcoded to `aoc` (the only provider).
 - The sample editor is not refreshed if the samples change underneath it while it is open (Cancel and reopen).
-- The tree shows the selection only for open puzzles. Picking a solution for a puzzle that isn't open opens it.
-- Sets are labelled `Year <n>`, using `provider_labels().set`.
+- The list highlights the selected solution only for open puzzles. Picking a solution for a puzzle that isn't open opens it.
+- Long titles are clipped by the panel width (resize it); rows don't wrap.
+- `default_set` is called without `today`, so a new year in December is not preferred over the persisted one.
 
 ## Fonts
 egui's bundled fonts lack many symbols the UI uses (★ ☆ ✔ …). At startup, `install_symbol_fallback`

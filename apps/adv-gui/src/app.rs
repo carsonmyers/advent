@@ -1,16 +1,16 @@
 //! [`AdvApp`]: the eframe application. Owns the [`AppCore`] (once a project is found), the dock,
 //! per-tab state, dialogs and toasts.
 //!
-//! Per frame ([`AdvApp::show`]): drain core events → top bar → tree panel → sync the dock with
+//! Per frame ([`AdvApp::show`]): drain core events → top bar → list panel → sync the dock with
 //! `open_sessions()` → dock area (tabs) → dialogs → toasts → apply the collected [`Action`]s.
 
+use crate::list::{ListCtx, list_ui, list_view, year_entries, year_picker_ui};
 use crate::logic::{self, Tone};
 use crate::modals::{DialogResult, LoginDialog, ScaffoldDialog, SubmitDialog};
 use crate::tab::{TabCtx, TabState, tab_title, tab_ui};
 use crate::toasts::Toasts;
-use crate::tree::{SetView, TreeCtx, tree_ui, tree_view};
 use crate::{Action, tone_color};
-use adv_app::{AppCore, Command, Event, TreeModel};
+use adv_app::{AppCore, Command, Event, TreeModel, days};
 use adv_core::{Project, ProjectConfig, PuzzleId, SolutionId};
 use adv_viz_egui::EguiRegistry;
 use egui::{RichText, Ui};
@@ -50,6 +50,8 @@ impl AuthStatus {
 
 /// Settings persisted through eframe storage.
 pub const THEME_KEY: &str = "adv.theme";
+/// The year shown in the left list (a set number, e.g. `2024`).
+pub const YEAR_KEY: &str = "adv.year";
 
 pub struct AdvApp {
     screen: Screen,
@@ -57,6 +59,8 @@ pub struct AdvApp {
     toasts: Toasts,
     dark: bool,
     theme_dirty: bool,
+    /// The persisted year, used to pick the year when a workspace starts.
+    preferred_year: Option<u32>,
 }
 
 enum Screen {
@@ -71,10 +75,14 @@ struct Workspace {
     tabs: HashMap<PuzzleId, TabState>,
     /// Tabs closed in the dock whose `Close` the engine has not applied yet.
     closing: HashSet<PuzzleId>,
-    expanded: HashSet<u32>,
     focus: Option<PuzzleId>,
     tree: TreeModel,
-    rows: Vec<SetView>,
+    /// The year the list shows ([`days::default_set`] until the user picks one).
+    year: Option<u32>,
+    /// The year the user chose (or the persisted one); kept even if the tree lacks it for now.
+    preferred_year: Option<u32>,
+    /// The year `select_set` was last called for.
+    year_requested: Option<u32>,
     auth: AuthStatus,
     submit: Option<SubmitDialog>,
     scaffold: Option<ScaffoldDialog>,
@@ -96,9 +104,9 @@ pub fn kind_registry() -> adv_viz::KindRegistry {
 }
 
 impl Workspace {
-    fn new(core: AppCore) -> Self {
+    fn new(core: AppCore, preferred_year: Option<u32>) -> Self {
         let tree = core.tree();
-        let rows = tree_view(&tree, &core.provider_labels());
+        let year = days::default_set(&tree, preferred_year, None);
         let mut dock = DockState::new(Vec::new());
         let mut tabs = HashMap::new();
         for id in core.open_sessions() {
@@ -111,10 +119,11 @@ impl Workspace {
             dock,
             tabs,
             closing: HashSet::new(),
-            expanded: HashSet::new(),
             focus: None,
             tree,
-            rows,
+            year,
+            preferred_year,
+            year_requested: None,
             auth: AuthStatus::Unknown,
             submit: None,
             scaffold: None,
@@ -124,7 +133,18 @@ impl Workspace {
 
     fn refresh_tree(&mut self) {
         self.tree = self.core.tree();
-        self.rows = tree_view(&self.tree, &self.core.provider_labels());
+        self.fix_year();
+    }
+
+    /// Keep `year` valid for the current tree, preferring the user's choice.
+    fn fix_year(&mut self) {
+        self.year = days::default_set(&self.tree, self.preferred_year.or(self.year), None);
+    }
+
+    /// Show `year` (user choice or restored setting).
+    fn set_year(&mut self, year: u32) {
+        self.preferred_year = Some(year);
+        self.fix_year();
     }
 
     fn handle_events(&mut self, toasts: &mut Toasts) {
@@ -233,7 +253,13 @@ impl Workspace {
             });
         });
 
-        // ------------------------------------------------------------ tree
+        // ------------------------------------------------------------ list
+        if let Some(year) = self.year
+            && self.year_requested != Some(year)
+        {
+            self.year_requested = Some(year);
+            self.core.select_set(year);
+        }
         let active = self.dock.find_active_focused().map(|(_, t)| t.clone());
         let mut selected: BTreeMap<PuzzleId, BTreeMap<u8, SolutionId>> = BTreeMap::new();
         for id in self.tabs.keys() {
@@ -241,10 +267,20 @@ impl Workspace {
                 selected.insert(id.clone(), m);
             }
         }
-        egui::Panel::left("adv-tree").resizable(true).default_size(300.0).min_size(180.0).show(ui, |ui| {
+        let rows = match self.year {
+            Some(year) => list_view(&self.tree, year, self.core.provider_labels().puzzle, |id| {
+                self.tabs.get(id).and_then(TabState::list_part)
+            }),
+            None => Vec::new(),
+        };
+        egui::Panel::left("adv-tree").resizable(true).default_size(340.0).min_size(200.0).show(ui, |ui| {
+            if let Some(y) = year_picker_ui(ui, &year_entries(&self.tree), self.year) {
+                actions.push(Action::SelectSet(y));
+            }
+            ui.separator();
             egui::ScrollArea::vertical().id_salt("adv-tree-scroll").auto_shrink([false, false]).show(ui, |ui| {
-                let cx = TreeCtx { selected: &selected, active: active.as_ref(), expanded: &mut self.expanded };
-                actions.extend(tree_ui(ui, &self.rows, cx));
+                let cx = ListCtx { selected: &selected, active: active.as_ref() };
+                actions.extend(list_ui(ui, &rows, &cx));
             });
         });
 
@@ -255,7 +291,7 @@ impl Workspace {
                 ui.vertical_centered(|ui| {
                     ui.add_space(40.0);
                     ui.heading("No puzzle open");
-                    ui.label("Click a puzzle in the tree to open it. Right-click for “New solution…”.");
+                    ui.label("Click a day in the list to open it. Right-click for “New solution…”.");
                 });
                 return;
             }
@@ -320,7 +356,15 @@ impl Workspace {
                     self.core.send(c);
                 }
                 Action::Focus(id) => self.focus = Some(id),
-                Action::SelectSet(set) => self.core.select_set(set),
+                Action::SelectSet(set) => {
+                    self.set_year(set);
+                    if let Some(year) = self.year
+                        && self.year_requested != Some(year)
+                    {
+                        self.year_requested = Some(year);
+                        self.core.select_set(year);
+                    }
+                }
                 Action::Scaffold { id, part } => {
                     self.scaffold =
                         Some(ScaffoldDialog::new(self.core.templates(), &id, part, self.core.parts_per_puzzle()));
@@ -379,22 +423,57 @@ impl AdvApp {
     pub fn new(cwd: PathBuf, mut starter: CoreStarter) -> Self {
         let screen = match Project::find(&cwd) {
             Ok(p) => match starter(p) {
-                Ok(core) => Screen::Ready(Box::new(Workspace::new(core))),
+                Ok(core) => Screen::Ready(Box::new(Workspace::new(core, None))),
                 Err(e) => Screen::NoProject { cwd, error: Some(format!("could not start: {e:#}")) },
             },
             Err(_) => Screen::NoProject { cwd, error: None },
         };
-        Self { screen, starter, toasts: Toasts::default(), dark: true, theme_dirty: true }
+        Self { screen, starter, toasts: Toasts::default(), dark: true, theme_dirty: true, preferred_year: None }
     }
 
     /// Wrap an already started engine (tests).
     pub fn with_core(core: AppCore) -> Self {
         Self {
-            screen: Screen::Ready(Box::new(Workspace::new(core))),
+            screen: Screen::Ready(Box::new(Workspace::new(core, None))),
             starter: Box::new(|_| anyhow::bail!("already started")),
             toasts: Toasts::default(),
             dark: true,
             theme_dirty: true,
+            preferred_year: None,
+        }
+    }
+
+    /// Restore the persisted settings (theme, year) from eframe storage.
+    pub fn load_settings(&mut self, storage: &dyn eframe::Storage) {
+        if let Some(theme) = storage.get_string(THEME_KEY) {
+            self.set_dark(theme != "light");
+        }
+        if let Some(year) = storage.get_string(YEAR_KEY).and_then(|y| y.trim().parse().ok()) {
+            self.set_year(year);
+        }
+    }
+
+    /// Write the persisted settings (theme, year) to eframe storage.
+    pub fn save_settings(&self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(THEME_KEY, if self.dark { "dark" } else { "light" }.into());
+        if let Some(year) = self.year() {
+            storage.set_string(YEAR_KEY, year.to_string());
+        }
+    }
+
+    /// The year the left list shows (or, before a project is open, the preferred one).
+    pub fn year(&self) -> Option<u32> {
+        match &self.screen {
+            Screen::Ready(w) => w.year,
+            Screen::NoProject { .. } => self.preferred_year,
+        }
+    }
+
+    /// Show `year` in the left list (as the year picker does); it is persisted on save.
+    pub fn set_year(&mut self, year: u32) {
+        self.preferred_year = Some(year);
+        if let Screen::Ready(w) = &mut self.screen {
+            w.apply(vec![Action::SelectSet(year)]);
         }
     }
 
@@ -486,7 +565,7 @@ impl AdvApp {
         }
         if let Some(p) = start {
             match (self.starter)(p) {
-                Ok(core) => self.screen = Screen::Ready(Box::new(Workspace::new(core))),
+                Ok(core) => self.screen = Screen::Ready(Box::new(Workspace::new(core, self.preferred_year))),
                 Err(e) => {
                     if let Screen::NoProject { error, .. } = &mut self.screen {
                         *error = Some(format!("could not start: {e:#}"));
@@ -504,6 +583,6 @@ impl eframe::App for AdvApp {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        storage.set_string(THEME_KEY, if self.dark { "dark" } else { "light" }.into());
+        self.save_settings(storage);
     }
 }

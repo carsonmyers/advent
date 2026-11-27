@@ -1,7 +1,7 @@
 //! # adv-gui
 //!
 //! The egui desktop front end of adv (eframe 0.37 + egui_dock 0.22). [`AdvApp`] drives an
-//! [`adv_app::AppCore`]: a left tree of sets/puzzles/parts/solutions, a dock with one tab per open
+//! [`adv_app::AppCore`]: a left list (one year, one row per day), a dock with one tab per open
 //! puzzle (description, samples, scene + timeline, log, run/submit), modals for submit, scaffold
 //! and login, and toasts. See `GUIDE.md`.
 //!
@@ -10,11 +10,11 @@
 
 pub mod app;
 pub mod doc;
+pub mod list;
 pub mod logic;
 pub mod modals;
 pub mod tab;
 pub mod toasts;
-pub mod tree;
 
 pub use app::{AdvApp, AuthStatus, CoreStarter};
 
@@ -28,7 +28,7 @@ pub enum Action {
     Send(Command),
     /// Bring this puzzle's tab to the front (once it exists).
     Focus(PuzzleId),
-    /// A set was expanded in the tree: fetch its progress.
+    /// The year picker chose a set: show it, remember it and fetch its progress.
     SelectSet(u32),
     /// Open the scaffold dialog for a puzzle (optionally one part).
     Scaffold {
