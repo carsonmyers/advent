@@ -274,9 +274,7 @@ impl Workspace {
             None => Vec::new(),
         };
         egui::Panel::left("adv-tree").resizable(true).default_size(340.0).min_size(200.0).show(ui, |ui| {
-            if let Some(y) = year_picker_ui(ui, &year_entries(&self.tree), self.year) {
-                actions.push(Action::SelectSet(y));
-            }
+            actions.extend(year_picker_ui(ui, &year_entries(&self.tree, chrono::Utc::now()), self.year));
             ui.separator();
             egui::ScrollArea::vertical().id_salt("adv-tree-scroll").auto_shrink([false, false]).show(ui, |ui| {
                 let cx = ListCtx { selected: &selected, active: active.as_ref() };

@@ -18,6 +18,8 @@ eframe = { workspace = true, features = ["persistence"] }
 egui.workspace = true
 egui_dock.workspace = true
 anyhow.workspace = true
+# Relative "updated … ago" times in the year picker.
+chrono.workspace = true
 
 # Helper child process for the headless smoke test (tests/smoke.rs). Not shipped.
 [[bin]]
@@ -29,5 +31,4 @@ bench = false
 
 [dev-dependencies]
 async-trait.workspace = true
-chrono.workspace = true
 tempfile.workspace = true
