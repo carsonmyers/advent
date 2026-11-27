@@ -441,3 +441,36 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
 - **Wave 1 complete** → tagged `wave-1`.
 - Launched WP 4a (Python SDK) and WP 4b (TypeScript SDK), both told to mirror the merged Rust/Go SDK designs. Told
   WP 2a about the merged Rust demo and the optional year/day change.
+
+# wp/2c — adv-viz-tui action log
+
+## 2026-11-27 · wp/2c
+- I created `wp/2c` from `main` in the original agent worktree and read `docs/WP.md`, the PLAN sections "Visualization" and "Front ends", the protocol `views.rs`, the adv-viz GUIDE and the state accessors, and the contract `crates/adv-viz-tui/src/lib.rs`. I also checked the ratatui 0.30.2, ratatui-core 0.1.2 and ratatui-widgets 0.3.2 sources in the cargo registry for `Buffer::cell_mut`, the public `Cell.fg/bg/modifier`, `Block::bordered().title()/title_style()/inner()`, `Canvas`, `Chart`, `Dataset` and `Sparkline`.
+- **Interruption:** a rate limit interrupted the session before any file had been written, and the original worktree was removed. I re-created the worktree at `.claude/worktrees/wp-2c` on the existing `wp/2c` branch and fast-forwarded it to `main`, whose new commits change docs only.
+- **Coordinator addition:** the shared style table must match WP 2d (egui) exactly. Named styles map to fixed hex values, `#rrggbb` is parsed, and any other name uses `FNV-1a32 % 12` into a 12-color list. Everything returns `Color::Rgb`. This is implemented in `src/style.rs`, exposed as `NAMED_STYLES`/`HASH_PALETTE`/`fnv1a32`, documented in GUIDE.md as the shared style table, and tested against FNV vectors.
+- **Implemented:**
+  - `TuiRegistry::builtin` registers renderers for all 9 kinds, one module each under `src/kinds/`.
+  - `render_view` draws a bordered block titled `title|id · kind`, with a focus color.
+  - `render_scene` does a recursive weighted split and shows the values/progress bar on the top line, with placeholders for unknown ids and a depth guard.
+  - Also added: `render_fallback` (pretty JSON with scrolling), `style_color`, the helper widgets `TimelineBar` and `ValuesBar`, the public `util` drawing helpers, and `split_area`.
+- **Decisions:**
+  - *Grid compact mode* is used automatically when the grid does not fit 1:1 and every symbol in the symbol table other than blank has a palette entry. A pigeonhole check keeps this O(palette). `ctx.compact` overrides the choice. Grid scroll is counted in grid cells. When the grid does not fit, a status line on the bottom row shows the position.
+  - *Highlights* are drawn as a background with a black or white contrast foreground. The palette sets the foreground.
+  - *Split weights* are ratios. A missing or invalid weight counts as the mean of the valid ones. Space is distributed by largest remainder, so the children tile the area exactly.
+  - *The values bar* goes on the top line of the scene area, which leaves the bottom free for the app's TimelineBar.
+  - *Code auto-scroll* needs to know whether the user has scrolled. `TuiCtx` cannot express that, so I added `TuiCtx::auto_scroll: Option<(u16,u16)>`: following continues while `scroll` still equals the value the renderer last set.
+  - *Renderers* clamp `ctx.scroll` and write it back.
+  - *Dependency:* I added `unicode-width = "0.2"` crate-locally for display widths. It is already in the lock through ratatui, so no new download is needed.
+- **Commands:**
+  - `cargo build -p adv-viz-tui`: OK after one unused-`mut` warning was fixed.
+  - `cargo test -p adv-viz-tui`: the first run had 6 failures. All of them were wrong test expectations or too-narrow test areas, except a real wrap bug: an overflowing space broke the line at the previous space. That bug is fixed, and the final run is 18 passed with 1 ignored.
+  - `cargo test -p adv-viz-tui --release --test render -- --ignored --nocapture`: for a 1000×1000 grid in a 200×60 viewport with 1000 highlights, a frame took 0.16 ms in 1:1 mode and 0.22 ms in compact mode.
+  - `cargo clippy -p adv-viz-tui --all-targets`: two test-only lints were fixed, and it is now clean.
+  - `cargo fmt -p adv-viz-tui`.
+- **Deviations (additive only):** `TuiCtx` gained the public fields `auto_scroll` and `compact`. Construction with `..Default::default()` still works. No existing signature changed.
+- **Requests for integration:**
+  - `Cargo.lock` gains the `unicode-width` entry for `adv-viz-tui`. I did not commit it, per the rules, so please regenerate it at merge.
+  - `adv-tui` should persist a `TuiCtx` per view id and render `TimelineBar` under the scene. To resume pc-following, for example on a key press, it should set `ctx.auto_scroll = None`.
+
+## 2026-11-27 · main
+- Merged `wp/2c` (adv-viz-tui): 18 tests pass (+1 ignored perf: 1000×1000 grid viewport ~0.2 ms/frame), workspace clippy clean. Regenerated Cargo.lock for unicode-width. Additive contract change: TuiCtx gained `auto_scroll` and `compact`. Notes for 3a: keep one TuiCtx per view id and draw TimelineBar under the scene.

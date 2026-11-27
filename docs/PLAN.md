@@ -332,7 +332,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 1g go-sdk | merged | 92/92 conformance; `go run .` template |
 | 2a cli | in progress | |
 | 2b app-core | in progress | |
-| 2c viz-tui | in progress | started early (needs only adv-viz) |
+| 2c viz-tui | merged | 18 tests; half-block compact grid; shared style table |
 | 2d viz-egui | in progress | started early (needs only adv-viz) |
 | 3a tui | todo | |
 | 3b gui | todo | |

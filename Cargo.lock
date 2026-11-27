@@ -323,6 +323,7 @@ dependencies = [
  "adv-viz",
  "ratatui",
  "serde_json",
+ "unicode-width",
 ]
 
 [[package]]
