@@ -44,6 +44,9 @@ pub struct TabState {
     pub id: PuzzleId,
     pub part: u8,
     part_initialized: bool,
+    /// The user picked `part` in the part selector; until then the tab follows the puzzle's
+    /// current part ([`adv_app::days::current_part`]), e.g. moving on to part 2 once part 1 is solved.
+    part_picked: bool,
     pub show_desc: bool,
     pub show_log: bool,
     /// The run shown in the output area.
@@ -62,6 +65,7 @@ impl TabState {
             id,
             part: 1,
             part_initialized: false,
+            part_picked: false,
             show_desc: true,
             show_log: true,
             run_sel: None,
@@ -70,6 +74,11 @@ impl TabState {
             ctxs: BTreeMap::new(),
             editor: None,
         }
+    }
+
+    /// The part this tab shows, once it has chosen one: the left list's row follows it.
+    pub fn list_part(&self) -> Option<u8> {
+        self.part_initialized.then_some(self.part)
     }
 
     fn set_part(&mut self, part: u8) {
@@ -151,9 +160,10 @@ pub fn tab_ui(ui: &mut Ui, tab: &mut TabState, cx: &mut TabCtx<'_>) {
     };
     let tree_p = find_puzzle(cx.tree, &id);
     let solved = |p: u8| tree_p.and_then(|t| t.parts.iter().find(|x| x.part.part == p)).is_some_and(|x| x.solved);
-    if !tab.part_initialized && snap.has_description {
+    // Follow the puzzle's current part (first unsolved, else the last) until the user picks one.
+    if !tab.part_picked && (tree_p.is_some() || snap.has_description) {
         tab.part_initialized = true;
-        let p = logic::default_part(snap.visible_parts, |p| snap.selected.contains_key(&p), solved);
+        let p = tree_p.map(adv_app::days::current_part).unwrap_or(1);
         if p != tab.part {
             tab.set_part(p);
             snap = core.with_session(&id, |s| summarize(s, tab.part)).unwrap_or(snap);
@@ -185,6 +195,7 @@ pub fn tab_ui(ui: &mut Ui, tab: &mut TabState, cx: &mut TabCtx<'_>) {
             for p in logic::selectable_parts(snap.visible_parts.max(tab.part), core.parts_per_puzzle()) {
                 let label = if solved(p) { format!("{p} ✔") } else { p.to_string() };
                 if ui.selectable_label(tab.part == p, label).clicked() {
+                    tab.part_picked = true;
                     tab.set_part(p);
                 }
             }

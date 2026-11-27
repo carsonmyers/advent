@@ -315,12 +315,6 @@ pub fn selectable_parts(visible: u8, max: u8) -> Vec<u8> {
     (1..=visible.clamp(1, max.max(1))).collect()
 }
 
-/// The part a newly opened tab shows, mirroring the engine's eager run: the highest visible part
-/// that has a selected solution and is not solved, else part 1.
-pub fn default_part(visible: u8, has_selection: impl Fn(u8) -> bool, solved: impl Fn(u8) -> bool) -> u8 {
-    (1..=visible.max(1)).rev().find(|&p| has_selection(p) && !solved(p)).unwrap_or(1)
-}
-
 // ------------------------------------------------------------------ log
 
 /// How a log row is drawn.
@@ -538,10 +532,6 @@ mod tests {
         assert_eq!(selectable_parts(0, 2), vec![1]);
         assert_eq!(selectable_parts(2, 2), vec![1, 2]);
         assert_eq!(selectable_parts(5, 2), vec![1, 2]);
-        assert_eq!(default_part(2, |_| true, |p| p == 1), 2);
-        assert_eq!(default_part(2, |p| p == 1, |_| false), 1);
-        assert_eq!(default_part(2, |_| true, |_| true), 1);
-        assert_eq!(default_part(0, |_| false, |_| false), 1);
     }
 
     #[test]

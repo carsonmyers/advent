@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_adv-gui-fake-solution");
 const YEAR: u32 = 2025;
+const OLD_YEAR: u32 = 2024;
 const SOL: &str = "solutions/2025/day01/fake";
+const OLD_SOL: &str = "solutions/2024/day02/old";
 
 #[derive(Default)]
 struct MemStore {
@@ -73,7 +75,7 @@ impl Provider for FakeProvider {
         12
     }
     fn sets(&self, _now: DateTime<Utc>) -> Vec<u32> {
-        vec![YEAR]
+        vec![YEAR, OLD_YEAR]
     }
     fn unlock_time(&self, id: &PuzzleId) -> DateTime<Utc> {
         let s = if id.puzzle <= 3 { "2000-01-01T00:00:00Z" } else { "2100-01-01T00:00:00Z" };
@@ -157,6 +159,13 @@ fn project(tmp: &Path) -> Project {
              [[solves]]\nyear = {YEAR}\nday = 1\nparts = [1, 2]\n"
         ),
     );
+    write(
+        &project.root.join(OLD_SOL).join("adv.toml"),
+        &format!(
+            "name = \"old\"\nlanguage = \"rust\"\n[run]\ncommand = ['{fake}']\n\
+             [[solves]]\nyear = {OLD_YEAR}\nday = 2\nparts = [1]\n"
+        ),
+    );
     project
 }
 
@@ -201,16 +210,20 @@ fn opens_puzzle_runs_samples_and_shows_pass() {
     let mut app = AdvApp::with_core(core);
     let ctx = Context::default();
 
-    // The tree shows the set, the puzzles and the solution.
-    let texts = frames_until(&ctx, &mut app, 10, |t| has(t, "Year 2025"));
+    // The list shows the newest year with solutions, one row per day, the solution inline.
+    let texts = frames_until(&ctx, &mut app, 10, |t| has(t, "2025 · 0★") && has(t, "fake (rust)"));
     assert!(has(&texts, "No puzzle open"), "{texts:?}");
+    assert!(has(&texts, "Day 1") && has(&texts, "part 1") && has(&texts, "no solution"), "{texts:?}");
+    assert!(!has(&texts, "old (rust)"), "other years' days must not appear: {texts:?}");
+    assert!(!has(&texts, "Part 1"), "no per-part rows: {texts:?}");
+    assert_eq!(app.year(), Some(YEAR));
 
     app.open(PuzzleId::aoc(YEAR, 1));
     // The tab opens, the description loads, the samples run eagerly and pass.
     let texts = frames_until(&ctx, &mut app, 30, |t| has(t, "PASS") && has(t, "Gui Test") && has(t, "acc=6"));
     assert!(has(&texts, "Samples (1)"), "{texts:?}");
     assert!(has(&texts, "Accumulator"), "scene view title missing: {texts:?}");
-    assert!(has(&texts, "fake (rust)"), "tree solution missing: {texts:?}");
+    assert!(has(&texts, "fake (rust)"), "list solution missing: {texts:?}");
     // The log shows run output.
     let texts = frames_until(&ctx, &mut app, 5, |t| has(t, "plain output line"));
     assert!(has(&texts, "stderr fake stderr line"), "{texts:?}");
@@ -257,4 +270,54 @@ fn no_project_screen() {
     let texts = frame(&ctx, &mut app);
     assert!(has(&texts, "No adv project here"), "{texts:?}");
     assert!(has(&texts, "Initialize project here"), "{texts:?}");
+}
+
+/// eframe storage in memory.
+#[derive(Default)]
+struct MemStorage(BTreeMap<String, String>);
+
+impl eframe::Storage for MemStorage {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.0.get(key).cloned()
+    }
+    fn set_string(&mut self, key: &str, value: String) {
+        self.0.insert(key.to_string(), value);
+    }
+    fn remove_string(&mut self, key: &str) {
+        self.0.remove(key);
+    }
+    fn flush(&mut self) {}
+}
+
+#[test]
+fn year_picker_restores_and_persists_the_year() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = project(tmp.path());
+    let core = start(&project, true);
+    let mut app = AdvApp::with_core(core);
+    let ctx = Context::default();
+
+    // The persisted year is restored: only its days appear.
+    let mut storage = MemStorage::default();
+    storage.0.insert(adv_gui::app::YEAR_KEY.into(), OLD_YEAR.to_string());
+    app.load_settings(&storage);
+    assert_eq!(app.year(), Some(OLD_YEAR));
+    let texts = frames_until(&ctx, &mut app, 10, |t| has(t, "2024 · 0★") && has(t, "old (rust)"));
+    assert!(!has(&texts, "fake (rust)"), "{texts:?}");
+    assert!(has(&texts, "◀") && has(&texts, "▶"), "{texts:?}");
+
+    // Switching years (as ▶ and the combo do) shows the other year and is saved.
+    app.set_year(YEAR);
+    let texts = frames_until(&ctx, &mut app, 10, |t| has(t, "2025 · 0★") && has(t, "fake (rust)"));
+    assert!(!has(&texts, "old (rust)"), "{texts:?}");
+    app.save_settings(&mut storage);
+    assert_eq!(storage.0.get(adv_gui::app::YEAR_KEY).map(String::as_str), Some("2025"));
+    assert_eq!(storage.0.get(adv_gui::app::THEME_KEY).map(String::as_str), Some("dark"));
+
+    // A persisted year that no longer exists falls back to the default.
+    let core = start(&project, true);
+    let mut app = AdvApp::with_core(core);
+    storage.0.insert(adv_gui::app::YEAR_KEY.into(), "1999".into());
+    app.load_settings(&storage);
+    assert_eq!(app.year(), Some(YEAR));
 }

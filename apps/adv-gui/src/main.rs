@@ -2,7 +2,7 @@
 
 use adv_app::{AppCore, AppOptions};
 use adv_auth::CredentialStore;
-use adv_gui::app::{THEME_KEY, kind_registry};
+use adv_gui::app::kind_registry;
 use adv_gui::{AdvApp, AuthStatus};
 use std::sync::{Arc, OnceLock};
 
@@ -31,8 +31,8 @@ fn main() -> anyhow::Result<()> {
                 AppCore::start(project, AppOptions { waker: Some(waker), kinds: Some(kind_registry()), offline: false })
             });
             let mut app = AdvApp::new(cwd, starter);
-            if let Some(theme) = cc.storage.and_then(|s| s.get_string(THEME_KEY)) {
-                app.set_dark(theme != "light");
+            if let Some(storage) = cc.storage {
+                app.load_settings(storage);
             }
             // One quick look at the credential store (env / file / keyring) at startup.
             let status = match adv_auth::DefaultStore::default().load(adv_core::EventId::AOC) {
