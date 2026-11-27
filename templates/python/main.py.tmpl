@@ -1,0 +1,44 @@
+"""{{name}}: {{event}} {{year}} day {{day}}.
+
+Run by the companion, or by hand: python main.py --part 1 < input.txt
+"""
+
+import os
+import sys
+
+try:
+    import adv  # noqa: F401  (on PYTHONPATH when run by adv)
+except ImportError:  # manual run: use the SDK of the repo this solution lives in
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "{{sdk_rel}}", "sdk", "python"))
+
+from adv import run
+from adv.kit import *  # noqa: F401,F403  (Grid, Point, Dir, bfs, dijkstra, memoize, ...)
+
+# from user import *  # your own helpers in lib/python/user
+
+# The companion sniffed this input as: `{{parse_hint}}`. Matching kit calls (inp is an Input:
+# a str with the kit's input functions as methods; see sdk/spec/KIT.md):
+#   lines        lines = inp.lines()                    # [str]
+#   grid         g = inp.grid()                         # Grid[str]; g.show(ctx, "map") to visualize
+#   digit_grid   g = inp.digit_grid()                   # Grid[int]
+#   int_rows     rows = inp.int_rows()                  # [[int]]
+#   ints         nums = inp.ints()                      # [int], signs handled
+#   sections     secs = inp.sections()                  # [str], blank-line separated
+#   parse_lines  recs = inp.parse_lines("{:w} {:d}")    # [list | dict | None]
+#
+# Visualize (sent at verbosity >= 2, free otherwise): ctx.log(...), ctx.value(name, v),
+# ctx.frame("label"), g.show(ctx, "map"), bfs(start, nbrs, goal, viz=(ctx, "map")).
+
+
+def part1(inp, ctx):
+    lines = inp.lines()
+    ctx.log(f"{len(lines)} lines")
+    return len(lines)
+
+
+def part2(inp, ctx):
+    raise NotImplementedError
+
+
+if __name__ == "__main__":
+    run(part1, part2)
