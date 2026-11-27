@@ -323,13 +323,13 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | WP | status | notes |
 |---|---|---|
 | 0 skeleton/contracts | merged (`wave-0`) | protocol complete; contracts in place; kit spec + 92 conformance cases |
-| 1a core | todo | |
+| 1a core | merged | 44 tests; process-tree kill via job objects; last-used runs directly |
 | 1b watch | merged | 20 tests; lenient canonicalization; missing roots watched via parent |
 | 1c auth | merged | 23 tests; keyring 4.2 default features; BaseDirs config dir |
 | 1d provider | merged | 34 tests; process-wide throttle; invented-HTML fixtures |
 | 1e viz | merged | 28 tests; interned u32 grid cells; segment keyframes |
 | 1f rust-sdk | todo | |
-| 1g go-sdk | todo | |
+| 1g go-sdk | merged | 92/92 conformance; `go run .` template |
 | 2a cli | todo | |
 | 2b app-core | todo | |
 | 2c viz-tui | in progress | started early (needs only adv-viz) |

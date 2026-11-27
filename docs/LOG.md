@@ -213,3 +213,164 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
   the same fixed style-color table (named styles + 12-color FNV-hashed list) so the TUI and GUI look consistent.
 - The API usage limit interrupted WP 1a, 1f, 1g, 2c and 2d mid-task. After the reset they were resumed in place
   (their worktree state was kept) with instructions to continue from where they stopped.
+
+# WP 1a (core) — action log
+
+## 2026-11-27 · wp/1a
+- `git switch -c wp/1a` from `wave-0`. Read `docs/WP.md`, `docs/PLAN.md`, `crates/adv-protocol/GUIDE.md`, all
+  `adv-core` stubs and process-wrap 11's tokio API (job object, process group, kill-on-drop, creation flags).
+- Implemented every `todo!()` in `crates/adv-core/src/*`:
+  - **manifest:** `load`, `parse`, `validate`, `parts`, `expand`, `expand_with`, `path_to_slash`.
+  - **config:** `find`, `open`, `init`, `save_config`, `config_path`, `templates_dir`.
+  - **registry:** `discover`, `from_manifests`, `owner_of`.
+  - **run:** `Runner::start`, `run_to_end`, `resolve_program`.
+  - **verdict:** `judge`.
+  - **state:** `load`, `save`, `record_submission`, `expected_real`, `set_last_solution`, `last_solution_for`.
+  - **cursor:** `resolve`, `next_part`.
+  - **samples:** `merged`, `load`, `save`.
+  - **scaffold:** `list_templates`, `destination`, `variables`, `scaffold`, `render`.
+  - **shape:** `sniff`, `describe`, `hint`.
+  - Added a private `util` module (atomic write, lexical path helpers).
+- Added `tests/bin/fake_solution.rs` as a `[[bin]]` (`test = false`, `doc = false`) and `tests/runner.rs` with 12
+  integration tests that spawn it.
+- Decisions:
+  - **Runner, main-process exit.** The supervisor waits on the *main* process (`inner_mut().wait()`), not on the
+    whole job or group. When it exits, the remaining tree is killed and the output drained within a 2 s grace
+    period. Why: process-wrap's `JobObjectChild::wait` waits for the job to be empty, so a stray grandchild would
+    otherwise keep a run alive forever, and Unix and Windows would behave differently.
+  - **Runner, process wrappers.** Windows: `CreationFlags(CREATE_NO_WINDOW)` + `JobObject` + `KillOnDrop`, which
+    gives a hidden console (no flashing windows in the GUI, no writes to the TUI console) and kill-on-job-close.
+    Unix: `ProcessGroup::leader()` + `KillOnDrop`. A `Drop` guard on the child also calls `start_kill`, so an
+    aborted run task can't leak a tree.
+  - **Runner, cancellation.** Cancellation fires on `cancel()`, on a dropped `RunHandle` (the oneshot sender is
+    dropped), or on a dropped event receiver (`tx.closed()`).
+  - **Runner, expansion.** `${...}` expansion applies to command arguments as well as env values. Templates need
+    `${ADV_ROOT}/.adv/target/...` in commands (see WP.md). `ADV_ROOT` and `ADV_SOLUTION_DIR` are also exported as
+    env vars.
+  - **Runner, command resolution.** `command[0]` is resolved with my own PATH/PATHEXT search. On Windows, an
+    extensionless file is skipped unless its extension is in PATHEXT, so `npx` finds `npx.cmd` and not npm's sh
+    script. std then runs `.cmd`/`.bat` via `cmd.exe` with proper escaping. The manifest env's `PATH` takes
+    precedence over the process PATH.
+  - **Runner, limits.** After `Truncated`, events are dropped but stdout is still parsed for the answer. Overlong
+    lines are never buffered beyond `max_line_bytes`.
+  - **Manifest.** The AoC calendar rules (year ≥ 2015, day ≤ 25, parts 1..=2) apply only to `event = "aoc"`. Every
+    event needs day ≥ 1 and non-empty 1-based parts. An empty `[build].command` is invalid.
+  - **Registry.** A name clash drops the whole later solution, not just the clashing part. Candidates are sorted by
+    name, then id.
+  - **Cursor.** Rule 2 advances repeatedly while parts are solved, and keeps the last part at the end of a set. The
+    rule-3 "highest part with a solution" is capped at the first unsolved part. An unmatched explicit solution
+    name gives `Choose` (never a silent substitute). `Choose::preselect` falls back to the last-used solution of
+    another part of the same puzzle. Rule 4 per the doc comment: the last-used solution runs directly, whereas
+    PLAN.md says "prompt with it preselected". See the report.
+  - **Samples.** The part-2 fallback is implemented as: a part-2 sample with a blank input borrows part 1's input
+    at the same index and keeps its own `expected`. With no part-2 samples at all, part 1's inputs are reused with
+    `expected = None`.
+  - **Scaffold.** Only template dirs containing `adv.toml.tmpl` are listed. `target/`, `node_modules/`, `.git/` and
+    `__pycache__/` are never copied. `.tmpl` file *names* are rendered too. `{event}` is accepted in
+    `scaffold_pattern`. Template names containing path separators are rejected.
+  - **Project.** `init` also writes `.adv/.gitignore` (`*`, `!.gitignore`, `!config.toml`), because user projects
+    may lack the repo-level ignore and the cache must not be committed.
+  - **Shape.** Fixed-width records such as `47|53` are classified as `Pattern`, not as a char grid. Number rows
+    with one row, or one number per row, hint `ints`. Everything is a linear scan with no regexes.
+- Commands and outcomes:
+  - The first `cargo test -p adv-core --lib` run had 1 failure: a test-fixture bug (a TOML key placed after
+    `[run]`). Fixed.
+  - The second run had 1 failure: a line-splitter test limit was smaller than its own last line. Fixed.
+  - `cargo test -p adv-core`: 32 unit + 12 integration tests pass. The runner suite was run 9× in total, all
+    green, 1.7–1.9 s per run, with one outlier at 7.7 s (likely an AV scan of the freshly built helper).
+  - Checked with `Get-Process fake_solution` after the runs: 0 leaked helper processes.
+  - `cargo clippy -p adv-core --all-targets`: the first run gave 8 warnings (test-style `field_reassign_with_default`,
+    `zombie_processes` in the helper, `single_match`, `while_let_loop`). All fixed, and it is now clean.
+  - `cargo fmt -p adv-core` with default settings would also reflow the untouched wave-0 files. I ran it with
+    `max_width=120, use_small_heuristics=Max` (closest to the wave-0 style) and restored the untouched `doc.rs`,
+    `ids.rs` and `provider.rs` with `git checkout`.
+- No new dependencies. `Cargo.lock` is unchanged.
+- Requests for integration: see the final report (consider a `rustfmt.toml`; decide the rule-4 last-used semantics).
+
+# WP 1g · go-sdk — log
+
+## 2026-11-27 · wp/1g
+
+### Created
+- `sdk/go/go.mod`: module `adv.local/sdk`, go 1.22, no dependencies.
+- `sdk/go/adv/`: the protocol layer.
+  - `run.go`: `Run`, `RunWith` and `Input`.
+  - `invocation.go`: a port of `invocation.rs`.
+  - `ctx.go`: `Ctx`, gating, buffering, the view registry, the v2 decorations tracker and layout.
+  - `views.go`: handles for all 9 built-in kinds plus custom, each with a shadow state.
+  - `adv_test.go`: unit tests.
+- `sdk/go/kit/`: the whole KIT.md API.
+  - `input.go` and `parse.go`.
+  - `grid.go`: `Grid[T]` and its instrumentation.
+  - `geom.go`, `collections.go`, `search.go`, `math.go`.
+  - `viz.go`: search visualization.
+  - `emitter.go`: the `Emitter` interface and `Obj`.
+  - `conformance_test.go`: the runner.
+  - `kit_test.go`: unit tests.
+- `sdk/go/examples/demo/main.go`: the e2e demo. Part 1 sums the ints, part 2 sums the per-line maxima, and part 1 also shows a grid over one frame per line.
+- `sdk/go/GUIDE.md`.
+- `templates/go/{adv.toml.tmpl, go.mod.tmpl, main.go.tmpl}`.
+- `lib/go/{go.mod, user.go, user_test.go}`: module `adv.local/user`, package `user`, with an example helper `Sum`.
+
+### Decisions
+- **Dependency direction: `adv` imports `kit`.**
+  - Kit defines `kit.Emitter` (`Verbosity`, `Frame`, `DeclareView`, `PatchView`), and `*adv.Ctx` satisfies it.
+  - Kit also owns `kit.Obj`, an ordered JSON object written as alternating key/value pairs. Both packages use it to encode ops in the same key order as serde, and it avoids vet's unkeyed-field warnings.
+- **Verbosity 2 shadow state.**
+  - Built-in handles keep a copy of their snapshot data. Kit structures act as their own shadow through a snapshot func.
+  - Data ops mark the view dirty, and `Frame` re-sends the snapshot.
+  - Sticky decoration ops (highlight, clear_highlight, marker, pointer, annotate) are tracked generically and re-sent as one coalesced patch after each frame snapshot. A snapshot clears highlights, so without this search visualizations would be invisible at verbosity 2.
+  - At verbosity 3 no shadow is kept. Below verbosity 2, handles are inert.
+- **Frames are sent only at verbosity ≥ 2**, so hot loops at verbosity 1 (the default for real input) do not spam output.
+- **Plain format** caps the effective verbosity at 1. Logs and values go to stderr, and stdout carries only the answer.
+- **Stdout buffering:** a 64 KiB `bufio.Writer`, flushed at least every 50 ms, at each frame and on exit. `Progress` is throttled to one message per 50 ms, but the last one is always delivered.
+- **Errors:** a panic, a returned `error`, a `nil` result or a missing part sends an `error` message and exits 1. Bad arguments exit 2. A panic's stack goes to stderr.
+- **Grid cells:** the char grid is `Grid[rune]` (idiomatic, and comparable with `'#'`), and the digit grid is `Grid[int]`. `Grid[T comparable]` is needed because `Find`/`Count` need `==`, and methods cannot add constraints.
+- **`ParseLines`** returns `[]*Parsed`, with nil where a line does not match. `Parse` returns `(Parsed, bool)` as KIT.md specifies.
+- **`CRT`** uses `math/big` internally, panics if the result overflows `int`, and has `CRTBig` as an escape hatch.
+- **Template run command: `go run .`**, with `GOWORK=off` in the environment.
+  - It is the simplest robust option on Windows: there is no `.exe` suffix to handle.
+  - No binary lands in the solution directory, so the watcher never sees build output.
+  - There are no binary-name collisions between solutions with the same name on different days.
+  - Go's build cache keeps reruns fast.
+
+### Commands
+- `go vet ./...`, `gofmt -l .`: clean in `sdk/go` and `lib/go`.
+- `go test -count=1 ./...` in `sdk/go`: ok. Conformance: **92 passed, 0 failed**.
+- `ADV_SPEC_DIR=<tmp with a bogus adapter and a wrong expectation> go test ./kit/`: FAIL as intended, reporting the unknown adapter and the mismatch.
+- `cargo xtask sdk-test go`: `[ ok ] go`.
+- Rendered the templates by hand (Python substitution, `sdk_rel=../../..`) into `solutions/_tmp_check/tmp_check`:
+  - `go vet .`: ok.
+  - Plain mode printed `3`.
+  - ndjson at verbosity 2 with CRLF input printed hello, log and answer `2`.
+  - With `ADV_*` env only, part 2 printed answer `0`.
+  - After uncommenting the kit and user imports, `user.Sum(...) + kit.GCD(4,6)` printed `8`, which confirms both replace directives resolve.
+  - The directory was then deleted and not committed.
+- `go run ./examples/demo` in plain mode and in ndjson mode at verbosity 2 produced the expected output.
+- Earlier attempts to run compound shell commands were refused by the worktree guard. They were split into separate commands.
+
+### Deviations
+- None from the contracts.
+- `--year`/`--day` are required, exactly as in `invocation.rs`, so a manual run needs them (or `ADV_YEAR`/`ADV_DAY`).
+
+### Requests for integration
+- WP 1a (scaffold/manifest): confirm that `[run].env` and `[watch].include` in `templates/go/adv.toml.tmpl` match the final manifest schema.
+- adv-viz: the renderer's semantics are assumed in three places:
+  - A snapshot clears highlights, markers and pointers.
+  - When styles overlap, the later style is drawn on top.
+  - A `resize` without `fill` uses the renderer's default fill.
+- Optional: consider making `--year`/`--day` optional in the protocol, to make manual runs friendlier. All SDKs would need to agree.
+
+## 2026-11-27 · main
+- Merged `wp/1a` (adv-core): 32 unit + 12 runner integration tests pass, workspace builds, clippy clean.
+- Merged `wp/1g` (Go SDK + kit): all 92 conformance cases pass via `cargo xtask sdk-test go`; go vet clean.
+- Decision (1a request): the last-used solution **runs directly** (cursor rule 4), matching the user's requirement
+  "remember which application was last used so the user doesn't have to always select". Preselect is only used
+  when prompting is otherwise needed.
+- Decision (1a request): added `rustfmt.toml` (`max_width = 120`, `use_small_heuristics = "Max"`). The whole-repo
+  `cargo fmt` is deferred to the end so parallel WPs don't collide.
+- Noted (1g): the SDK assumes snapshots clear sticky highlights and that the later style draws on top; this is
+  consistent with adv-viz (1e). Making `--year/--day` optional for manual runs is left as a possible future change
+  to the protocol.
+- Open (1b/1a): watcher owner lookup is case-insensitive on Windows while `Registry::owner_of` is lexical. Fine
+  for now because both receive canonicalized paths from the same sources; revisit if mismatches show up.
