@@ -336,7 +336,7 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 2d viz-egui | merged | 16 tests; texture path for huge grids |
 | 3a tui | in progress | |
 | 3b gui | in progress | |
-| 3c custom-viz | in progress | started early |
+| 3c custom-viz | merged | asm kind; vm-toggle example; 22 tests |
 | 4a python | merged | 92/92 conformance; 37 unit tests; py-demo e2e |
 | 4b typescript | merged | 92/92 conformance; console capture; ts-demo e2e |
 | 4c webview-login | in progress | |

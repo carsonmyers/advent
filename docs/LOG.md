@@ -790,3 +790,50 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
 
 ## 2026-11-27 · main
 - Merged `wp/4a` (Python SDK): 92/92 conformance, 37 unit tests. `cargo xtask sdk-test` now runs **all four SDKs green**. Accepted the custom pure-Python memoize, which avoids native stack overflow on Windows. Added `solutions/examples/py-demo` and the `check_py_sdk_demo` e2e test, which passes. Launching WP 4c (webview login).
+
+## 2026-11-27 · wp/3c
+
+**Scope:** custom-viz. Built the `asm` custom kind (protocol, state, TUI and egui renderers,
+registration), the example solution `solutions/examples/vm-toggle`, and
+`crates/adv-viz-custom/GUIDE.md` as the end-to-end tutorial for custom kinds.
+
+### Created
+- `crates/adv-viz-custom/src/asm/protocol.rs`: `AsmProps`, `ProgramLine`, `AsmSnapshot` and `AsmOp`, as serde types that serialize and deserialize; `KIND`, `DEFAULT_JUMP_OPS`; the helpers `parse_text`, `parse_int_arg` and `arg_text`.
+- `src/asm/state.rs`: `AsmState` (`ViewState`), `AsmLine`, `Register`, with accessors for renderers.
+- `src/asm/tui.rs`: `AsmTui`, a three-column layout with a narrow fallback.
+- `src/asm/egui.rs`: `AsmEgui`, plus `tooltip_text` and `heat_color`.
+- `src/asm/mod.rs`: the `ASM_KIND` factory, `MODIFIED_STYLE`, `HEAT_STYLES`.
+- `src/lib.rs`: `KINDS` and the three `register_*` bodies.
+- Tests: `tests/asm_state.rs` (10), `tests/asm_tui.rs` (5), `tests/asm_egui.rs` (3), `tests/example_fixture.rs` (4); fixtures `tests/fixtures/vm-toggle.v{2,3}.ndjson`.
+- `solutions/examples/vm-toggle/`: `Cargo.toml`, `adv.toml`, `src/main.rs`, `sample.txt`, `README.md`. These were rendered by hand from `templates/rust` with `sdk_rel = ../../..` and bin `aoc_2015_25_vm_toggle`. `serde_json = "1"` was added for `json!`.
+- `crates/adv-viz-custom/GUIDE.md`, this log.
+- `crates/adv-viz-custom/Cargo.toml` gained `indexmap.workspace = true` (ordered registers in the snapshot) and the dev-dependency `adv-core.workspace = true` (to validate the example's `adv.toml`). Both are existing workspace deps.
+
+### Decisions
+- **The `edit` op's field is `opcode`, not `op`.** Patch ops are internally tagged by `"op"`, so an `op` field is impossible: serde rejects it at compile time. This is a deviation from the brief's `edit { line, op?, … }`.
+- **`step.pc` is the *next* pc.** The executed line is the previous pc, or `executed` when given; its count is bumped. `step` clears the per-step flags (changed registers, just-edited line). The documented emission order is step → effects → frame.
+- **A line is modified while its text differs from its original**, so toggling twice reverts the display. The original text is kept from the snapshot, or from the snapshot's per-line `original`, so a re-snapshot can keep showing modifications.
+- **Hotness is log-scaled**, `ln(1+c)/ln(1+max)`, so tight loops don't wash out the rest of the program.
+- **Jump detection** uses only a static integer last argument, as the brief asks, including for `cpy` (so a jnz toggled into cpy keeps its arrow). A signed operand is always relative, and `absolute_jumps` switches unsigned operands to absolute. I did not resolve register operands: it would be wrong for `cpy x r`.
+- **Props additions** beyond the brief: `jump_ops` (as requested) and `absolute_jumps`. Snapshot additions: `halted`, `counts` and per-line `original`. Op additions: `halt.reason`, `step.executed`, and `mark` with `style: null` to clear.
+- **Example puzzle id:** `aoc/2015/25`, parts 1 and 2, used as a placeholder and documented in `adv.toml` and the README. Part 1 is register `a` at the halt (7); part 2 is the number of executed steps (37). The language (`cpy/inc/dec/jnz/tgl` plus `out`) and the sample program are invented.
+
+### Commands and outcomes
+- `cargo build -p adv-viz-custom --all-features`: the first try failed for two reasons. Serde reported "variant field name `op` conflicts with internal tag", fixed by renaming the wire field to `opcode`. The egui `State::offset` field is private, fixed with `clamped_offset()`. After that it was OK.
+- `cargo clippy -p adv-viz-custom --all-features` flagged one redundant closure, which I fixed. Then `--all-targets --all-features` and `--all-targets --no-default-features` were both clean.
+- `cargo build -p adv-viz-custom --no-default-features --features tui` and `… --features egui`: OK.
+- Example, from `solutions/examples/vm-toggle`: `cargo run --release --quiet -- --year 2015 --day 25 --part 1 < sample.txt` printed `7`, and part 2 printed `37`. The `--format ndjson --verbosity 3` and `--verbosity 2` runs were recorded as fixtures, 85 lines each. Every line parses with `adv_protocol::parse_line`, and the test asserts it.
+- `cargo test -p adv-viz-custom`: 22 passed. The first egui run failed on one assertion of mine, which wrongly expected `↯` for a non-pc line; I fixed the assertion. `--no-default-features` runs 12 tests, all passing.
+
+### Requests for integration
+- None required.
+- Optional: `adv-app`, `adv-tui` and `adv-gui` should call `adv_viz_custom::register_kinds`, `register_tui` and `register_egui` after building the builtin registries, if they don't already.
+- Optional: `adv-viz-egui` could export its private `mono`, `char_width` and `row_height` helpers for custom renderers. `AsmEgui` re-implements them.
+- `Cargo.lock` gains `adv-viz-custom → indexmap` and the dev-dependency on `adv-core`. I did not commit the lockfile; it is regenerated at merge.
+
+### Known limitations
+- Jump arrows are static (no register operands, no taken or not-taken information). The TUI draws only the pc's arrow.
+- The example's placeholder id means it shows up under aoc/2015/25, and running it on the real 2015/25 input fails to parse.
+
+## 2026-11-27 · main
+- Merged `wp/3c` (adv-viz-custom: the `asm` kind, TUI + egui renderers, vm-toggle example on placeholder aoc/2015/25): 22 tests pass, workspace clippy clean, Cargo.lock regenerated. The edit op uses `opcode` (serde tag clash). The TUI/GUI WPs (in progress) were already told to call the register_* functions.

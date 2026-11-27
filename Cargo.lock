@@ -302,11 +302,13 @@ dependencies = [
 name = "adv-viz-custom"
 version = "0.1.0"
 dependencies = [
+ "adv-core",
  "adv-protocol",
  "adv-viz",
  "adv-viz-egui",
  "adv-viz-tui",
  "egui",
+ "indexmap",
  "ratatui",
  "serde",
  "serde_json",
