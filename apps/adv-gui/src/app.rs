@@ -1,0 +1,509 @@
+//! [`AdvApp`]: the eframe application. Owns the [`AppCore`] (once a project is found), the dock,
+//! per-tab state, dialogs and toasts.
+//!
+//! Per frame ([`AdvApp::show`]): drain core events → top bar → tree panel → sync the dock with
+//! `open_sessions()` → dock area (tabs) → dialogs → toasts → apply the collected [`Action`]s.
+
+use crate::logic::{self, Tone};
+use crate::modals::{DialogResult, LoginDialog, ScaffoldDialog, SubmitDialog};
+use crate::tab::{TabCtx, TabState, tab_title, tab_ui};
+use crate::toasts::Toasts;
+use crate::tree::{SetView, TreeCtx, tree_ui, tree_view};
+use crate::{Action, tone_color};
+use adv_app::{AppCore, Command, Event, TreeModel};
+use adv_core::{Project, ProjectConfig, PuzzleId, SolutionId};
+use adv_viz_egui::EguiRegistry;
+use egui::{RichText, Ui};
+use egui_dock::tab_viewer::OnCloseResponse;
+use egui_dock::{DockArea, DockState, TabViewer};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::Instant;
+
+/// Builds the engine for a project (the binary uses `AppCore::start` with a repaint waker;
+/// tests inject fake services).
+pub type CoreStarter = Box<dyn FnMut(Project) -> anyhow::Result<AppCore>>;
+
+/// What the top bar shows about credentials.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum AuthStatus {
+    #[default]
+    Unknown,
+    /// A token is stored (where it came from), not yet validated.
+    TokenFound(String),
+    LoggedIn(Option<String>),
+    /// The provider said not logged in / expired.
+    Required,
+}
+
+impl AuthStatus {
+    fn text(&self) -> String {
+        match self {
+            AuthStatus::Unknown => "auth: unknown".into(),
+            AuthStatus::TokenFound(src) => format!("token: {src}"),
+            AuthStatus::LoggedIn(Some(u)) => format!("logged in as {u}"),
+            AuthStatus::LoggedIn(None) => "logged in".into(),
+            AuthStatus::Required => "not logged in".into(),
+        }
+    }
+}
+
+/// Settings persisted through eframe storage.
+pub const THEME_KEY: &str = "adv.theme";
+
+pub struct AdvApp {
+    screen: Screen,
+    starter: CoreStarter,
+    toasts: Toasts,
+    dark: bool,
+    theme_dirty: bool,
+}
+
+enum Screen {
+    NoProject { cwd: PathBuf, error: Option<String> },
+    Ready(Box<Workspace>),
+}
+
+struct Workspace {
+    core: AppCore,
+    registry: EguiRegistry,
+    dock: DockState<PuzzleId>,
+    tabs: HashMap<PuzzleId, TabState>,
+    /// Tabs closed in the dock whose `Close` the engine has not applied yet.
+    closing: HashSet<PuzzleId>,
+    expanded: HashSet<u32>,
+    focus: Option<PuzzleId>,
+    tree: TreeModel,
+    rows: Vec<SetView>,
+    auth: AuthStatus,
+    submit: Option<SubmitDialog>,
+    scaffold: Option<ScaffoldDialog>,
+    login: Option<LoginDialog>,
+}
+
+/// Renderer registry: builtin + custom (`asm`, …) kinds.
+pub fn egui_registry() -> EguiRegistry {
+    let mut r = EguiRegistry::builtin();
+    adv_viz_custom::register_egui(&mut r);
+    r
+}
+
+/// View-kind registry for timelines: builtin + custom kinds.
+pub fn kind_registry() -> adv_viz::KindRegistry {
+    let mut k = adv_viz::KindRegistry::builtin();
+    adv_viz_custom::register_kinds(&mut k);
+    k
+}
+
+impl Workspace {
+    fn new(core: AppCore) -> Self {
+        let tree = core.tree();
+        let rows = tree_view(&tree, &core.provider_labels());
+        let mut dock = DockState::new(Vec::new());
+        let mut tabs = HashMap::new();
+        for id in core.open_sessions() {
+            dock.push_to_first_leaf(id.clone());
+            tabs.insert(id.clone(), TabState::new(id));
+        }
+        Self {
+            core,
+            registry: egui_registry(),
+            dock,
+            tabs,
+            closing: HashSet::new(),
+            expanded: HashSet::new(),
+            focus: None,
+            tree,
+            rows,
+            auth: AuthStatus::Unknown,
+            submit: None,
+            scaffold: None,
+            login: None,
+        }
+    }
+
+    fn refresh_tree(&mut self) {
+        self.tree = self.core.tree();
+        self.rows = tree_view(&self.tree, &self.core.provider_labels());
+    }
+
+    fn handle_events(&mut self, toasts: &mut Toasts) {
+        let now = Instant::now();
+        let mut tree_changed = false;
+        for ev in self.core.drain_events() {
+            match ev {
+                Event::TreeChanged => tree_changed = true,
+                Event::AuthRequired => {
+                    self.auth = AuthStatus::Required;
+                    if self.login.is_none() {
+                        self.login = Some(LoginDialog::new(LOGIN_SERVICE));
+                    }
+                    toasts.push("Not logged in: log in to fetch descriptions, inputs and submit.", Tone::Warn, now);
+                }
+                Event::LoggedIn { user } => {
+                    toasts.push(
+                        match &user {
+                            Some(u) => format!("Logged in as {u}"),
+                            None => "Logged in".into(),
+                        },
+                        Tone::Good,
+                        now,
+                    );
+                    self.auth = AuthStatus::LoggedIn(user);
+                    self.login = None;
+                }
+                Event::Notice(m) => toasts.push(m, Tone::Neutral, now),
+                Event::Error(m) => {
+                    if let Some(l) = &mut self.login
+                        && l.pending
+                    {
+                        l.pending = false;
+                        l.error = Some(m.clone());
+                    }
+                    toasts.push(m, Tone::Bad, now);
+                }
+                Event::Submitted { part, answer, outcome } => {
+                    let (text, tone) = logic::submit_outcome_text(part.part, &answer, &outcome);
+                    toasts.push(text, tone, now);
+                }
+                Event::Scaffolded { dir } => toasts.push(format!("Created {}", dir.display()), Tone::Good, now),
+                Event::SessionChanged(_) | Event::Run { .. } => {}
+            }
+        }
+        if tree_changed {
+            self.refresh_tree();
+        }
+    }
+
+    fn sync_dock(&mut self) {
+        let open = self.core.open_sessions();
+        self.closing.retain(|id| open.contains(id));
+        let wanted: Vec<PuzzleId> = open.iter().filter(|id| !self.closing.contains(id)).cloned().collect();
+        let in_dock: Vec<PuzzleId> = self.dock.iter_all_tabs().map(|(_, t)| t.clone()).collect();
+        let (add, remove) = logic::sync_tabs(&in_dock, &wanted);
+        if !remove.is_empty() {
+            self.dock.retain_tabs(|t| !remove.contains(t));
+            for id in &remove {
+                self.tabs.remove(id);
+            }
+        }
+        for id in add {
+            self.tabs.entry(id.clone()).or_insert_with(|| TabState::new(id.clone()));
+            self.dock.push_to_first_leaf(id);
+        }
+        if let Some(id) = self.focus.clone()
+            && let Some(path) = self.dock.find_tab(&id)
+        {
+            let _ = self.dock.set_active_tab(path);
+            self.dock.set_focused_node_and_surface(path.node_path());
+            self.focus = None;
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, toasts: &mut Toasts, dark: &mut bool, theme_dirty: &mut bool) {
+        self.handle_events(toasts);
+        let mut actions: Vec<Action> = Vec::new();
+
+        // ------------------------------------------------------------ top bar
+        egui::Panel::top("adv-top").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("adv").strong());
+                ui.weak(self.core.provider_labels().event);
+                ui.separator();
+                if ui.button("⟳ Refresh").on_hover_text("rediscover solutions and refresh progress").clicked() {
+                    actions.push(Action::Send(Command::Refresh));
+                }
+                ui.separator();
+                let color = match self.auth {
+                    AuthStatus::Required => tone_color(ui, Tone::Warn),
+                    AuthStatus::LoggedIn(_) => tone_color(ui, Tone::Good),
+                    _ => ui.visuals().weak_text_color(),
+                };
+                ui.label(RichText::new(self.auth.text()).color(color));
+                if ui.button("Login…").clicked() {
+                    actions.push(Action::Login);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let label = if *dark { "☀ Light" } else { "🌙 Dark" };
+                    if ui.button(label).on_hover_text("toggle the theme").clicked() {
+                        *dark = !*dark;
+                        *theme_dirty = true;
+                    }
+                });
+            });
+        });
+
+        // ------------------------------------------------------------ tree
+        let active = self.dock.find_active_focused().map(|(_, t)| t.clone());
+        let mut selected: BTreeMap<PuzzleId, BTreeMap<u8, SolutionId>> = BTreeMap::new();
+        for id in self.tabs.keys() {
+            if let Some(m) = self.core.with_session(id, |s| s.selected.clone()) {
+                selected.insert(id.clone(), m);
+            }
+        }
+        egui::Panel::left("adv-tree").resizable(true).default_size(300.0).min_size(180.0).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("adv-tree-scroll").auto_shrink([false, false]).show(ui, |ui| {
+                let cx = TreeCtx { selected: &selected, active: active.as_ref(), expanded: &mut self.expanded };
+                actions.extend(tree_ui(ui, &self.rows, cx));
+            });
+        });
+
+        // ------------------------------------------------------------ dock
+        self.sync_dock();
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.dock.iter_all_tabs().next().is_none() {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(40.0);
+                    ui.heading("No puzzle open");
+                    ui.label("Click a puzzle in the tree to open it. Right-click for “New solution…”.");
+                });
+                return;
+            }
+            let mut viewer = Viewer {
+                tabs: &mut self.tabs,
+                closing: &mut self.closing,
+                cx: TabCtx { core: &self.core, registry: &self.registry, tree: &self.tree, actions: &mut actions },
+            };
+            DockArea::new(&mut self.dock)
+                .id(egui::Id::unique("adv-dock"))
+                .style(egui_dock::Style::from_egui(ui.style().as_ref()))
+                .show_add_buttons(false)
+                .show_close_buttons(true)
+                .show_leaf_close_all_buttons(false)
+                .show_inside(ui, &mut viewer);
+        });
+
+        // ------------------------------------------------------------ dialogs
+        let ctx = ui.ctx().clone();
+        if let Some(d) = &self.submit {
+            match d.ui(&ctx) {
+                DialogResult::Open => {}
+                DialogResult::Cancel => self.submit = None,
+                DialogResult::Send(c) => {
+                    actions.push(Action::Send(c));
+                    self.submit = None;
+                }
+            }
+        }
+        if let Some(d) = &mut self.scaffold {
+            match d.ui(&ctx) {
+                DialogResult::Open => {}
+                DialogResult::Cancel => self.scaffold = None,
+                DialogResult::Send(c) => {
+                    actions.push(Action::Send(c));
+                    self.scaffold = None;
+                }
+            }
+        }
+        if let Some(d) = &mut self.login {
+            match d.ui(&ctx) {
+                DialogResult::Open => {}
+                DialogResult::Cancel => self.login = None,
+                DialogResult::Send(c) => {
+                    d.pending = true;
+                    d.error = None;
+                    actions.push(Action::Send(c));
+                }
+            }
+        }
+
+        self.apply(actions);
+    }
+
+    fn apply(&mut self, actions: Vec<Action>) {
+        for a in actions {
+            match a {
+                Action::Send(c) => {
+                    if let Command::Open(id) = &c {
+                        self.closing.remove(id);
+                    }
+                    self.core.send(c);
+                }
+                Action::Focus(id) => self.focus = Some(id),
+                Action::SelectSet(set) => self.core.select_set(set),
+                Action::Scaffold { id, part } => {
+                    self.scaffold =
+                        Some(ScaffoldDialog::new(self.core.templates(), &id, part, self.core.parts_per_puzzle()));
+                }
+                Action::Submit(d) => self.submit = Some(d),
+                Action::Login => {
+                    if self.login.is_none() {
+                        self.login = Some(LoginDialog::new(LOGIN_SERVICE));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Login service id (the engine uses `provider.event()`; every shipped provider is AoC).
+const LOGIN_SERVICE: &str = adv_core::EventId::AOC;
+
+struct Viewer<'a, 'b> {
+    tabs: &'a mut HashMap<PuzzleId, TabState>,
+    closing: &'a mut HashSet<PuzzleId>,
+    cx: TabCtx<'b>,
+}
+
+impl TabViewer for Viewer<'_, '_> {
+    type Tab = PuzzleId;
+
+    fn id(&mut self, tab: &mut PuzzleId) -> egui::Id {
+        egui::Id::unique(("adv-tab", &*tab))
+    }
+
+    fn title(&mut self, tab: &mut PuzzleId) -> egui::WidgetText {
+        tab_title(self.cx.tree, tab).into()
+    }
+
+    fn ui(&mut self, ui: &mut Ui, tab: &mut PuzzleId) {
+        let state = self.tabs.entry(tab.clone()).or_insert_with(|| TabState::new(tab.clone()));
+        tab_ui(ui, state, &mut self.cx);
+    }
+
+    fn on_close(&mut self, tab: &mut PuzzleId) -> OnCloseResponse {
+        self.cx.actions.push(Action::Send(Command::Close(tab.clone())));
+        self.closing.insert(tab.clone());
+        self.tabs.remove(tab);
+        OnCloseResponse::Close
+    }
+
+    fn scroll_bars(&self, _tab: &PuzzleId) -> [bool; 2] {
+        [false, false]
+    }
+}
+
+impl AdvApp {
+    /// Find the project at or above `cwd` and start the engine with `starter`; without a project
+    /// the app shows the "adv init" screen.
+    pub fn new(cwd: PathBuf, mut starter: CoreStarter) -> Self {
+        let screen = match Project::find(&cwd) {
+            Ok(p) => match starter(p) {
+                Ok(core) => Screen::Ready(Box::new(Workspace::new(core))),
+                Err(e) => Screen::NoProject { cwd, error: Some(format!("could not start: {e:#}")) },
+            },
+            Err(_) => Screen::NoProject { cwd, error: None },
+        };
+        Self { screen, starter, toasts: Toasts::default(), dark: true, theme_dirty: true }
+    }
+
+    /// Wrap an already started engine (tests).
+    pub fn with_core(core: AppCore) -> Self {
+        Self {
+            screen: Screen::Ready(Box::new(Workspace::new(core))),
+            starter: Box::new(|_| anyhow::bail!("already started")),
+            toasts: Toasts::default(),
+            dark: true,
+            theme_dirty: true,
+        }
+    }
+
+    /// The engine, when a project is open.
+    pub fn core(&self) -> Option<&AppCore> {
+        match &self.screen {
+            Screen::Ready(w) => Some(&w.core),
+            Screen::NoProject { .. } => None,
+        }
+    }
+
+    pub fn has_project(&self) -> bool {
+        matches!(self.screen, Screen::Ready(_))
+    }
+
+    pub fn set_auth_status(&mut self, s: AuthStatus) {
+        if let Screen::Ready(w) = &mut self.screen {
+            w.auth = s;
+        }
+    }
+
+    pub fn set_dark(&mut self, dark: bool) {
+        self.dark = dark;
+        self.theme_dirty = true;
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.dark
+    }
+
+    /// Ask for a tab to come to the front, opening the puzzle if needed.
+    pub fn open(&mut self, id: PuzzleId) {
+        if let Screen::Ready(w) = &mut self.screen {
+            w.apply(vec![Action::Send(Command::Open(id.clone())), Action::Focus(id)]);
+        }
+    }
+
+    /// Open the submit confirmation for `answer` (as the Submit… button does).
+    pub fn request_submit(&mut self, part: adv_core::PartRef, answer: String) {
+        if let Screen::Ready(w) = &mut self.screen {
+            w.apply(vec![Action::Submit(SubmitDialog { part, answer, title: String::new() })]);
+        }
+    }
+
+    pub fn submit_dialog_open(&self) -> bool {
+        matches!(&self.screen, Screen::Ready(w) if w.submit.is_some())
+    }
+
+    pub fn login_dialog_open(&self) -> bool {
+        matches!(&self.screen, Screen::Ready(w) if w.login.is_some())
+    }
+
+    /// Draw one frame into the root `Ui`. Never blocks.
+    pub fn show(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if self.theme_dirty {
+            ctx.set_theme(if self.dark { egui::Theme::Dark } else { egui::Theme::Light });
+            self.theme_dirty = false;
+        }
+        let mut start: Option<Project> = None;
+        match &mut self.screen {
+            Screen::Ready(w) => w.ui(ui, &mut self.toasts, &mut self.dark, &mut self.theme_dirty),
+            Screen::NoProject { cwd, error } => {
+                egui::CentralPanel::default().show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add_space(60.0);
+                        ui.heading("No adv project here");
+                        ui.add_space(8.0);
+                        ui.label(format!("adv looks for a `.adv/` directory at or above\n{}", cwd.display()));
+                        ui.add_space(8.0);
+                        ui.label(
+                            "Run `adv init` in your puzzle repository (it also sets up lib/<lang>/ helpers),\n\
+                             or initialize a minimal project in this directory now:",
+                        );
+                        ui.add_space(8.0);
+                        if ui.button(RichText::new("Initialize project here").strong()).clicked() {
+                            match Project::init(cwd, ProjectConfig::default()) {
+                                Ok(p) => start = Some(p),
+                                Err(e) => *error = Some(format!("adv init failed: {e}")),
+                            }
+                        }
+                        if let Some(e) = error {
+                            ui.add_space(8.0);
+                            ui.colored_label(ui.visuals().error_fg_color, e.as_str());
+                        }
+                    });
+                });
+            }
+        }
+        if let Some(p) = start {
+            match (self.starter)(p) {
+                Ok(core) => self.screen = Screen::Ready(Box::new(Workspace::new(core))),
+                Err(e) => {
+                    if let Screen::NoProject { error, .. } = &mut self.screen {
+                        *error = Some(format!("could not start: {e:#}"));
+                    }
+                }
+            }
+        }
+        self.toasts.ui(&ctx);
+    }
+}
+
+impl eframe::App for AdvApp {
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.show(ui);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(THEME_KEY, if self.dark { "dark" } else { "light" }.into());
+    }
+}
