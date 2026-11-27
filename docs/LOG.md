@@ -894,3 +894,59 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 
 ## 2026-11-27 · main
 - Merged `wp/4c` (webview login): 29 adv-auth tests pass with the feature on. Wired `adv auth login --browser` in the CLI: new `apps/adv` feature `webview-login` (default on) → `login_browser_blocking` on the main thread; without the feature it falls back to paste. CLI tests 38/38 pass; clippy clean with and without default features. The real window was **not** opened (user instruction); manual verification is pending the user's OK.
+
+## 2026-11-27 · wp/3b
+**Scope:** `apps/adv-gui/**` (egui desktop app). Branch `wp/3b` from `main` (1d38bb4).
+
+### egui_dock compatibility
+- Checked `~/.cargo/registry/.../egui_dock-0.22.0/Cargo.toml`: it depends on `egui = "0.37"` (default-features off). `cargo build -p adv-gui` built `egui_dock v0.22.0` against the single `egui v0.37.0` in the graph. **Compatible.** The workspace pin is kept, with no crate-local override and no hand-rolled tab bar.
+
+### Created
+- `src/lib.rs`, the library; `src/main.rs` is only the window bootstrap. The integration smoke test needs a lib target.
+- `src/app.rs`: `AdvApp`, which handles the no-project screen, events, the top bar, the tree panel, dock syncing, the `TabViewer`, dialogs, toasts and actions.
+- `src/tree.rs`: pure `tree_view(TreeModel)` and `tree_ui`.
+- `src/tab.rs`: the puzzle tab (header, description panel, samples and editor, output with scene and timeline, log panel).
+- `src/doc.rs`: Doc → `LayoutJob` rendering.
+- `src/modals.rs`: the submit, scaffold and login dialogs.
+- `src/toasts.rs`: toasts.
+- `src/logic.rs`: pure decision logic (submit enablement, run choice, playback/follow, tab sync, default part, log rows, badges, texts).
+- `tests/smoke.rs` and `tests/bin/fake.rs` (bin `adv-gui-fake-solution`, `test = false`).
+- `GUIDE.md` and this log.
+- `Cargo.toml`:
+  - added `adv-auth`, `adv-protocol`
+  - enabled eframe's `persistence` feature crate-locally (window geometry and theme)
+  - dev-deps `async-trait`, `chrono`, `tempfile` (all workspace deps)
+  - the fake bin target
+
+### Decisions
+- **eframe 0.37 API:** `App::update(ctx)` is replaced by `App::ui(&mut self, ui: &mut Ui, frame)`, and panels are `egui::Panel::{top,left,bottom}(..).show(ui, ..)`. The testable entry point is therefore `AdvApp::show(&mut self, ui: &mut egui::Ui)`, driven in tests with `Context::run_ui`, rather than the `fn ui(&mut self, ctx: &Context)` the brief suggested. `Id::new` is deprecated in 0.37, so the code uses `Id::unique`.
+- **Playback at a fixed fps:** `Playback` accumulates `stable_dt × fps` itself. `timeline_ui` auto-steps once per call while `playing`, so that step is undone right after the call. This keeps the widget's buttons and labels as they are.
+- **Dock sync:** the dock is diffed against `open_sessions()` every frame. Tabs closed in the dock go into a `closing` set until the engine drops them, so they don't reappear for a frame.
+- **Tree:** re-cloned only on `TreeChanged`. Puzzles that have solutions start expanded.
+- **Auth status:** at startup `main.rs` does one `DefaultStore::load("aoc")` and shows "token: <source>" or "not logged in". After that, `AuthRequired` and `LoggedIn` events update it.
+- **Initialize project here** calls `Project::init(cwd, ProjectConfig::default())` (only `.adv/`). The screen points to `adv init` for the full setup.
+
+### Commands
+- `cargo build -p adv-gui`: first build about 5 min (deps), then OK. The first compile failed because `OnCloseResponse` lives at `egui_dock::tab_viewer::OnCloseResponse`, and there were `Id::new` deprecation warnings; both fixed.
+- `cargo test -p adv-gui`:
+  - The first run failed: the doc render test dropped an unapplied `TexturesDelta` (fixed by calling `clear()`), and the smoke test could not find the tree solution because puzzles were collapsed (they now default to open when they have solutions).
+  - Final run: 18 unit tests + 3 smoke tests pass.
+- `cargo clippy -p adv-gui --all-targets`: clean. `cargo fmt -p adv-gui` applied.
+- **No GUI window was launched.** On the user's instruction (relayed by the coordinator), only headless tests and builds were run.
+
+### Deviations
+- The testable entry point is `AdvApp::show(&mut Ui)`, not `ui(&Context)`, because of the eframe 0.37 API (see above).
+- `Cargo.lock` was changed locally by the new `persistence` feature (ron/serde) and the dev-deps. It is not committed, per the rules, and will be regenerated at merge.
+
+### Requests for integration
+- None required. Optional: `adv-app` could expose the provider's event id (for the login service name; the GUI hardcodes `aoc`) and a `Labels`-aware set label.
+
+### Manual checks I would have liked to do (not done: no window allowed)
+- Dragging and splitting dock tabs; resizing the description and log panels inside a tab.
+- How the ★ ☆ 🔒 ✔ ⟳ ☀ 🌙 ↗ glyphs render in the default egui fonts.
+- Modal keyboard focus (Enter in the token field), "Open login page" opening the browser, hyperlinks.
+- Playback smoothness at high fps, and following a long live run with a big grid.
+- Window size and theme persistence across restarts.
+
+## 2026-11-27 · main
+- Merged `wp/3b` (adv-gui): 18 unit + 3 headless smoke tests pass, clippy clean, egui_dock 0.22 compatible as pinned. Regenerated Cargo.lock. No window was opened; the manual GUI checks listed in the WP report are pending the user's OK.
