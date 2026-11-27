@@ -31,11 +31,8 @@ pub enum Modal {
     },
     /// In-app sample editor.
     Sample(SampleForm),
-    /// Pick the year (set) the list shows.
-    Years {
-        items: Vec<adv_app::days::SetEntry>,
-        cursor: usize,
-    },
+    /// Pick the year (set) the list shows (scrollable, type-to-filter).
+    Years(YearPicker),
 }
 
 /// What a modal key did.
@@ -283,6 +280,109 @@ impl ScaffoldForm {
     }
 }
 
+/// The year (set) picker: every set of the tree, narrowed by a typed filter, scrolled so the
+/// cursor stays visible. Sources other than Advent of Code may have hundreds of sets, so it is
+/// sized to the terminal rather than to the item count.
+///
+/// Keys: ↑/↓ move, PgUp/PgDn move a page, Home/End first/last, `>`/`<` newer/older (up/down,
+/// as the list is newest first), Enter shows the selected set, Esc clears the filter (or closes
+/// when it is empty). Every other printable character, including `y`, `q`, `j` and `k`, extends
+/// the filter; Backspace edits it.
+#[derive(Debug, Default)]
+pub struct YearPicker {
+    /// All sets, newest first ([`adv_app::days::sets`]); refreshed when the tree changes.
+    pub items: Vec<adv_app::days::SetEntry>,
+    /// Case-insensitive substring of the label.
+    pub filter: String,
+    /// Index into [`visible`](Self::visible).
+    pub cursor: usize,
+    /// First visible row (clamped by the renderer).
+    pub offset: usize,
+    /// Rows the last draw showed (the PgUp/PgDn step).
+    pub page: usize,
+}
+
+impl YearPicker {
+    /// A picker over `items` with the cursor on `current` (if present).
+    pub fn new(items: Vec<adv_app::days::SetEntry>, current: Option<u32>) -> Self {
+        let mut p = Self { items, page: 10, ..Self::default() };
+        p.refilter(current);
+        p
+    }
+
+    fn matches(&self, e: &adv_app::days::SetEntry) -> bool {
+        self.filter.is_empty() || e.label.to_lowercase().contains(&self.filter.to_lowercase())
+    }
+
+    /// Indices into `items` that match the filter, in order.
+    pub fn visible(&self) -> Vec<usize> {
+        self.items.iter().enumerate().filter(|(_, e)| self.matches(e)).map(|(i, _)| i).collect()
+    }
+
+    /// The entry under the cursor.
+    pub fn selected(&self) -> Option<&adv_app::days::SetEntry> {
+        self.visible().get(self.cursor).map(|&i| &self.items[i])
+    }
+
+    /// Replace the items (the tree changed), keeping the cursor on the same set.
+    pub fn set_items(&mut self, items: Vec<adv_app::days::SetEntry>) {
+        let keep = self.selected().map(|e| e.set);
+        self.items = items;
+        self.refilter(keep);
+    }
+
+    /// Put the cursor on `keep` if it is visible, else clamp it.
+    fn refilter(&mut self, keep: Option<u32>) {
+        let vis = self.visible();
+        self.cursor = keep
+            .and_then(|set| vis.iter().position(|&i| self.items[i].set == set))
+            .unwrap_or(self.cursor)
+            .min(vis.len().saturating_sub(1));
+    }
+
+    /// Move the cursor by `d` rows (clamped).
+    pub fn move_by(&mut self, d: i64) {
+        let n = self.visible().len();
+        self.cursor = (self.cursor as i64 + d).clamp(0, n.saturating_sub(1) as i64) as usize;
+    }
+
+    pub fn key(&mut self, k: KeyEvent) -> ModalResult {
+        let page = self.page.max(1) as i64;
+        match k.code {
+            KeyCode::Esc if !self.filter.is_empty() => {
+                let keep = self.selected().map(|e| e.set);
+                self.filter.clear();
+                self.refilter(keep);
+            }
+            KeyCode::Esc => return ModalResult::Close(vec![]),
+            KeyCode::Enter => {
+                if let Some(e) = self.selected() {
+                    return ModalResult::Year(e.set);
+                }
+            }
+            KeyCode::Up | KeyCode::Char('>') => self.move_by(-1),
+            KeyCode::Down | KeyCode::Char('<') => self.move_by(1),
+            KeyCode::PageUp => self.move_by(-page),
+            KeyCode::PageDown => self.move_by(page),
+            KeyCode::Home => self.cursor = 0,
+            KeyCode::End => self.move_by(i64::MAX / 2),
+            KeyCode::Backspace => {
+                let keep = self.selected().map(|e| e.set);
+                self.filter.pop();
+                self.refilter(keep);
+            }
+            KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) && !c.is_control() => {
+                let keep = self.selected().map(|e| e.set);
+                self.filter.push(c);
+                self.cursor = 0;
+                self.refilter(keep);
+            }
+            _ => {}
+        }
+        ModalResult::Stay
+    }
+}
+
 impl Modal {
     /// Handle a key; `Close` means the caller drops the modal and runs the effects.
     pub fn key(&mut self, k: KeyEvent) -> ModalResult {
@@ -334,30 +434,7 @@ impl Modal {
                 }
             },
             Modal::Sample(f) => f.key(k),
-            Modal::Years { items, cursor } => match k.code {
-                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('y') => ModalResult::Close(vec![]),
-                KeyCode::Up | KeyCode::Char('k') => {
-                    *cursor = cursor.saturating_sub(1);
-                    ModalResult::Stay
-                }
-                KeyCode::Down | KeyCode::Char('j') => {
-                    *cursor = (*cursor + 1).min(items.len().saturating_sub(1));
-                    ModalResult::Stay
-                }
-                KeyCode::Home => {
-                    *cursor = 0;
-                    ModalResult::Stay
-                }
-                KeyCode::End => {
-                    *cursor = items.len().saturating_sub(1);
-                    ModalResult::Stay
-                }
-                KeyCode::Enter => match items.get(*cursor) {
-                    Some(e) => ModalResult::Year(e.set),
-                    None => ModalResult::Close(vec![]),
-                },
-                _ => ModalResult::Stay,
-            },
+            Modal::Years(p) => p.key(k),
         }
     }
 }

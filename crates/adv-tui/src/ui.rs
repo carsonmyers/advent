@@ -7,7 +7,7 @@ use crate::doc::render_doc;
 use crate::list::{self, RowKey};
 use crate::modal::{Modal, SCAFFOLD_FIELDS};
 use adv_app::days;
-use adv_app::{AppCore, InputKindKey, LogLine, RunKey, RunRecord, Scene};
+use adv_app::{AppCore, InputKindKey, LogLine, ProgressStatus, RunKey, RunRecord, Scene};
 use adv_core::PartRef;
 use adv_core::run::RunStatus;
 use adv_core::verdict::Verdict;
@@ -45,7 +45,8 @@ pub const HELP: &[(&str, &str)] = &[
     ("Enter", "open the day + run its part's samples · solution row: pick + run"),
     ("→/← l/h", "expand / collapse a day with several solutions"),
     ("< / >", "older / newer year (or click ◂ ▸)"),
-    ("y", "year picker"),
+    ("y", "year picker: type to filter, ↑↓ PgUp/PgDn Home/End, Enter show"),
+    ("u / F5", "refresh the shown year (stars, new puzzles; or click ⟳)"),
     ("Tabs & views", ""),
     ("Tab / Shift-Tab", "focus pane / next · previous view"),
     ("1 2 3 4", "Description · Output · Log · Runs"),
@@ -198,8 +199,30 @@ fn span_width(spans: &[Span]) -> usize {
     spans.iter().map(|s| s.content.chars().count()).sum()
 }
 
-/// The list pane's title over the top border: ` ◂ 2024 ▸  11★ `. Records the arrow and label
-/// hit areas.
+/// A set's star total: `11★` (yellow), a known zero `0★` (dim) or unknown `?★` (dim).
+fn set_stars_span(stars: Option<u32>) -> Span<'static> {
+    match stars {
+        Some(n) if n > 0 => Span::styled(format!("{n}★"), Style::new().fg(Color::Yellow)),
+        Some(n) => Span::styled(format!("{n}★"), dim()),
+        None => Span::styled("?★", dim()),
+    }
+}
+
+/// One-column status marker for a set: the spinner while `Loading`, a red `!` after a failed
+/// fetch, else `None`.
+fn progress_marker(status: &ProgressStatus, spinner: &'static str) -> Option<Span<'static>> {
+    match status {
+        ProgressStatus::Loading => {
+            Some(Span::styled(spinner, Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)))
+        }
+        ProgressStatus::Failed(_) => Some(Span::styled("!", Style::new().fg(Color::Red).add_modifier(Modifier::BOLD))),
+        _ => None,
+    }
+}
+
+/// The list pane's title over the top border: ` ◂ 2024 ▸  11★ ⟳ `. The stars are `?★` when
+/// unknown; the `⟳` refresh button becomes the spinner while the set is `Loading`, and a failed
+/// fetch adds a red `!` before it. Records the arrow, label and refresh hit areas.
 fn draw_year_title(frame: &mut Frame, area: Rect, app: &mut App) {
     let Some(set) = app.list.set else { return };
     if area.width < 4 {
@@ -207,7 +230,8 @@ fn draw_year_title(frame: &mut Frame, area: Rect, app: &mut App) {
     }
     let entry = days::sets(&app.tree).into_iter().find(|e| e.set == set);
     let label = entry.as_ref().map_or_else(|| set.to_string(), |e| e.label.clone());
-    let stars = entry.and_then(|e| e.stars).unwrap_or(0);
+    let stars = entry.as_ref().and_then(|e| e.stars);
+    let status = app.set_progress(set);
     let arrow = |on: bool| if on { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { dim() };
     let (older, newer) = (app.list.neighbour(&app.tree, -1).is_some(), app.list.neighbour(&app.tree, 1).is_some());
     let mut spans = vec![
@@ -217,12 +241,22 @@ fn draw_year_title(frame: &mut Frame, area: Rect, app: &mut App) {
         Span::styled(label.clone(), Style::new().add_modifier(Modifier::BOLD)),
         Span::raw(" "),
         Span::styled("▸", arrow(newer)),
+        Span::raw("  "),
+        set_stars_span(stars),
+        Span::raw(" "),
     ];
-    spans.push(if stars > 0 {
-        Span::styled(format!("  {stars}★ "), Style::new().fg(Color::Yellow))
-    } else {
-        Span::raw(" ")
-    });
+    let loading = status == ProgressStatus::Loading;
+    if let Some(m) = progress_marker(&status, app.spinner()) {
+        spans.push(m);
+        if !loading {
+            spans.push(Span::raw(" "));
+        }
+    }
+    let refresh_x = (area.x + 1).saturating_add(span_width(&spans) as u16);
+    if !loading {
+        spans.push(Span::styled("⟳", Style::new().fg(FOCUS_COLOR)));
+    }
+    spans.push(Span::raw(" "));
     let x0 = area.x + 1;
     let max_x = area.right().saturating_sub(1);
     let lw = label.chars().count() as u16;
@@ -231,6 +265,7 @@ fn draw_year_title(frame: &mut Frame, area: Rect, app: &mut App) {
     app.hits.year_prev = clip(x0, 2);
     app.hits.year_label = clip(x0 + 3, lw);
     app.hits.year_next = clip(x0 + 3 + lw, 3);
+    app.hits.year_refresh = if loading { None } else { clip(refresh_x, 1) };
     frame.render_widget(Paragraph::new(Line::from(spans)), Rect { x: x0, y: area.y, width: max_x - x0, height: 1 });
 }
 
@@ -243,6 +278,8 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
     frame.render_widget(block, area);
     app.hits.tree = inner;
     draw_year_title(frame, area, app);
+    let status = app.list.set.map(|s| app.set_progress(s)).unwrap_or_default();
+    let spinner = app.spinner();
     let h = inner.height as usize;
     let width = inner.width as usize;
     let list = &mut app.list;
@@ -280,9 +317,25 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
                         s.style = s.style.patch(dim());
                     }
                 } else {
-                    let s = day.stars.unwrap_or(0).min(day.parts);
-                    spans.push(Span::styled("★".repeat(s as usize), Style::new().fg(Color::Yellow)));
-                    spans.push(Span::styled("☆".repeat((day.parts - s) as usize), dim()));
+                    let parts = day.parts as usize;
+                    match day.stars {
+                        Some(s) => {
+                            let s = s.min(day.parts) as usize;
+                            spans.push(Span::styled("★".repeat(s), Style::new().fg(Color::Yellow)));
+                            spans.push(Span::styled("☆".repeat(parts - s), dim()));
+                        }
+                        // Unknown: the spinner while the set loads, else `??`.
+                        None if status == ProgressStatus::Loading => {
+                            spans.push(Span::styled(format!("{spinner:<parts$}"), Style::new().fg(Color::Cyan)))
+                        }
+                        None => spans.push(Span::styled("?".repeat(parts), dim())),
+                    }
+                    // Unread (description not downloaded): a `•` marker (visible without colour)
+                    // and the title, if known, in dim italics, else "new".
+                    let unread = !day.downloaded;
+                    if unread {
+                        spans.push(Span::styled(" •", Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+                    }
                     let mut suffix = Vec::new();
                     if is_open {
                         suffix.push(Span::styled(" ●", Style::new().fg(FOCUS_COLOR)));
@@ -307,10 +360,12 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
                                 .push(Span::styled(format!(" · {n} solutions {arrow}"), Style::new().fg(Color::Cyan)));
                         }
                     }
-                    if let Some(t) = &day.title {
+                    let title = day.title.as_deref().or(unread.then_some("new"));
+                    if let Some(t) = title {
                         let room = width.saturating_sub(span_width(&spans) + span_width(&suffix) + 1);
+                        let style = if unread { dim().add_modifier(Modifier::ITALIC) } else { num };
                         if room > 1 {
-                            spans.push(Span::styled(format!(" {}", truncate(t, room)), num));
+                            spans.push(Span::styled(format!(" {}", truncate(t, room)), style));
                         }
                     }
                     spans.extend(suffix);
@@ -834,7 +889,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
     let hints = match (&app.modal, app.focus, app.tab().map(|t| t.view)) {
         (Some(_), ..) => "Esc close",
         (None, Focus::Tree, _) => {
-            "↑↓ move · Enter open/run · →← solutions · < > year · y years · Tab pane · n new · ? help · q quit"
+            "↑↓ move · Enter open/run · →← solutions · < > year · y years · u refresh · Tab pane · n new · ? help · q quit"
         }
         (None, Focus::Pane, Some(View::Output)) => {
             "←→ scrub · space play · End live · r run · R real · S submit · c compact · ? help"
@@ -843,6 +898,19 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
         (None, Focus::Pane, _) => "↑↓ PgUp/PgDn scroll · Tab view · Esc list · ? help",
     };
     let mut spans = Vec::new();
+    // A failed progress fetch of the shown year, while the list is focused.
+    if app.modal.is_none()
+        && app.focus == Focus::Tree
+        && let Some(set) = app.list.set
+        && let ProgressStatus::Failed(msg) = app.set_progress(set)
+    {
+        let label = app.tree.sets.iter().find(|s| s.set == set).map_or_else(|| set.to_string(), |s| s.label.clone());
+        spans.push(Span::styled(
+            format!(" ! {label}: {msg} "),
+            Style::new().fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::styled("│ ", dim()));
+    }
     if let Some(s) = &app.status {
         let st = if s.error {
             Style::new().fg(Color::Red).add_modifier(Modifier::BOLD)
@@ -874,7 +942,10 @@ fn field_line(label: &str, value: String, active: bool) -> Line<'static> {
     Line::from(vec![Span::styled(format!("{label:>10}: "), dim()), Span::styled(format!("{value}{cursor}"), st)])
 }
 
-fn draw_modal(frame: &mut Frame, area: Rect, app: &App) {
+fn draw_modal(frame: &mut Frame, area: Rect, app: &mut App) {
+    if matches!(app.modal, Some(Modal::Years(_))) {
+        return draw_year_picker(frame, area, app);
+    }
     let Some(modal) = &app.modal else { return };
     let (title, lines, w, h): (&str, Vec<Line<'static>>, u16, u16) = match modal {
         Modal::Help => {
@@ -920,27 +991,7 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &App) {
             let h = l.len() as u16 + 2;
             ("Pick solution", l, 60, h)
         }
-        Modal::Years { items, cursor } => {
-            let mut l = vec![Line::styled("Show the puzzles of:", dim())];
-            for (i, e) in items.iter().enumerate() {
-                let sel = i == *cursor;
-                let days = match e.with_solutions {
-                    0 => "no solutions".to_string(),
-                    1 => "1 day with solutions".to_string(),
-                    n => format!("{n} days with solutions"),
-                };
-                let st = if sel { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { Style::new() };
-                l.push(Line::from(vec![
-                    Span::styled(format!("{} {:<6}", if sel { "▶" } else { " " }, e.label), st),
-                    Span::styled(format!("{:>4}★  ", e.stars.unwrap_or(0)), Style::new().fg(Color::Yellow)),
-                    Span::styled(days, dim()),
-                ]));
-            }
-            l.push(Line::from(""));
-            l.push(Line::styled("↑↓ select · Enter show · Esc cancel", dim()));
-            let h = (l.len() as u16 + 2).min(area.height);
-            ("Year", l, 48, h)
-        }
+        Modal::Years(_) => return,
         Modal::Scaffold(f) => {
             let template = match f.templates.get(f.template) {
                 Some(t) => format!("◂ {t} ▸  ({}/{})", f.template + 1, f.templates.len()),
@@ -1012,4 +1063,91 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &App) {
     let inner = block.inner(r);
     frame.render_widget(block, r);
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
+/// Rows of the year picker's list for an inner height `h`: one line goes to the filter (when
+/// `h >= 2`) and one to the key hint (when `h >= 6`).
+fn picker_rows(h: usize) -> (bool, bool, usize) {
+    let (filter, hint) = (h >= 2, h >= 6);
+    (filter, hint, h.saturating_sub(filter as usize + hint as usize).max(1))
+}
+
+/// The year picker: sized to the terminal (not to the number of sets), with a filter line, the
+/// rows around the cursor, a key hint when there is room and `a–b of n` on the bottom border.
+/// Writes back the scroll offset, the page size and the row hit areas.
+fn draw_year_picker(frame: &mut Frame, area: Rect, app: &mut App) {
+    let spinner = app.spinner();
+    let Some(Modal::Years(p)) = &mut app.modal else { return };
+    let vis = p.visible();
+    let label_w = p.items.iter().map(|e| e.label.chars().count()).max().unwrap_or(4).clamp(4, 16);
+    // Border + filter line + rows + hint line.
+    let r = centered(area, 56, (vis.len().max(1) as u16).saturating_add(4).max(6));
+    if r.width < 3 || r.height < 3 {
+        return;
+    }
+    let (show_filter, show_hint, rows) = picker_rows(r.height as usize - 2);
+    p.page = rows;
+    // Keep the cursor visible.
+    p.offset = p.offset.min(vis.len().saturating_sub(rows));
+    if p.cursor < p.offset {
+        p.offset = p.cursor;
+    } else if p.cursor >= p.offset + rows {
+        p.offset = p.cursor + 1 - rows;
+    }
+    let indicator = match vis.len() {
+        0 => " no match ".to_string(),
+        n => format!(" {}–{} of {n} ", p.offset + 1, (p.offset + rows).min(n)),
+    };
+    frame.render_widget(Clear, r);
+    let block = modal_block("Year").title_bottom(Line::styled(indicator, dim()).right_aligned());
+    let inner = block.inner(r);
+    frame.render_widget(block, r);
+    let mut lines = Vec::new();
+    if show_filter {
+        lines.push(if p.filter.is_empty() {
+            Line::styled("type to filter", dim())
+        } else {
+            Line::from(vec![
+                Span::styled("filter: ", dim()),
+                Span::styled(format!("{}▏", p.filter), Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD)),
+            ])
+        });
+    }
+    let y0 = inner.y + show_filter as u16;
+    for (row, (vi, &ii)) in vis.iter().enumerate().skip(p.offset).take(rows).enumerate() {
+        let e = &p.items[ii];
+        let sel = vi == p.cursor;
+        let st = if sel { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { Style::new() };
+        let days = match e.with_solutions {
+            0 => "no solutions".to_string(),
+            1 => "1 day with solutions".to_string(),
+            n => format!("{n} days with solutions"),
+        };
+        let marker = progress_marker(&e.progress, spinner).unwrap_or_else(|| Span::raw(" "));
+        let stars = set_stars_span(e.stars);
+        let pad = 5usize.saturating_sub(stars.content.chars().count());
+        // The `▶` survives NO_COLOR; reverse video on the label too.
+        let label_style = if sel { st.add_modifier(Modifier::REVERSED) } else { st };
+        lines.push(Line::from(vec![
+            Span::styled(if sel { "▶ " } else { "  " }, st),
+            Span::styled(format!("{:<label_w$}", truncate(&e.label, label_w)), label_style),
+            Span::raw(" "),
+            marker,
+            Span::raw(" ".repeat(pad)),
+            stars,
+            Span::raw("  "),
+            Span::styled(days, dim()),
+        ]));
+        app.hits.year_rows.push((Rect { x: inner.x, y: y0 + row as u16, width: inner.width, height: 1 }, vi));
+    }
+    if vis.is_empty() {
+        lines.push(Line::styled("(no match; Backspace edits the filter)", dim()));
+    }
+    if show_hint {
+        while lines.len() + 1 < inner.height as usize {
+            lines.push(Line::from(""));
+        }
+        lines.push(Line::styled("↑↓ PgUp/PgDn · Enter show · Esc close", dim()));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
 }

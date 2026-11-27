@@ -366,7 +366,7 @@ fn list_shows_one_year_with_day_rows() {
     assert!(screen.contains("◂ 2025 ▸  1★"), "{screen}");
     // The title is truncated so the part and the solutions stay visible.
     assert!(screen.contains("01 ★☆ Secret En… · p2 · 2 solutions ▸"), "part 2 after part 1 is solved: {screen}");
-    assert!(screen.contains("02 ☆☆ · p1 · (no solution)"), "{screen}");
+    assert!(screen.contains("02 ☆☆ • new · p1 · (no solution)"), "unread: {screen}");
     assert!(screen.contains("03 locked"), "{screen}");
     assert!(!screen.contains("Guard Gallivant"), "only one year: {screen}");
     // Expand the multi-solution day: indented solution rows.
@@ -421,4 +421,186 @@ fn tree_cursor_is_reverse_video() {
     assert!(reversed.chars().filter(|c| c.is_alphanumeric()).count() >= 2, "a highlighted tree row: {reversed:?}");
     // ...plus a colour-independent marker (NO_COLOR terminals drop most attributes).
     assert!(reversed.contains('›'), "cursor marker: {reversed:?}");
+}
+
+fn press(c: crossterm::event::KeyCode) -> Action {
+    Action::Key(crossterm::event::KeyEvent::from(c))
+}
+
+/// The list over `list_tree()` with 2025's progress status and its first two days' stars set.
+fn list_with(status: ProgressStatus, stars: [Option<u8>; 2]) -> App {
+    let mut tree = list_tree();
+    tree.sets[0].progress = status;
+    tree.sets[0].puzzles[0].stars = stars[0];
+    tree.sets[0].puzzles[1].stars = stars[1];
+    // Nothing known: the locked day has no stars either (`days::sets` treats any `Some` as known).
+    if stars == [None, None] {
+        tree.sets[0].puzzles[2].stars = None;
+    }
+    let mut app = App::new(adv_viz_tui::TuiRegistry::builtin(), 2);
+    app.set_tree(tree);
+    app
+}
+
+#[test]
+fn unknown_stars_differ_from_zero() {
+    let core = FakeCore { session: session() };
+    let mut app = list_with(ProgressStatus::Unknown, [None, None]);
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("◂ 2025 ▸  ?★ ⟳"), "unknown total: {screen}");
+    assert!(screen.contains("01 ?? Secret"), "unknown day: {screen}");
+    assert!(screen.contains("02 ?? • new"), "{screen}");
+    // Known zero stays ☆☆ and the total is 0★.
+    let mut app = list_with(ProgressStatus::Known, [Some(0), Some(0)]);
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("◂ 2025 ▸  0★ ⟳"), "{screen}");
+    assert!(screen.contains("01 ☆☆ Secret"), "{screen}");
+    assert!(!screen.contains("??"), "{screen}");
+    assert!(app.hits.year_refresh.is_some());
+}
+
+#[test]
+fn loading_shows_a_spinner_that_advances_on_tick() {
+    let core = FakeCore { session: session() };
+    // Day 1 has cached stars, day 2 has none.
+    let mut app = list_with(ProgressStatus::Loading, [Some(1), None]);
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("◂ 2025 ▸  1★ ⠋"), "spinner instead of the refresh button: {screen}");
+    assert!(!screen.contains('⟳'), "{screen}");
+    assert!(app.hits.year_refresh.is_none());
+    assert!(screen.contains("01 ★☆ Secret"), "cached stars still shown: {screen}");
+    assert!(screen.contains("02 ⠋  • new"), "spinner for unknown stars: {screen}");
+    let t0 = std::time::Instant::now();
+    update(&mut app, Action::Tick(t0));
+    update(&mut app, Action::Tick(t0 + Duration::from_millis(100)));
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("◂ 2025 ▸  1★ ⠙") && screen.contains("02 ⠙ "), "next frame: {screen}");
+    update(&mut app, Action::Tick(t0 + Duration::from_millis(200)));
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("02 ⠹ "), "{screen}");
+}
+
+#[test]
+fn failed_fetch_marker_and_status_message() {
+    let core = FakeCore { session: session() };
+    let mut app = list_with(ProgressStatus::Failed("network down".into()), [Some(1), None]);
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("◂ 2025 ▸  1★ ! ⟳"), "{screen}");
+    let status = screen.lines().last().unwrap();
+    assert!(status.contains("! 2025: network down"), "{status}");
+    assert!(screen.contains("02 ?? "), "unknown stays ??: {screen}");
+    // Only while the list is focused.
+    app.focus = Focus::Pane;
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(!screen.lines().last().unwrap().contains("network down"), "{screen}");
+}
+
+#[test]
+fn unread_puzzles_are_marked() {
+    let core = FakeCore { session: session() };
+    let mut tree = list_tree();
+    // A title known from elsewhere but the description not downloaded: marker + title.
+    tree.sets[0].puzzles[0].downloaded = false;
+    let mut app = App::new(adv_viz_tui::TuiRegistry::builtin(), 2);
+    app.set_tree(tree);
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("01 ★☆ • Secret"), "{screen}");
+    assert!(screen.contains("02 ☆☆ • new"), "{screen}");
+    assert!(screen.contains("03 locked"), "{screen}");
+    assert!(!screen.contains("03 locked •"), "locked days are not unread: {screen}");
+    // Read puzzles have no marker.
+    let mut app = App::new(adv_viz_tui::TuiRegistry::builtin(), 2);
+    app.set_tree(list_tree());
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("01 ★☆ Secret"), "{screen}");
+}
+
+/// 300 sets labelled 2026 down to 1727 (other sources may have many sets). 2025 is loading,
+/// 2024 is unknown.
+fn many_sets() -> TreeModel {
+    let template = list_tree().sets[1].clone();
+    TreeModel {
+        sets: (0..300u32)
+            .map(|i| {
+                let mut s = template.clone();
+                s.set = 2026 - i;
+                s.label = s.set.to_string();
+                s.progress = if i == 1 { ProgressStatus::Loading } else { ProgressStatus::Known };
+                if i == 2 {
+                    s.progress = ProgressStatus::Unknown;
+                    s.puzzles[0].stars = None;
+                }
+                s
+            })
+            .collect(),
+    }
+}
+
+fn picker_app() -> (App, FakeCore) {
+    let core = FakeCore { session: session() };
+    let mut app = App::new(adv_viz_tui::TuiRegistry::builtin(), 2);
+    app.set_tree(many_sets());
+    app.set_year(2026);
+    update(&mut app, Action::YearPicker);
+    (app, core)
+}
+
+#[test]
+fn year_picker_scrolls_in_a_small_terminal() {
+    use crossterm::event::KeyCode;
+    let (mut app, core) = picker_app();
+    let screen = render(&mut app, &core, 40, 12);
+    assert!(screen.contains(" Year "), "{screen}");
+    assert!(screen.contains("1–8 of 300"), "scroll indicator: {screen}");
+    assert!(screen.contains("▶ 2026"), "{screen}");
+    assert!(screen.contains("2025 ⠋"), "loading set shows the spinner: {screen}");
+    assert!(screen.contains("2024     ?★"), "unknown set: {screen}");
+    assert!(screen.contains("1 day with"), "days with solutions: {screen}");
+    assert!(!screen.contains("2018"), "only what fits: {screen}");
+    // PgDn moves a page (the rows that were shown); the cursor stays visible.
+    update(&mut app, press(KeyCode::PageDown));
+    let screen = render(&mut app, &core, 40, 12);
+    assert!(screen.contains("▶ 2018"), "{screen}");
+    assert!(screen.contains("2–9 of 300"), "{screen}");
+    update(&mut app, press(KeyCode::End));
+    let screen = render(&mut app, &core, 40, 12);
+    assert!(screen.contains("▶ 1727") && screen.contains("293–300 of 300"), "{screen}");
+    // Down past the end stays on the last row.
+    update(&mut app, press(KeyCode::Down));
+    let screen = render(&mut app, &core, 40, 12);
+    assert!(screen.contains("▶ 1727"), "{screen}");
+    // Up scrolls only once the cursor passes the top row.
+    for _ in 0..8 {
+        update(&mut app, press(KeyCode::Up));
+    }
+    let screen = render(&mut app, &core, 40, 12);
+    assert!(screen.contains("▶ 1735") && screen.contains("292–299 of 300"), "{screen}");
+    // Filtering narrows the list.
+    for c in "19".chars() {
+        update(&mut app, press(KeyCode::Char(c)));
+    }
+    let screen = render(&mut app, &core, 40, 12);
+    assert!(screen.contains("filter: 19"), "{screen}");
+    assert!(screen.contains("1–8 of 102"), "2019, 1900–1999, 1819: {screen}");
+    assert!(screen.contains("▶ 2019"), "{screen}");
+    for c in "zz".chars() {
+        update(&mut app, press(KeyCode::Char(c)));
+    }
+    let screen = render(&mut app, &core, 40, 12);
+    assert!(screen.contains("no match"), "{screen}");
+}
+
+#[test]
+fn year_picker_renders_in_tiny_terminals() {
+    use crossterm::event::KeyCode;
+    let (mut app, core) = picker_app();
+    for (w, h) in [(40, 12), (20, 6), (12, 4), (5, 3), (1, 1), (200, 3)] {
+        render(&mut app, &core, w, h);
+        update(&mut app, press(KeyCode::End));
+        let screen = render(&mut app, &core, w, h);
+        if (w, h) == (20, 6) {
+            assert!(screen.contains("▶ 1727"), "the cursor stays visible: {screen}");
+        }
+        update(&mut app, press(KeyCode::Home));
+    }
 }
