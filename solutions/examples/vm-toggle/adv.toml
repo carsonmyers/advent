@@ -1,0 +1,26 @@
+# adv solution manifest (rendered by hand from templates/rust).
+#
+# EXAMPLE ONLY: this is the worked example of the custom `asm` view kind (see
+# crates/adv-viz-custom/GUIDE.md). It runs an invented toggle-VM language, not the real
+# 2015 day 25 puzzle: aoc/2015/25 part 1 is just a placeholder puzzle id so that the manifest is
+# valid. Run it on sample.txt; the real 2015/25 input will fail to parse.
+name = "vm-toggle-example"
+language = "rust"
+description = "EXAMPLE: invented self-modifying toggle VM, emitting the custom `asm` view"
+
+[build]
+command = ["cargo", "build", "--release", "--quiet"]
+env = { CARGO_TARGET_DIR = "${ADV_ROOT}/.adv/target" }
+
+[run]
+command = ["cargo", "run", "--release", "--quiet", "--"]
+env = { CARGO_TARGET_DIR = "${ADV_ROOT}/.adv/target" }
+
+[watch]
+exclude = ["target/**"]
+
+[[solves]]
+event = "aoc"
+year = 2015
+day = 25
+parts = [1, 2]

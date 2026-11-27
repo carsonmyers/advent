@@ -1,0 +1,20 @@
+[package]
+name = "vm_toggle"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Rendered by hand from templates/rust (name = "vm-toggle", event aoc, year 2015, day 25,
+# sdk_rel = "../../.."). All Rust solutions share one CARGO_TARGET_DIR, so the binary name
+# includes the puzzle id.
+[[bin]]
+name = "aoc_2015_25_vm_toggle"
+path = "src/main.rs"
+
+# An empty workspace table makes this solution its own workspace wherever it lives.
+[workspace]
+
+[dependencies]
+adv-sdk = { path = "../../../crates/adv-sdk" }
+adv-user = { path = "../../../lib/rust" }
+serde_json = "1"
