@@ -1085,3 +1085,12 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Added the shared view-model `adv_app::days` (`sets`, `default_set`, `current_part`, `day_rows`, `DayRow`), with 4 unit
   tests, so the TUI and GUI apply identical rules. `TreeSolution` now derives `PartialEq`.
 - Launched two WPs in parallel worktrees: **5a** TUI list (`crates/adv-tui`) and **5b** GUI list (`apps/adv-gui`).
+- Merged `wp/5b` (GUI list: year ComboBox with ◀/▶ persisted as `adv.year`, one row per day, multi-solution rows
+  collapsible) and `wp/5a` (TUI list: `◂ 2024 ▸` title, `<`/`>` keys, `y` picker, one row per day, only multi-solution
+  days expand). Tests: adv-gui 25, adv-tui 29; workspace clippy clean.
+- Visual checks on screen: the GUI list (2024 and 2015; 2015 Day 1 shows "5 solutions", Day 25 shows its single solution
+  inline) and the TUI list (year switching, expansion, opening 2015/25 with the asm view, the year picker).
+- Integrator fixes after the visual check: GUI part chips placed before the variable-width day label so they align;
+  TUI list no longer shows a dangling `·` badge for solutions that haven't run yet.
+- Known follow-ups: the picker and title star counts for years not yet fetched this session come from local state;
+  the TUI can't use `today` for the default year (AppCore doesn't expose it); the TUI year picker doesn't scroll.

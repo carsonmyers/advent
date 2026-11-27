@@ -294,9 +294,12 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
                         0 => suffix.push(Span::styled(" · (no solution)", dim())),
                         1 => {
                             let s = &day.solutions[0];
-                            let (sym, st) = badge(s.sample_verdict.as_ref());
                             suffix.push(Span::raw(format!(" · {}", s.name)));
-                            suffix.push(Span::styled(format!(" {sym}"), st));
+                            // No badge until the solution has run (a bare `·` read as a dangling separator).
+                            if let Some(v) = s.sample_verdict.as_ref() {
+                                let (sym, st) = badge(Some(v));
+                                suffix.push(Span::styled(format!(" {sym}"), st));
+                            }
                         }
                         n => {
                             let arrow = if list.is_expanded(day) { "▾" } else { "▸" };
@@ -326,8 +329,10 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
                     if let Some(l) = &s.language {
                         spans.push(Span::styled(format!(" · {l}"), dim()));
                     }
-                    let (sym, st) = badge(s.sample_verdict.as_ref());
-                    spans.push(Span::styled(format!(" {sym}"), st));
+                    if let Some(v) = s.sample_verdict.as_ref() {
+                        let (sym, st) = badge(Some(v));
+                        spans.push(Span::styled(format!(" {sym}"), st));
+                    }
                 }
             }
         }
