@@ -1130,3 +1130,12 @@ registration), the example solution `solutions/examples/vm-toggle`, and
   so `Loading`/`Failed` without data stays `?★`; a fetched set with nothing unlocked totals 0. New test
   `set_stars_unknown_until_data`.
 - Workspace: 387 tests pass, clippy clean.
+- Visual verification against the live site (Windows 11):
+  - GUI start-up shows cached stars at once, with no network; the only request was the daily check of 2025.
+  - The per-year ⟳ refresh rewrites the cache; a throttled refresh shows the spinner with the cached 22★ kept visible.
+    "new" pills show on undownloaded days.
+  - TUI with 2016/2017 uncached: `?★` plus spinners in the title and day rows, then `0★` and `☆☆` once fetched
+    (known zero); `• new` unread markers; the year picker shows real stars, filters (`201` gives 5 of 5) and scrolls in a
+    small window (`1–9 of 11`).
+  - Network use during this check: 2025 (daily) + 2024 + 2023 (manual) + 2016/2017 (proactive) + 2025 (daily, second
+    project) + 2017 day 1 description; all throttled.
