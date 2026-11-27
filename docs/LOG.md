@@ -374,3 +374,5 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
   to the protocol.
 - Open (1b/1a): watcher owner lookup is case-insensitive on Windows while `Registry::owner_of` is lexical. Fine
   for now because both receive canonicalized paths from the same sources; revisit if mismatches show up.
+- Launched WP 2a (CLI verbs) and WP 2b (adv-app engine) now that core, provider, auth, watch and viz are merged.
+  2a's e2e tests use the Go demo plus a zero-SDK helper; the Rust demo will be added once WP 1f merges.

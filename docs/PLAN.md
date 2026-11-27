@@ -330,8 +330,8 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 1e viz | merged | 28 tests; interned u32 grid cells; segment keyframes |
 | 1f rust-sdk | todo | |
 | 1g go-sdk | merged | 92/92 conformance; `go run .` template |
-| 2a cli | todo | |
-| 2b app-core | todo | |
+| 2a cli | in progress | |
+| 2b app-core | in progress | |
 | 2c viz-tui | in progress | started early (needs only adv-viz) |
 | 2d viz-egui | in progress | started early (needs only adv-viz) |
 | 3a tui | todo | |
