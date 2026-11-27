@@ -523,3 +523,125 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
   early, since it only needs adv-viz, adv-viz-tui and adv-viz-egui, which are all merged.
 - The usage limit interrupted 2a, 2b, 3c, 4a and 4b again. After the reset they were resumed in place, told to check
   that their worktree was intact and to recreate it from their branch if not.
+
+# WP 2b — adv-app log
+
+## 2026-11-27 · wp/2b
+**Created / changed**
+- `crates/adv-app/src/lib.rs`: implemented `AppCore` (the private stub field was replaced). The
+  existing public signatures are unchanged. Added public items: `Services`, `AocValidator`,
+  `AppCore::{start_with, start_with_services, with_scene, scene_for, provider_labels,
+  parts_per_puzzle, web_url, registry, templates, select_set}`, `RunRecord::new`,
+  `PuzzleSession::{run, runs_for, is_running, visible_parts}`, and re-exports `Labels` and `Scene`.
+  Added a `no_run` UI-loop doc example.
+- `crates/adv-app/src/engine.rs`: shared state, command handlers, provider, discovery, watcher,
+  state saving and the main loop.
+- `crates/adv-app/src/runs.rs`: run batches and event folding/coalescing.
+- `crates/adv-app/src/tree.rs`: tree building and verdict aggregation.
+- `crates/adv-app/tests/app.rs` (15 integration tests), `tests/bin/fake.rs` (the
+  `adv-app-fake-solution` helper bin).
+- `crates/adv-app/Cargo.toml`: added `async-trait` (workspace dependency) and the `[[bin]]`.
+- `crates/adv-app/GUIDE.md`, this log.
+
+**Decisions**
+- Commands are handled in order on the engine loop. Only awaiting work is spawned, so the
+  `Open` → `RunSample` order holds: the session exists synchronously.
+- Run ownership uses generations: a slot's generation lives in the session `Slot` (next to the
+  records), so a superseded run can't write into the new record. Lock order: engine → slot → UI locks.
+- Samples of one part/solution run sequentially in one task, building only once, to avoid
+  concurrent builds of the same project. Cancellation is per batch.
+- Coalescing: lifecycle `RunEvent`s are forwarded as `Event::Run`. Output (`Line`/`Stderr`/
+  `BuildOutput`) is folded in and signalled by a `SessionChanged` at most every 30 ms.
+- Verdicts are only set for runs that exited. A cancelled, timed-out or failed build has `verdict = None`.
+- Submit also refuses `Fail` (an answer that differs from the known accepted one) and doesn't resend
+  an already accepted answer (`Notice`). This is stricter than the brief, which only asked to refuse
+  KnownWrong.
+- Accepted answers shown on a description are copied into `state.solved`, so the tree and the
+  real-run verdicts know them.
+- Login saves to the keyring and falls back to the default token file when the keyring is
+  unavailable (a capturing validator keeps the user name, so it isn't validated twice).
+- `select_set(set)` was added instead of a new `Command` variant (that would change the contract
+  enum). Progress is fetched only when the store has a token.
+- Restored tabs are reopened before `start` returns, inside the runtime context, so
+  `open_sessions()` is right immediately.
+- A test constructor `start_with_services` injects the provider, validator and credential store, so
+  tests never touch the real keyring. `start` → `start_with` → `start_with_services`.
+
+**Commands run**
+- `cargo build -p adv-app`: the first attempt failed because `gen` is a reserved keyword in edition
+  2024; renamed it to `generation`. Then OK.
+- `cargo test -p adv-app`: the first run had 14/15 passing. The failure was that restored tabs
+  weren't visible right after `start`, which was fixed by restoring synchronously. Since then
+  15/15 + 1 unit + 1 doctest pass, repeated 4× with no flakes (~0.85 s).
+- `cargo clippy -p adv-app --all-targets`: clean. `cargo fmt -p adv-app`.
+
+**Requests for integration**
+- `Cargo.lock` needs `async-trait` under `adv-app` (regenerated at merge; not committed here).
+- Optional: a `Command::SelectSet(u32)` variant could replace `AppCore::select_set` if the front
+  ends prefer commands.
+
+# WP 2a (cli) — action log
+
+## 2026-11-27 · wp/2a
+- `git switch -c wp/2a`. Read `docs/WP.md` and `docs/PLAN.md`; the guides of adv-core, adv-provider, adv-auth,
+  adv-watch, adv-protocol, adv-viz and sdk/go; `templates/go`; and the relevant sources (cursor, state, verdict,
+  samples, scaffold, run, `AocProvider`, auth `login_paste`/`auth_status`).
+- Implemented every verb in `apps/adv/src/cli/`, split into `mod.rs` (clap, `Ctx`, errors), `style`, `target`,
+  `check`, `solve` (solve + submit), `output`, `render`, `challenge`, `list`, `progress`, `new`, `fetch`, `auth`
+  and `init`.
+- Cargo.toml: added `adv-viz`, `crossterm`, `serde`, `serde_json`, `toml` and `async-trait` (workspace deps),
+  the tokio `signal` feature (for Ctrl-C in `--watch`), and a `[[bin]] adv-e2e-echo` (`tests/bin/echo.rs`,
+  `test = false`).
+- Decisions:
+  - **The last real-run answer goes in `.adv/cli-last.toml`** (CLI-owned), because `State` is adv-core's
+    contract. `adv submit` with no answer uses it.
+  - **Added `--yes` to `submit` and a global `--no-color`.** No other public signature changed. `main.rs` is
+    untouched.
+  - **`ADV_OFFLINE=1`:** the `TokenFn` returns `None`, so no request is ever made. Without it, the e2e tests could
+    pick up a developer's keyring token and hit adventofcode.com. The test config also points `base_url` at a
+    closed port.
+  - **Non-interactive behavior** (stdin or stdout not a TTY):
+    - `Choose` → an error listing the candidates (use `-s`);
+    - `NoSolution` → an `adv new` hint, exit 1;
+    - an Unknown answer → not submitted, with a hint;
+    - `init` → no contact prompt (it prints where to set `aoc.user_agent`);
+    - `new` → defaults.
+  - **Exit codes:** 1 for failures, 2 for "no samples".
+  - **The `-vv` scene render needs an explicit `-vv`.** The configured `sample_verbosity` (2) alone streams
+    logs but does not render the scene.
+  - **`solve` uses the description answer only when the page is already cached**, so it never fetches just to
+    judge.
+  - **Known-wrong and Fail verdicts are never submitted**, even with `--submit`/`--yes`.
+  - **e2e examples run in place:** `solution_roots` in the temp project is set to the absolute path of
+    `solutions/examples/<demo>`, so `go.mod`'s `replace ../../../sdk/go` stays valid.
+- Created `solutions/examples/go-demo/` (a copy of `sdk/go/examples/demo/main.go`, `adv.toml` running `go run .`
+  with `GOWORK=off`, and a `go.mod` with `replace adv.local/sdk => ../../../sdk/go`) and
+  `solutions/examples/plain-demo/` (zero-SDK Python). Both claim aoc 2015 day 1, parts 1 and 2.
+- Commands and outcomes:
+  - The first `cargo build -p adv` compiled cleanly.
+  - First `cargo test -p adv`: two unit-test assertions were wrong (heading spaces are Plain spans; at width 24
+    the link URL wraps). I fixed the tests.
+  - The e2e `solve` test then panicked: `Runner::start` was called outside the runtime (the
+    `block_on(stream_run(runner.start(..)))` argument is evaluated before `block_on` runs). I moved the call
+    into an `async` block.
+  - Final: 22 unit tests and 13 e2e tests pass. The Go and Python demos actually ran; they were not skipped.
+  - `cargo clippy -p adv --all-targets`: one `single_match` warning, fixed, now clean. `cargo fmt -p adv`
+    applied.
+  - A manual `check --watch` run in a temp project re-ran after a file edit. A manual `-vv` run of the Go demo
+    showed the grid and the values.
+- Did not commit `Cargo.lock` (it is regenerated at merge).
+- **Requests for integration:**
+  - The Rust SDK (WP 1f) was merged after this branch started. A `solutions/examples/rust-demo/` e2e example
+    is left to the integrator.
+  - The `adv-e2e-echo` bin is installed by `cargo install --path apps/adv`. If that matters, move it behind a
+    feature or into a separate test-support crate.
+
+## 2026-11-27 · main
+- Merged `wp/2b` (adv-app): 17 tests pass. Accepted the stricter submit rules (also refuses an answer differing from
+  the accepted one, and doesn't resend an accepted answer). Regenerated Cargo.lock.
+- Merged `wp/2a` (CLI): 22 unit + 13 e2e tests pass (Go and Python demos ran). Accepted the `ADV_OFFLINE=1` env,
+  the `.adv/cli-last.toml` for the last answer, and `--yes`/`--no-color`. Regenerated Cargo.lock.
+- Integrator follow-up for 2a: added `solutions/examples/rust-demo` (Rust SDK demo with its own target dir) and the
+  `check_rust_demo` e2e test, which passes. Open items: the `adv-e2e-echo` helper bin gets installed by `cargo install`,
+  and `adv init` doesn't create `lib/<lang>/` (the repo ships them).
+- Launched WP 3a (TUI) and WP 3b (GUI).

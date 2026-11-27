@@ -1,0 +1,21 @@
+# Example solution (Rust SDK) used by apps/adv/tests/e2e.rs. Invented puzzle: see src/main.rs.
+# Unlike templates/rust it builds into its own target/ (not the shared .adv/target) so the e2e
+# test's temporary project roots don't trigger a full rebuild every time.
+name = "rust-demo"
+language = "rust"
+description = "Rust SDK demo: sum of ints (part 1), reachable cells on a grid with BFS viz (part 2)"
+
+[build]
+command = ["cargo", "build", "--release", "--quiet"]
+
+[run]
+command = ["cargo", "run", "--release", "--quiet", "--"]
+
+[watch]
+exclude = ["target/**"]
+
+[[solves]]
+event = "aoc"
+year = 2015
+day = 1
+parts = [1, 2]

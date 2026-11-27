@@ -360,6 +360,27 @@ fn check_go_demo() {
 }
 
 #[test]
+fn check_rust_demo() {
+    if !has("cargo") {
+        eprintln!("skipping: cargo not on PATH");
+        return;
+    }
+    let demo = repo_root().join("solutions/examples/rust-demo");
+    let p = project(&[slash(&demo)]);
+    write_samples(
+        p.path(),
+        "[[part1]]\ninput = \"1 2 -3 4 5\\n\"\nexpected = \"9\"\nsource = \"user\"\n\n[[part2]]\ninput = \"1 2 -3 4 5\\n\"\nexpected = \"2\"\nsource = \"user\"\n",
+    );
+    let o = adv(p.path(), &["check", "-y", "2015", "-d", "1", "-p", "1"]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("PASS  9"), "{}", text(&o).0);
+    let o = adv(p.path(), &["check", "-p", "2", "-vv"]);
+    assert_code(&o, 0);
+    let (out, _) = text(&o);
+    assert!(out.contains("PASS  2") && out.contains("(grid)"), "{out}");
+}
+
+#[test]
 fn check_plain_python_demo() {
     if !has("python") {
         eprintln!("skipping: python not on PATH");

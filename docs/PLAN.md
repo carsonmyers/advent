@@ -330,12 +330,12 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 1e viz | merged | 28 tests; interned u32 grid cells; segment keyframes |
 | 1f rust-sdk | merged | 92/92 conformance; 256 MiB stack thread; unique bin names |
 | 1g go-sdk | merged | 92/92 conformance; `go run .` template |
-| 2a cli | in progress | |
-| 2b app-core | in progress | |
+| 2a cli | merged | 35 tests (+ rust-demo e2e); all verbs |
+| 2b app-core | merged | 17 tests; 30 ms coalesced SessionChanged |
 | 2c viz-tui | merged | 18 tests; half-block compact grid; shared style table |
 | 2d viz-egui | merged | 16 tests; texture path for huge grids |
-| 3a tui | todo | |
-| 3b gui | todo | |
+| 3a tui | in progress | |
+| 3b gui | in progress | |
 | 3c custom-viz | in progress | started early |
 | 4a python | in progress | |
 | 4b typescript | in progress | |
