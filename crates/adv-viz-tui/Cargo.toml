@@ -10,3 +10,5 @@ adv-viz.workspace = true
 adv-protocol.workspace = true
 ratatui.workspace = true
 serde_json.workspace = true
+# Crate-local (already in the lock via ratatui): display widths for wrapping/clipping.
+unicode-width = "0.2"
