@@ -1,0 +1,145 @@
+# adv-gui — guide
+**Purpose / where it fits:** the egui desktop front end (eframe 0.37 + egui_dock 0.22). It is a thin
+UI over [`adv_app::AppCore`](../../crates/adv-app/GUIDE.md): it sends `Command`s, drains `Event`s once
+per frame and reads the tree/sessions through short locks. Scenes are drawn by
+[`adv-viz-egui`](../../crates/adv-viz-egui/GUIDE.md) (`scene_ui`, `timeline_ui`); custom kinds
+come from `adv_viz_custom::{register_kinds, register_egui}`.
+
+The crate is a library plus a binary: `src/main.rs` only creates the window, and everything else is
+in the library so the headless smoke test can drive it.
+
+## UI tour
+- **Top bar:** `adv` with the provider's name, **⟳ Refresh** (`Command::Refresh`), the auth status
+  (token found / logged in as … / not logged in), **Login…**, and a theme toggle (persisted).
+- **Left panel, the tree:** sets newest first (`Year 2025  ★ 7`, as `CollapsingHeader`s; expanding one calls
+  `core.select_set`), then puzzles (`★☆ Day 1: Title`, `🔒 Day 9` for locked ones), then parts
+  (`Part 1 ✔`), then solutions (`name (language)` plus a verdict badge).
+  - Clicking a puzzle opens or focuses its tab.
+  - Clicking a solution opens the puzzle and sends `PickSolution`.
+  - Right-clicking a puzzle or part shows **New solution…**, which opens the scaffold dialog.
+- **Dock:** one tab per `core.open_sessions()` entry. Tabs can be dragged and split. Closing a tab sends `Close`.
+  Each tab has:
+  - **Header:** the title, a **puzzle page ↗** link (`core.web_url`), **Fetch**, the part selector (✔ =
+    solved), a solution combo (with *New solution…*), the **Description**/**Log** toggles, the
+    session's `last_error` and the accepted answer.
+  - **Description:** a resizable left panel. The `Doc` is rendered with `LayoutJob`s: headings, em (yellow/amber),
+    code and code-em on the code background, code blocks in a frame, and links via `hyperlink_to`.
+  - **Samples:** a collapsible list showing each sample's expected answer and the latest run badge and
+    answer for the selected solution, with ▶ to run one sample. Clicking a sample opens the editor (a multiline input
+    plus the expected answer) with Save → `SetSample`, Remove → `RemoveSample` and Cancel. **Add** opens a
+    blank editor (`index: None`). **▶ Run samples** runs all samples.
+  - **Output:**
+    - A run selector ("latest (auto)" or any run record of the part), **Run real input**,
+      **Submit…** and Cancel.
+    - A status line: a spinner, the badge, the duration, the answer and "expected" for a Fail.
+    - Below that is the scene (`scene_ui`), then the `timeline_ui` bar with an fps field and a `live` marker.
+  - **Log:** a resizable bottom panel with the build log and then stdout, stderr and protocol log lines,
+    colored by kind. It is virtualized with `show_rows` and sticks to the bottom.
+- **Dialogs** (`egui::Modal`):
+  - **Submit:** shows the part and answer. Only **Confirm submit** sends `Command::Submit`.
+  - **Scaffold:** template (from `core.templates()`), name, year, day and parts → `Scaffold`.
+  - **Login:** `adv_auth::manual_instructions("aoc")`, **Open login page** (`ctx.open_url`), and a
+    password-masked token field → `Login { token }`. It opens automatically on `AuthRequired`. It shows a
+    spinner while the token is validated and the error if validation fails.
+- **Toasts:** bottom-right, for `Notice`, `Error`, submit outcomes, scaffolding and login. They expire after 5 s
+  (errors after 10 s) and have a ✕ to dismiss.
+- **No project:** if no `.adv/` is found at or above the cwd, a screen explains `adv init` and offers
+  **Initialize project here** (`Project::init` with defaults, after which the engine starts).
+
+## Module map
+| file | key items |
+|---|---|
+| [src/main.rs](src/main.rs) | `main`: `NativeOptions` (title "adv", `persist_window`), and the creation callback that stores the `egui::Context` in a `OnceLock` read by the waker, starts `AppCore::start` with `kinds` = builtin + custom, restores the theme and checks the credential store once |
+| [src/lib.rs](src/lib.rs) | `Action` ([:27](src/lib.rs:27)), `tone_color`, `badge_ui`, `shape_texts` (test helper) |
+| [src/app.rs](src/app.rs) | `AdvApp` ([:54](src/app.rs:54)) with `new`, `with_core`, `show` ([:451](src/app.rs:451)) and the `eframe::App` impl; `CoreStarter`; `AuthStatus`; `egui_registry`/`kind_registry`; the private `Workspace` (`handle_events` [:130](src/app.rs:130), `sync_dock` [:178](src/app.rs:178), `ui` [:203](src/app.rs:203), `apply` [:313](src/app.rs:313)); `Viewer` (the `TabViewer`) |
+| [src/tree.rs](src/tree.rs) | pure `tree_view` ([:57](src/tree.rs:57)) → `SetView/PuzzleView/PartView/SolutionView`, `stars_text`; `tree_ui` ([:113](src/tree.rs:113)) |
+| [src/tab.rs](src/tab.rs) | `TabState` ([:43](src/tab.rs:43)), `SampleEditor`, `tab_ui` ([:145](src/tab.rs:145)), `samples_ui`, `output_ui` ([:393](src/tab.rs:393)), `log_ui`, `tab_title` |
+| [src/doc.rs](src/doc.rs) | `segments` (pure grouping of inlines), `doc_ui` ([:99](src/doc.rs:99)), `em_color` |
+| [src/modals.rs](src/modals.rs) | `SubmitDialog`, `ScaffoldDialog` (`request()` validation), `LoginDialog`, `DialogResult` |
+| [src/toasts.rs](src/toasts.rs) | `Toasts` (`push`, `prune` → time until the next expiry, `ui`) |
+| [src/logic.rs](src/logic.rs) | pure logic: `verdict_badge`/`run_badge`, `submit_state` ([:120](src/logic.rs:120)), `choose_run` ([:176](src/logic.rs:176)), `Playback` ([:219](src/logic.rs:219)), `sync_tabs`, `default_part`, `log_row`, `submit_outcome_text`, `format_duration` |
+| [tests/smoke.rs](tests/smoke.rs), [tests/bin/fake.rs](tests/bin/fake.rs) | the headless smoke test and its helper solution binary (`adv-gui-fake-solution`) |
+
+## Data flow & concurrency model
+- **Threads.** The UI thread never blocks. `AppCore` runs its own runtime thread, and its waker calls
+  `egui::Context::request_repaint`, so the UI redraws whenever events arrive. Commands are
+  fire-and-forget (`core.send`).
+- **Per frame** (`Workspace::ui`):
+  1. `drain_events`: `TreeChanged` re-clones the tree (it is not cloned every frame); auth, toast and dialog events are handled.
+  2. Top bar, then the tree panel.
+  3. `sync_dock`: the dock tabs are diffed against `open_sessions()`. Tabs the user just closed are kept out
+     (`closing`) until the engine has applied `Close`, so they don't flicker back.
+  4. `DockArea::show_inside` → `tab_ui` for each visible tab.
+  5. Dialogs.
+  6. The collected `Action`s are applied: send, focus, select_set, or open a dialog.
+- **Reading sessions.** `tab_ui` takes a small `Snap` (title, selection, the current part's samples and
+  run summaries) under one `with_session`. The description and the log are drawn *inside*
+  `with_session`, so nothing large is cloned; the log draws only its visible rows. The scene is drawn inside `with_scene(part, key,
+  frame)`, using the engine's per-run cache of the reconstructed frame. A frame that was thinned away falls back to the live scene.
+- **EguiCtx** is kept per tab, keyed by view id, with salt `"<event>/<set>/<day>/<view>"`. It holds zoom and pan,
+  and the salt keeps egui ids unique across tabs.
+- **Timeline/playback** (`logic::Playback`):
+  - `follow` shows the live scene while a run is going, and stays on it afterwards.
+  - Scrubbing or stepping turns `follow` off; going back to the last frame turns it on again.
+  - A new run (a different key or `started_at`) resets to following.
+  - Play advances `current` at the chosen fps from `stable_dt` and calls `request_repaint_after`.
+  - `timeline_ui`'s own one-step-per-call auto-advance is undone right after the call.
+- **Run selection** (`logic::choose_run`): in auto mode the output area shows the most recently started run, preferring the selected
+  solution. For a finished sample batch it shows the first sample, unless one is still running. Picking a run
+  in the combo pins it until it disappears. Run samples / Run real input switch back to auto mode.
+- **Submit enablement** (`logic::submit_state`): this uses the latest *real* run of the selected solution. Submit is disabled
+  while that run is running, has no answer, is Pass (already accepted), is KnownWrong, is Fail (it differs from the accepted
+  answer), or the part is already solved. The tooltip shows the reason.
+- **Persistence:** eframe `persistence` stores the window geometry (`persist_window`) and `adv.theme`.
+  Open tabs are restored by the engine (`state.open_tabs`), not by the GUI.
+
+## Extension points
+- **Adding a panel to the puzzle tab:**
+  1. Add any per-tab state you need to `TabState`.
+  2. In `tab_ui` ([src/tab.rs](src/tab.rs)), add an `egui::Panel::{left,right,bottom}((salt, id.set, id.puzzle))`
+     **before** the `CentralPanel`. Panels must be shown before the central panel in egui 0.37's
+     `Ui`-based panel API.
+  3. Read data inside `core.with_session(&tab.id, |s| …)` and keep the closure short.
+  4. Return what the user did as `Action`s through `cx.actions`, and never call `core.send` from drawing code.
+  5. Add a toggle next to Description/Log in the header if the panel should be optional.
+- **A new top-level dialog:** add an `Option<YourDialog>` to `Workspace`, an `Action` variant to open it,
+  and handle its `DialogResult` in the dialogs block of `Workspace::ui`.
+- **Custom view kinds** need nothing here. Register them in `adv-viz-custom` (`register_kinds` and
+  `register_egui`), which `kind_registry()` and `egui_registry()` call.
+- **Decision logic** belongs in `logic.rs`, as a pure function with a unit test.
+
+## Testing
+`cargo test -p adv-gui` (about 1 s after the build) and `cargo clippy -p adv-gui --all-targets` (clean).
+- **Unit tests (18):**
+  - badges and durations
+  - submit enablement for every verdict, running, no answer and solved
+  - submit outcome texts
+  - run choice (auto, sample batch, pinned, vanished)
+  - playback (follow, scrub, resume, new run, fps accumulation, end stop)
+  - `sync_tabs`, `default_part`, `log_row`
+  - tree rows (newest first, stars, lock, labels, badges)
+  - doc segment grouping, plus a headless doc render
+  - scaffold dialog defaults and validation, the submit and login commands
+  - toast expiry, cap and dismiss
+  - the sample editor
+- **`tests/smoke.rs` (3):** a real `AppCore::start_with_services` over a temp project, with a fake provider,
+  an in-memory credential store and the `adv-gui-fake-solution` process. It draws frames with
+  `Context::run_ui` + `RawInput` (1400×900) and asserts on painted text shapes:
+  - the tree and the "No puzzle open" screen
+  - opening day 1 → description, `Samples (1)`, **PASS**, the scene (`Accumulator`, `acc=6`), the tree
+    solution, the log (stdout and stderr), and a real run's answer in the output area
+  - the submit modal ("Submit answer?" / "Confirm submit")
+  - `AuthRequired` → the login modal opens by itself
+  - the no-project screen
+
+  No window is opened and nothing touches the network.
+
+## Known limitations / TODO
+- Not verified interactively. Everything was checked headlessly only: dragging and splitting dock tabs, modal focus,
+  toast clicks, and how the ★/☆/🔒/✔/⟳/☀/🌙 glyphs look in the default fonts.
+- The dock layout is not persisted. Tabs come back from the engine's `open_tabs` in one leaf.
+- The auth status at startup only says whether a token is stored; the token is not validated until the engine uses it.
+- The login service id is hardcoded to `aoc` (the only provider).
+- The sample editor is not refreshed if the samples change underneath it while it is open (Cancel and reopen).
+- The tree shows the selection only for open puzzles. Picking a solution for a puzzle that isn't open opens it.
+- Sets are labelled `Year <n>`, using `provider_labels().set`.

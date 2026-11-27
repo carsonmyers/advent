@@ -7,11 +7,27 @@ license.workspace = true
 
 [dependencies]
 adv-app.workspace = true
+adv-auth.workspace = true
 adv-core.workspace = true
+adv-protocol.workspace = true
 adv-viz.workspace = true
 adv-viz-egui.workspace = true
 adv-viz-custom = { workspace = true, features = ["egui"] }
-eframe.workspace = true
+# `persistence` stores the window size/position and the theme between launches.
+eframe = { workspace = true, features = ["persistence"] }
 egui.workspace = true
 egui_dock.workspace = true
 anyhow.workspace = true
+
+# Helper child process for the headless smoke test (tests/smoke.rs). Not shipped.
+[[bin]]
+name = "adv-gui-fake-solution"
+path = "tests/bin/fake.rs"
+test = false
+doc = false
+bench = false
+
+[dev-dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+tempfile.workspace = true

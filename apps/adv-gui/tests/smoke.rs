@@ -1,0 +1,260 @@
+//! Headless smoke test: a real `AppCore` over a temp project with a fake provider, an in-memory
+//! credential store and a real solution process (`adv-gui-fake-solution`), drawn through
+//! `AdvApp::show` with `egui::Context::run_ui`. No window, no network.
+
+use adv_app::{AppCore, AppOptions, Services};
+use adv_auth::{AuthError, Credential, CredentialSource, CredentialStore, SaveTarget, TokenValidator};
+use adv_core::doc::{Block, Doc, Inline};
+use adv_core::provider::*;
+use adv_core::samples::{Sample, SampleSet, SampleSource};
+use adv_core::{EventId, PartRef, Project, ProjectConfig, PuzzleId};
+use adv_gui::AdvApp;
+use chrono::{DateTime, Utc};
+use egui::{Context, Pos2, RawInput, Rect, vec2};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_adv-gui-fake-solution");
+const YEAR: u32 = 2025;
+const SOL: &str = "solutions/2025/day01/fake";
+
+#[derive(Default)]
+struct MemStore {
+    token: Mutex<Option<String>>,
+}
+
+impl CredentialStore for MemStore {
+    fn load(&self, _service: &str) -> Result<Option<Credential>, AuthError> {
+        Ok(self.token.lock().unwrap().clone().map(|token| Credential { token, source: CredentialSource::Keyring }))
+    }
+    fn save(&self, _service: &str, token: &str, _target: &SaveTarget) -> Result<CredentialSource, AuthError> {
+        *self.token.lock().unwrap() = Some(token.to_string());
+        Ok(CredentialSource::Keyring)
+    }
+    fn clear(&self, _service: &str) -> Result<(), AuthError> {
+        *self.token.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+struct FakeValidator;
+
+#[async_trait::async_trait]
+impl TokenValidator for FakeValidator {
+    async fn validate(&self, token: &str) -> Result<Option<String>, AuthError> {
+        if token == "good" { Ok(Some("tester".into())) } else { Err(AuthError::Invalid) }
+    }
+}
+
+struct FakeProvider {
+    store: Arc<MemStore>,
+}
+
+impl FakeProvider {
+    fn authed(&self) -> Result<(), ProviderError> {
+        if self.store.token.lock().unwrap().is_some() { Ok(()) } else { Err(ProviderError::NotAuthenticated) }
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for FakeProvider {
+    fn event(&self) -> EventId {
+        EventId::aoc()
+    }
+    fn labels(&self) -> Labels {
+        Labels { event: "Fake Code", set: "Year", puzzle: "Day" }
+    }
+    fn parts_per_puzzle(&self) -> u8 {
+        2
+    }
+    fn puzzles_in_set(&self, _set: u32) -> u32 {
+        12
+    }
+    fn sets(&self, _now: DateTime<Utc>) -> Vec<u32> {
+        vec![YEAR]
+    }
+    fn unlock_time(&self, id: &PuzzleId) -> DateTime<Utc> {
+        let s = if id.puzzle <= 3 { "2000-01-01T00:00:00Z" } else { "2100-01-01T00:00:00Z" };
+        s.parse().unwrap()
+    }
+    fn current(&self, _now: DateTime<Utc>) -> Option<PuzzleId> {
+        None
+    }
+    fn web_url(&self, id: &PuzzleId) -> String {
+        format!("https://example.invalid/{}/day/{}", id.set, id.puzzle)
+    }
+    async fn description(&self, id: &PuzzleId, _refresh: bool) -> Result<PuzzleDescription, ProviderError> {
+        self.authed()?;
+        let doc = Doc {
+            blocks: vec![
+                Block::Heading { level: 2, inlines: vec![Inline::Text { text: "--- Day 1: Gui Test ---".into() }] },
+                Block::Para {
+                    inlines: vec![
+                        Inline::Text { text: "For example, the sum is ".into() },
+                        Inline::CodeEm { text: "6".into() },
+                    ],
+                },
+                Block::Code { text: "1\n2\n3\n".into() },
+            ],
+        };
+        Ok(PuzzleDescription {
+            id: id.clone(),
+            title: "Gui Test".into(),
+            parts: vec![PartDescription { part: 1, doc, answer: None }],
+            samples: SampleSet {
+                part1: vec![Sample {
+                    input: "1\n2\n3\n".into(),
+                    expected: Some("6".into()),
+                    source: SampleSource::Extracted,
+                }],
+                part2: vec![],
+            },
+            fetched_at: Utc::now(),
+        })
+    }
+    async fn input(&self, _id: &PuzzleId) -> Result<String, ProviderError> {
+        self.authed()?;
+        Ok("10\n20\n".into())
+    }
+    async fn progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
+        self.authed()?;
+        Ok(SetProgress { set, stars: BTreeMap::new(), user: Some("tester".into()) })
+    }
+    async fn submit(&self, _part: &PartRef, _answer: &str) -> Result<SubmitOutcome, ProviderError> {
+        self.authed()?;
+        Ok(SubmitOutcome::Wrong { hint: None, wait: None })
+    }
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn start(project: &Project, authed: bool) -> AppCore {
+    let store = Arc::new(MemStore::default());
+    if authed {
+        *store.token.lock().unwrap() = Some("good".into());
+    }
+    let services = Services {
+        provider: Arc::new(FakeProvider { store: store.clone() }),
+        validator: Arc::new(FakeValidator),
+        store,
+    };
+    let options = AppOptions { waker: None, kinds: Some(adv_gui::app::kind_registry()), offline: false };
+    AppCore::start_with_services(project.clone(), options, services).unwrap()
+}
+
+fn project(tmp: &Path) -> Project {
+    let project = Project::init(tmp, ProjectConfig::default()).unwrap();
+    let fake = FAKE.replace('\\', "/");
+    write(
+        &project.root.join(SOL).join("adv.toml"),
+        &format!(
+            "name = \"fake\"\nlanguage = \"rust\"\n[run]\ncommand = ['{fake}']\n\
+             [[solves]]\nyear = {YEAR}\nday = 1\nparts = [1, 2]\n"
+        ),
+    );
+    project
+}
+
+fn input() -> RawInput {
+    RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400.0, 900.0))),
+        max_texture_side: Some(4096),
+        ..Default::default()
+    }
+}
+
+fn frame(ctx: &Context, app: &mut AdvApp) -> Vec<String> {
+    let mut out = ctx.run_ui(input(), |ui| app.show(ui));
+    out.textures_delta.clear();
+    adv_gui::shape_texts(&out.shapes)
+}
+
+/// Run frames until `pred` holds on the painted texts (panics after `secs`).
+fn frames_until(ctx: &Context, app: &mut AdvApp, secs: u64, pred: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let texts = frame(ctx, app);
+        if pred(&texts) {
+            return texts;
+        }
+        if Instant::now() > deadline {
+            panic!("timed out; last frame texts: {texts:#?}");
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+fn has(texts: &[String], needle: &str) -> bool {
+    texts.iter().any(|t| t.contains(needle))
+}
+
+#[test]
+fn opens_puzzle_runs_samples_and_shows_pass() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = project(tmp.path());
+    let core = start(&project, true);
+    let mut app = AdvApp::with_core(core);
+    let ctx = Context::default();
+
+    // The tree shows the set, the puzzles and the solution.
+    let texts = frames_until(&ctx, &mut app, 10, |t| has(t, "Year 2025"));
+    assert!(has(&texts, "No puzzle open"), "{texts:?}");
+
+    app.open(PuzzleId::aoc(YEAR, 1));
+    // The tab opens, the description loads, the samples run eagerly and pass.
+    let texts = frames_until(&ctx, &mut app, 30, |t| has(t, "PASS") && has(t, "Gui Test") && has(t, "acc=6"));
+    assert!(has(&texts, "Samples (1)"), "{texts:?}");
+    assert!(has(&texts, "Accumulator"), "scene view title missing: {texts:?}");
+    assert!(has(&texts, "fake (rust)"), "tree solution missing: {texts:?}");
+    // The log shows run output.
+    let texts = frames_until(&ctx, &mut app, 5, |t| has(t, "plain output line"));
+    assert!(has(&texts, "stderr fake stderr line"), "{texts:?}");
+    assert!(!app.submit_dialog_open());
+
+    // A real run (only on request) shows its answer in the output area (auto-selected run).
+    app.core().unwrap().send(adv_app::Command::RunReal { part: PuzzleId::aoc(YEAR, 1).part(1), solution: None });
+    frames_until(&ctx, &mut app, 30, |t| has(t, "fake · real input") && has(t, "30"));
+    let real = app
+        .core()
+        .unwrap()
+        .with_session(&PuzzleId::aoc(YEAR, 1), |s| {
+            s.runs_for(1).find(|r| r.key.input == adv_app::InputKindKey::Real).map(|r| r.verdict.clone())
+        })
+        .flatten();
+    assert!(real.is_some(), "real run record missing");
+
+    // Submit confirmation opens only on request; nothing is sent until Confirm.
+    app.request_submit(PuzzleId::aoc(YEAR, 1).part(1), "30".into());
+    let texts = frames_until(&ctx, &mut app, 5, |t| has(t, "Submit answer?"));
+    assert!(has(&texts, "Confirm submit"), "{texts:?}");
+    assert!(app.submit_dialog_open());
+}
+
+#[test]
+fn login_dialog_on_auth_required() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = project(tmp.path());
+    let core = start(&project, false);
+    let mut app = AdvApp::with_core(core);
+    let ctx = Context::default();
+    app.open(PuzzleId::aoc(YEAR, 1));
+    let texts = frames_until(&ctx, &mut app, 20, |t| has(t, "Session token"));
+    assert!(app.login_dialog_open());
+    assert!(has(&texts, "Open login page"), "{texts:?}");
+}
+
+#[test]
+fn no_project_screen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut app = AdvApp::new(tmp.path().to_path_buf(), Box::new(|_| anyhow::bail!("not used")));
+    assert!(!app.has_project());
+    let ctx = Context::default();
+    let texts = frame(&ctx, &mut app);
+    assert!(has(&texts, "No adv project here"), "{texts:?}");
+    assert!(has(&texts, "Initialize project here"), "{texts:?}");
+}
