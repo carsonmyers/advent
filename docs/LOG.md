@@ -1118,3 +1118,15 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Integrator fixes: the GUI stars column has a fixed width so chips stay aligned; `days::sets` ignores locked puzzles
   when deciding whether a set's stars are known (otherwise an unfetched year could show `0★` instead of `?★`; raised by 6b).
 - WP 6a was interrupted by the usage limit and resumed in place.
+- Merged `wp/6a`:
+  - **Provider cache:** `progress.toml` per year (no TTL for `cached_progress`), with a fallback to `calendar.html`;
+    `refresh_progress` forces a fetch; `has_cached_description`.
+  - **Engine:** startup reads every cached set; a single fetch worker queues uncached sets newest first; a daily
+    new-challenge check refreshes the newest set once per local day; user actions jump the queue with an immediate
+    `Loading`; `Failed` keeps cached stars; `stars: None` while there's no data; `downloaded` is tracked and updated
+    after description fetches.
+  - Tests: 23 adv-app, 38 adv-provider.
+- Integrator fix (raised by 6a): `days::sets` decides "known" from unlocked puzzles' star data rather than the status,
+  so `Loading`/`Failed` without data stays `?★`; a fetched set with nothing unlocked totals 0. New test
+  `set_stars_unknown_until_data`.
+- Workspace: 387 tests pass, clippy clean.

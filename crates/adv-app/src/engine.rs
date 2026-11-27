@@ -7,7 +7,8 @@
 use crate::runs::{self, RunItem};
 use crate::tree::{self, TreeInputs};
 use crate::{
-    AppOptions, Command, Event, InputKindKey, ProgressStatus, PuzzleSession, RunKey, RunRecord, Scene, Services, TreeModel,
+    AppOptions, Command, Event, InputKindKey, ProgressStatus, PuzzleSession, RunKey, RunRecord, Scene, Services,
+    TreeModel,
 };
 use adv_auth::{AuthError, SaveTarget, TokenValidator};
 use adv_core::provider::{Provider, ProviderError, PuzzleDescription, SetProgress, SubmitOutcome};

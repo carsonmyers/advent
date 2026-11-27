@@ -73,10 +73,12 @@ pub fn sets(tree: &TreeModel) -> Vec<SetEntry> {
         .map(|s| SetEntry {
             set: s.set,
             label: s.label.clone(),
-            // Known once progress was fetched, or once an *unlocked* puzzle has known stars (locked
-            // puzzles trivially have 0 and must not turn an unknown set into "0★").
-            stars: (s.progress != ProgressStatus::Unknown || s.puzzles.iter().any(|p| !p.locked && p.stars.is_some()))
-                .then(|| s.puzzles.iter().map(|p| p.stars.unwrap_or(0) as u32).sum()),
+            // Known iff some *unlocked* puzzle has known stars (the engine keeps `None` while a set has
+            // no progress data, even when Loading/Failed; locked puzzles trivially have 0 and must not
+            // turn an unknown set into "0★"). A Known set with nothing unlocked yet totals 0.
+            stars: (s.puzzles.iter().any(|p| !p.locked && p.stars.is_some())
+                || (s.progress == ProgressStatus::Known && s.puzzles.iter().all(|p| p.locked)))
+            .then(|| s.puzzles.iter().map(|p| p.stars.unwrap_or(0) as u32).sum()),
             progress: s.progress.clone(),
             with_solutions: s.puzzles.iter().filter(|p| p.parts.iter().any(|tp| !tp.solutions.is_empty())).count(),
         })
@@ -211,6 +213,33 @@ mod tests {
         // Unknown part numbers are ignored.
         let rows = day_rows(&t, 2024, |_| Some(9));
         assert_eq!(rows[0].part, 1);
+    }
+
+    #[test]
+    fn set_stars_unknown_until_data() {
+        let mut t = tree();
+        for p in &mut t.sets[1].puzzles {
+            p.stars = None;
+        }
+        for status in [ProgressStatus::Unknown, ProgressStatus::Loading, ProgressStatus::Failed("x".into())] {
+            t.sets[1].progress = status.clone();
+            assert_eq!(sets(&t)[1].stars, None, "{status:?} without data is unknown, not 0");
+        }
+        t.sets[1].puzzles[0].stars = Some(0);
+        assert_eq!(sets(&t)[1].stars, Some(0), "known zero");
+        // Locked puzzles alone don't make stars known...
+        let mut t = tree();
+        t.sets[1].puzzles.iter_mut().for_each(|p| {
+            p.stars = None;
+        });
+        t.sets[1].puzzles[0].locked = true;
+        t.sets[1].puzzles[0].stars = Some(0);
+        t.sets[1].progress = ProgressStatus::Loading;
+        assert_eq!(sets(&t)[1].stars, None);
+        // ...but a fetched set with nothing unlocked yet totals 0.
+        t.sets[1].puzzles.iter_mut().for_each(|p| p.locked = true);
+        t.sets[1].progress = ProgressStatus::Known;
+        assert_eq!(sets(&t)[1].stars, Some(0));
     }
 
     #[test]
