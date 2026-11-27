@@ -25,3 +25,7 @@ tao = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[[example]]
+name = "webview_login"
+required-features = ["webview-login"]
