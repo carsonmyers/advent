@@ -12,6 +12,32 @@
 //!   samples (cancelling in-flight runs of that session). Real input is **never** run implicitly.
 //! * `Submit` is only sent by front ends after explicit user confirmation.
 //!
+//! A minimal immediate-mode loop (see `GUIDE.md` for the event and command semantics):
+//! ```no_run
+//! use adv_app::{AppCore, AppOptions, Command, Event};
+//! # fn main() -> anyhow::Result<()> {
+//! let project = adv_core::Project::find(&std::env::current_dir()?)?;
+//! let core = AppCore::start(project, AppOptions::default())?;
+//! core.send(Command::Open(adv_core::PuzzleId::aoc(2025, 1)));
+//! loop {
+//!     for ev in core.drain_events() {
+//!         match ev {
+//!             Event::AuthRequired => { /* show the login dialog → Command::Login { token } */ }
+//!             Event::Error(msg) | Event::Notice(msg) => eprintln!("{msg}"),
+//!             _ => {} // everything else just means "redraw"
+//!         }
+//!     }
+//!     let tree = core.tree();
+//!     for id in core.open_sessions() {
+//!         core.with_session(&id, |s| {
+//!             let _ = (&s.description, &s.samples, s.runs.len()); // draw the tab
+//!         });
+//!     }
+//!     # let _ = tree; break;
+//! }
+//! # Ok(()) }
+//! ```
+//!
 //! **Contract (wave 0); implementation WP 2b.**
 
 use adv_core::provider::{PuzzleDescription, SubmitOutcome};
@@ -20,7 +46,7 @@ use adv_core::samples::{Sample, SampleSet};
 use adv_core::scaffold::ScaffoldRequest;
 use adv_core::shape::InputShape;
 use adv_core::verdict::Verdict;
-use adv_core::{PartRef, Project, PuzzleId, SolutionId};
+use adv_core::{EventId, PartRef, Project, PuzzleId, SolutionId};
 use adv_protocol::InputKind;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -33,21 +59,45 @@ pub enum Command {
     Close(PuzzleId),
     /// Run samples for a part (all samples if `sample` is `None`). `solution = None` → the
     /// session's selected solution for that part.
-    RunSample { part: PartRef, solution: Option<SolutionId>, sample: Option<usize> },
+    RunSample {
+        part: PartRef,
+        solution: Option<SolutionId>,
+        sample: Option<usize>,
+    },
     /// Run the real input (fetching it if needed).
-    RunReal { part: PartRef, solution: Option<SolutionId> },
-    Cancel { part: PartRef },
+    RunReal {
+        part: PartRef,
+        solution: Option<SolutionId>,
+    },
+    Cancel {
+        part: PartRef,
+    },
     /// Explicitly confirmed by the user.
-    Submit { part: PartRef, answer: String },
+    Submit {
+        part: PartRef,
+        answer: String,
+    },
     /// Force re-fetch of description (if allowed) and input.
     Fetch(PuzzleId),
-    PickSolution { part: PartRef, solution: SolutionId },
+    PickSolution {
+        part: PartRef,
+        solution: SolutionId,
+    },
     /// Replace/add (`index = None`) a user sample for a part; persisted to the overrides file.
-    SetSample { part: PartRef, index: Option<usize>, sample: Sample },
-    RemoveSample { part: PartRef, index: usize },
+    SetSample {
+        part: PartRef,
+        index: Option<usize>,
+        sample: Sample,
+    },
+    RemoveSample {
+        part: PartRef,
+        index: usize,
+    },
     Scaffold(ScaffoldRequest),
     /// Validate + save a session token typed into the UI.
-    Login { token: String },
+    Login {
+        token: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -55,11 +105,23 @@ pub enum Event {
     TreeChanged,
     SessionChanged(PuzzleId),
     /// Fine-grained run progress (for live redraws); state is already applied to the session.
-    Run { part: PartRef, key: RunKey, event: RunEvent },
-    Submitted { part: PartRef, answer: String, outcome: SubmitOutcome },
-    Scaffolded { dir: PathBuf },
+    Run {
+        part: PartRef,
+        key: RunKey,
+        event: RunEvent,
+    },
+    Submitted {
+        part: PartRef,
+        answer: String,
+        outcome: SubmitOutcome,
+    },
+    Scaffolded {
+        dir: PathBuf,
+    },
     AuthRequired,
-    LoggedIn { user: Option<String> },
+    LoggedIn {
+        user: Option<String>,
+    },
     Notice(String),
     Error(String),
 }
@@ -170,43 +232,257 @@ pub struct AppOptions {
     pub offline: bool,
 }
 
+mod engine;
+mod runs;
+mod tree;
+
+pub use adv_core::provider::Labels;
+pub use adv_viz::Scene;
+
+use adv_auth::{CredentialStore, DefaultStore, TokenValidator};
+use adv_core::Registry;
+use adv_core::provider::{Provider, ProviderError};
+use adv_provider::aoc::{AocProvider, TokenFn};
+use engine::{Msg, Shared, lock, read};
+use std::sync::Arc;
+
+/// The external services the engine talks to. [`AppCore::start`] builds the real ones
+/// ([`AocProvider`], [`DefaultStore`], an [`AocProvider::validate_token`] adapter); tests inject
+/// fakes through [`AppCore::start_with_services`].
+#[derive(Clone)]
+pub struct Services {
+    pub provider: Arc<dyn Provider>,
+    /// Validates tokens for [`Command::Login`].
+    pub validator: Arc<dyn TokenValidator>,
+    /// Where tokens are loaded from (to decide whether background progress fetches are worth
+    /// trying) and saved to by [`Command::Login`]. The service id is `provider.event()`.
+    pub store: Arc<dyn CredentialStore>,
+}
+
+/// [`TokenValidator`] adapter around [`AocProvider::validate_token`].
+pub struct AocValidator(pub AocProvider);
+
+#[async_trait::async_trait]
+impl TokenValidator for AocValidator {
+    async fn validate(&self, token: &str) -> Result<Option<String>, adv_auth::AuthError> {
+        match self.0.validate_token(token).await {
+            Ok(user) => Ok(user),
+            Err(ProviderError::SessionExpired | ProviderError::NotAuthenticated) => Err(adv_auth::AuthError::Invalid),
+            Err(e) => Err(adv_auth::AuthError::Validation(e.to_string())),
+        }
+    }
+}
+
+/// The engine. See the crate docs and `GUIDE.md` ("Using AppCore from a UI").
+///
+/// All accessors are synchronous, never await and hold internal locks only briefly, so they are
+/// safe to call every frame. Dropping the `AppCore` stops the background thread, kills running
+/// solutions and flushes the state file.
 pub struct AppCore {
-    _private: (),
+    shared: Arc<Shared>,
+    tx: tokio::sync::mpsc::UnboundedSender<Msg>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    project: Project,
+    kinds: adv_viz::KindRegistry,
+    labels: Labels,
+    parts_per_puzzle: u8,
+    provider: Arc<dyn Provider>,
 }
 
 impl AppCore {
-    /// Start the engine for a project. **WP 2b.**
+    /// Start the engine for a project with the real Advent of Code provider and the default
+    /// credential store (env → token file → keyring).
     pub fn start(project: Project, options: AppOptions) -> anyhow::Result<Self> {
-        let _ = (project, options);
-        todo!("WP 2b: AppCore::start")
+        let store = DefaultStore::default();
+        let token: TokenFn = Arc::new(move || store.load(EventId::AOC).ok().flatten().map(|c| c.token));
+        let provider = AocProvider::new(project.config.aoc.clone(), project.cache_dir(), token);
+        Self::start_with(project, options, Arc::new(provider))
     }
-    /// Non-blocking. **WP 2b.**
+
+    /// Like [`start`](Self::start) but with an injected provider (the credential store and the
+    /// login validator are still the real ones).
+    pub fn start_with(project: Project, options: AppOptions, provider: Arc<dyn Provider>) -> anyhow::Result<Self> {
+        let validator =
+            AocValidator(AocProvider::new(project.config.aoc.clone(), project.cache_dir(), Arc::new(|| None)));
+        let services = Services { provider, validator: Arc::new(validator), store: Arc::new(DefaultStore::default()) };
+        Self::start_with_services(project, options, services)
+    }
+
+    /// Start with every external service injected (tests, other events).
+    ///
+    /// Discovery, the state file and the initial [`TreeModel`] are loaded synchronously, so
+    /// [`tree`](Self::tree) is populated as soon as this returns. Everything else (watcher,
+    /// restoring tabs, descriptions, progress) happens on the background thread.
+    pub fn start_with_services(project: Project, options: AppOptions, services: Services) -> anyhow::Result<Self> {
+        let kinds = options.kinds.clone().unwrap_or_else(adv_viz::KindRegistry::builtin);
+        let labels = services.provider.labels();
+        let parts_per_puzzle = services.provider.parts_per_puzzle();
+        let provider = services.provider.clone();
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("adv-app-worker")
+            .enable_all()
+            .build()?;
+        let (shared, tx, rx, inner) = engine::Inner::create(project.clone(), options, services, kinds.clone());
+        {
+            let _ctx = rt.enter();
+            inner.restore_tabs();
+        }
+        let thread = std::thread::Builder::new().name("adv-app".into()).spawn(move || {
+            rt.block_on(engine::run(inner, rx));
+            rt.shutdown_timeout(std::time::Duration::from_secs(2));
+        })?;
+        Ok(Self { shared, tx, thread: Some(thread), project, kinds, labels, parts_per_puzzle, provider })
+    }
+
+    /// Non-blocking.
     pub fn send(&self, cmd: Command) {
-        let _ = cmd;
-        todo!("WP 2b: AppCore::send")
+        let _ = self.tx.send(Msg::Cmd(cmd));
     }
-    /// All events since the last call. **WP 2b.**
+
+    /// All events since the last call (oldest first).
     pub fn drain_events(&self) -> Vec<Event> {
-        todo!("WP 2b: AppCore::drain_events")
+        std::mem::take(&mut *lock(&self.shared.events))
     }
-    /// Current tree (cheap clone). **WP 2b.**
+
+    /// Current tree (a clone; a few hundred small nodes).
     pub fn tree(&self) -> TreeModel {
-        todo!("WP 2b: AppCore::tree")
+        read(&self.shared.tree).clone()
     }
-    /// Open sessions, in tab order. **WP 2b.**
+
+    /// Open sessions, in tab order.
     pub fn open_sessions(&self) -> Vec<PuzzleId> {
-        todo!("WP 2b: AppCore::open_sessions")
+        read(&self.shared.tabs).clone()
     }
-    /// Read a session under its lock. **WP 2b.**
+
+    /// Read a session under its lock. Keep `f` short: run tasks wait for this lock.
     pub fn with_session<R>(&self, id: &PuzzleId, f: impl FnOnce(&PuzzleSession) -> R) -> Option<R> {
-        let _ = (id, f);
-        todo!("WP 2b: AppCore::with_session")
+        let slot = self.shared.slot(id)?;
+        let guard = lock(&slot);
+        Some(f(&guard.session))
     }
+
     pub fn project(&self) -> &Project {
-        todo!("WP 2b: AppCore::project")
+        &self.project
     }
-    /// View-kind registry used for timelines (builtin + custom kinds). **WP 2b.**
+
+    /// View-kind registry used for timelines (builtin + custom kinds).
     pub fn kinds(&self) -> &adv_viz::KindRegistry {
-        todo!("WP 2b: AppCore::kinds")
+        &self.kinds
+    }
+
+    /// Hierarchy labels of the provider ("Advent of Code" / "Year" / "Day").
+    pub fn provider_labels(&self) -> Labels {
+        self.labels.clone()
+    }
+
+    /// Parts per puzzle of the provider (AoC: 2).
+    pub fn parts_per_puzzle(&self) -> u8 {
+        self.parts_per_puzzle
+    }
+
+    /// The provider's web page for a puzzle (for an "open in browser" action).
+    pub fn web_url(&self, id: &PuzzleId) -> String {
+        self.provider.web_url(id)
+    }
+
+    /// The current solution registry (cheap `Arc` clone), e.g. for a solution picker.
+    pub fn registry(&self) -> Arc<Registry> {
+        read(&self.shared.registry).clone()
+    }
+
+    /// Template names available for [`Command::Scaffold`].
+    pub fn templates(&self) -> Vec<String> {
+        adv_core::scaffold::list_templates(&self.project)
+    }
+
+    /// Tell the engine the user is looking at `set` (e.g. it was expanded or selected in the
+    /// tree): its progress (stars) is fetched in the background, at most once per set per run,
+    /// and only when a token is available. Sets of open puzzles are fetched automatically.
+    pub fn select_set(&self, set: u32) {
+        let _ = self.tx.send(Msg::WantProgress(set));
+    }
+
+    /// A clone of a run's scene: the live scene (`frame = None`) or the scene right after frame
+    /// `i`. Prefer [`with_scene`](Self::with_scene), which avoids the clone.
+    pub fn scene_for(&self, part: &PartRef, key: &RunKey, frame: Option<usize>) -> Option<Scene> {
+        self.with_scene(part, key, frame, Scene::clone)
+    }
+
+    /// Borrow a run's scene under the session lock. For `frame = Some(i)` the reconstructed
+    /// scene is cached per run (one entry), so calling this every UI frame for the same index is
+    /// cheap; changing the index costs one `Timeline::scene_at` (~ms). `None` if the run, or that
+    /// frame (thinned away / out of range), does not exist.
+    pub fn with_scene<R>(
+        &self,
+        part: &PartRef,
+        key: &RunKey,
+        frame: Option<usize>,
+        f: impl FnOnce(&Scene) -> R,
+    ) -> Option<R> {
+        let slot = self.shared.slot(&part.puzzle)?;
+        let mut guard = lock(&slot);
+        let engine::Slot { session, gens, scene_cache } = &mut *guard;
+        let k = (part.part, key.clone());
+        let rec = session.runs.get(&k)?;
+        match frame {
+            None => Some(f(rec.timeline.live())),
+            Some(i) => {
+                let generation = gens.get(&k).copied().unwrap_or(0);
+                let hit = matches!(scene_cache.get(&k), Some((g, fi, _)) if *g == generation && *fi == i);
+                if !hit {
+                    let scene = rec.timeline.scene_at(i)?;
+                    scene_cache.insert(k.clone(), (generation, i, scene));
+                }
+                scene_cache.get(&k).map(|(_, _, s)| f(s))
+            }
+        }
+    }
+}
+
+impl Drop for AppCore {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Msg::Shutdown);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl RunRecord {
+    /// A fresh, running record with an empty timeline.
+    pub fn new(key: RunKey, kinds: adv_viz::KindRegistry) -> Self {
+        Self {
+            key,
+            running: true,
+            outcome: None,
+            verdict: None,
+            build_log: Vec::new(),
+            log: Vec::new(),
+            timeline: adv_viz::Timeline::new(kinds, adv_viz::TimelineConfig::default()),
+            started_at: chrono::Utc::now(),
+        }
+    }
+}
+
+impl PuzzleSession {
+    /// Latest run for `(part, key)`.
+    pub fn run(&self, part: u8, key: &RunKey) -> Option<&RunRecord> {
+        self.runs.get(&(part, key.clone()))
+    }
+
+    /// All runs of one part, in key order (per solution: samples, then the real run).
+    pub fn runs_for(&self, part: u8) -> impl Iterator<Item = &RunRecord> {
+        self.runs.iter().filter(move |((p, _), _)| *p == part).map(|(_, r)| r)
+    }
+
+    /// Whether any run of `part` is still in flight.
+    pub fn is_running(&self, part: u8) -> bool {
+        self.runs_for(part).any(|r| r.running)
+    }
+
+    /// Parts visible in the description (1 when there is no description yet).
+    pub fn visible_parts(&self) -> u8 {
+        self.description.as_ref().map(|d| d.parts.len() as u8).unwrap_or(0).max(1)
     }
 }

@@ -17,6 +17,15 @@ tracing.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
+async-trait.workspace = true
+
+# Helper child process for the integration tests (tests/app.rs). Not shipped.
+[[bin]]
+name = "adv-app-fake-solution"
+path = "tests/bin/fake.rs"
+test = false
+doc = false
+bench = false
 
 [dev-dependencies]
 tempfile.workspace = true
