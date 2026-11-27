@@ -337,8 +337,8 @@ The work is split into **waves**. Wave 0 is done by me and fixes every interface
 | 3a tui | todo | |
 | 3b gui | todo | |
 | 3c custom-viz | todo | |
-| 4a python | todo | |
-| 4b typescript | todo | |
+| 4a python | in progress | |
+| 4b typescript | in progress | |
 | 4c webview-login | todo | |
 
 ### Deviations from the plan

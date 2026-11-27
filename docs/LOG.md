@@ -439,3 +439,5 @@ could delegate to the same semantics (deepest strict ancestor, case-insensitive 
   Go SDK (tests and GUIDEs updated). Reason: the Rust SDK already allowed manual runs and WP 1g suggested the same.
   The Python/TS SDKs must follow it. Protocol tests 8/8 pass; Go tests pass.
 - **Wave 1 complete** → tagged `wave-1`.
+- Launched WP 4a (Python SDK) and WP 4b (TypeScript SDK), both told to mirror the merged Rust/Go SDK designs. Told
+  WP 2a about the merged Rust demo and the optional year/day change.
