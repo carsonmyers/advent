@@ -157,3 +157,9 @@ queued ones (they end `Cancelled`).
   the app (CLI) doesn't re-arm it until one of those happens.
 * `has_real_input` and cached titles assume the AoC-style cache layout (see Extension points).
 * Sample run records keep the full log in memory (the runner caps lines at 2M).
+
+## Simplified puzzle list (`days`)
+[src/days.rs](src/days.rs) is the shared view-model for both front ends' puzzle lists:
+- **One set (year) at a time:** `sets()` feeds the picker. `default_set(tree, preferred, today)` chooses the year to show: the preferred one, else today's, else the newest with solutions, else the newest.
+- **One row per puzzle:** `day_rows(tree, set, part_override)`. Each row shows the puzzle's current part (`current_part`), which is the first unsolved part, or the last once all are solved. `part_override` lets the UI show the part chosen in an open tab, so going back to part 1 is possible.
+- **Solutions:** a row with one solution shows it inline (`DayRow::single`). Only rows with several solutions are expandable (`DayRow::expandable`).

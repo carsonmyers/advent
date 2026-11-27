@@ -212,7 +212,7 @@ pub struct TreePart {
     pub solutions: Vec<TreeSolution>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TreeSolution {
     pub id: SolutionId,
     pub name: String,
@@ -232,6 +232,7 @@ pub struct AppOptions {
     pub offline: bool,
 }
 
+pub mod days;
 mod engine;
 mod runs;
 mod tree;

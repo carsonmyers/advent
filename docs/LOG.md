@@ -1077,3 +1077,11 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Follow-ups (not fixed): unexpanded years show local-state star counts until expanded (e.g. "2024 ★ 1" before the
   fetch); the GUI's token label shows the raw source name ("Keyring"); the TUI doc renderer leaves a space before
   punctuation after an inline link URL.
+
+## 2026-11-27 · main (simplified puzzle list, user request)
+- User request: show one year at a time (selected by other means); one row per day showing part 1 until it's solved,
+  then part 2 (the user can go back to part 1); show a single row when there is one solution, and expand into a list
+  only when several solutions cover the part.
+- Added the shared view-model `adv_app::days` (`sets`, `default_set`, `current_part`, `day_rows`, `DayRow`), with 4 unit
+  tests, so the TUI and GUI apply identical rules. `TreeSolution` now derives `PartialEq`.
+- Launched two WPs in parallel worktrees: **5a** TUI list (`crates/adv-tui`) and **5b** GUI list (`apps/adv-gui`).
