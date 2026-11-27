@@ -1,0 +1,37 @@
+// {{name}}: {{event}} {{year}} day {{day}}.
+//
+// Run by hand:  go run . --year {{year}} --day {{day}} --part 1 < input.txt
+package main
+
+import (
+	"adv.local/sdk/adv"
+	// "adv.local/sdk/kit"  // grids, points, searches, math (see sdk/go/GUIDE.md)
+	// "adv.local/user"     // your own helpers in lib/go
+)
+
+// Detected input shape: {{parse_hint}}
+//
+// Common ways to shape the input (in is *adv.Input; see sdk/spec/KIT.md):
+//
+//	lines := in.Lines()                  // lines
+//	blocks := in.Blocks()                // sections: blank-line separated blocks
+//	nums := in.Ints()                    // ints: every integer, signs handled
+//	rows := in.IntRows()                 // int_rows: one []int per line
+//	g := in.Grid()                       // grid: *kit.Grid[rune]; g.Show(ctx, "map") to visualize
+//	d := in.DigitGrid()                  // digit_grid: *kit.Grid[int]
+//	for _, p := range in.ParseLines("{name:w} = {x:d},{y:d}") { p.StrOf("name"); p.IntOf("x") }  // parse_lines
+//
+// Visualize (shown at verbosity >= 2, free otherwise): ctx.Log, ctx.Value, ctx.Frame("label"),
+// g.Show(ctx, "map"), kit.BFS(start, nbrs, goal, kit.WithViz(ctx, "map")).
+
+func part1(in *adv.Input, ctx *adv.Ctx) any {
+	lines := in.Lines()
+	ctx.Logf("%d lines", len(lines))
+	return len(lines)
+}
+
+func part2(in *adv.Input, ctx *adv.Ctx) any {
+	return 0
+}
+
+func main() { adv.Run(part1, part2) }
