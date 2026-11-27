@@ -67,7 +67,7 @@ events each tick; the waker is optional.
 ### Commands
 | command | behaviour |
 |---|---|
-| `Open(id)` | creates the session immediately (user samples, selection from `state.last_solution` else the first candidate, `has_real_input`), persists `open_tabs`, then in the background sniffs the cached input, loads the description (cache or fetch; skipped when locked or offline), merges extracted + user samples, and **runs the samples** of the highest part that has a selection, is not solved and is visible (else part 1). Accepted answers shown on the page are copied into `state.solved` |
+| `Open(id)` | creates the session immediately (user samples, selection from `state.last_solution` else the first candidate, `has_real_input`), persists `open_tabs`, then in the background sniffs the cached input, loads the description (cache or fetch; skipped when locked or offline), merges extracted + user samples, and **runs the samples** of the first unsolved, visible part that has a selection (else the highest selected part). Accepted answers shown on the page are copied into `state.solved` |
 | `Close(id)` | cancels its runs, removes it, persists `open_tabs` |
 | `RunSample { part, solution, sample }` | runs the samples (all, or one index) with `sample_verbosity`. Inputs run **in order in one task**, building only for the first. Records of sample indices that no longer exist are dropped |
 | `RunReal { part, solution }` | fetches the input if needed (offline: cache only), then runs it with `real_verbosity`. **Only ever started by this command** |

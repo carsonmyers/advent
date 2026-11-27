@@ -123,3 +123,12 @@ Add the type in `simple.rs` (or its own module), register it in `EguiRegistry::b
 - Graph auto-layout is simple. Layered BFS stacks components side by side within shared layers, and there is no crossing minimisation or force layout. A mix of positioned and unpositioned nodes can overlap.
 - Playback in `timeline_ui` advances one frame per call, so its speed is the repaint rate. Callers that want a fixed speed should drive `current` themselves.
 - The map renderer assumes one-line values, so long values are truncated with an ellipsis and there is no tooltip with the full value yet.
+
+## Grid first view (auto-fit)
+While the user hasn't zoomed or panned, the grid view is re-fitted whenever the canvas or grid size
+changes (`grid::first_view`):
+- Large grids shrink to fit.
+- Small grids are enlarged, up to `GRID_MAX_FIRST_ZOOM` (3×), and centred.
+
+Once the user zooms or pans, auto-fit stops; a double-click re-fits. Before this, the fit was computed once, which
+left a centred grid off-screen after the window shrank.

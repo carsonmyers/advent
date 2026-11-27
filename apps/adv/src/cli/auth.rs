@@ -135,7 +135,7 @@ fn login_browser(
     _rt: &tokio::runtime::Runtime,
 ) -> Result<Option<String>, AuthError> {
     println!(
-        "Opening a login window for adventofcode.com. Sign in there (GitHub or Reddit work; Google usually refuses          embedded browsers); the window closes by itself once you are logged in."
+        "Opening a login window for adventofcode.com. Sign in there (GitHub or Reddit work; Google usually refuses embedded browsers); the window closes by itself once you are logged in."
     );
     adv_auth::webview::login_browser_blocking(store, validator, SERVICE, target, &adv_auth::webview::AOC_WEBVIEW)
 }

@@ -18,7 +18,7 @@ When you're ready, it runs your real input and submits the answer (only after yo
 
 > **Status:**
 > - Everything is implemented and covered by automated tests: 341 Rust tests, plus 92 kit conformance cases in each of the 4 SDKs.
-> - The **interactive** parts haven't been checked by hand yet: the TUI in a real terminal, the GUI window, and the browser-login window. See [What still needs a manual check](#what-still-needs-a-manual-check).
+> - The GUI, the TUI (in Windows Terminal) and the browser-login window have been exercised on Windows. See [What still needs a manual check](#what-still-needs-a-manual-check) for what hasn't.
 
 ## Install
 
@@ -197,11 +197,18 @@ node --test "sdk/typescript/tests/*.test.ts"
 - [docs/LOG.md](docs/LOG.md) is the full build log.
 
 ### What still needs a manual check
-These weren't exercised interactively, because so far everything has been tested headlessly:
-- **The TUI in a real terminal:** colors, mouse, Ctrl-←/→, the `$EDITOR` round trip, terminal restore after a crash.
-- **The GUI window:** tab dragging and docking, glyph rendering (★ 🔒 ✔), whether links open, playback smoothness, persisted window size and theme.
-- **Browser login:** never run against the real site. It compiles on Windows only; the macOS and Linux builds are untested.
-- **The AoC calendar/star parser:** written to match the site's markup from memory, and tested only against invented fixtures.
+On Windows 11 these were checked interactively:
+- **GUI:** tree, tabs, samples, the grid and `asm` views, timeline scrubbing, the login dialog, the light theme, resizing.
+- **TUI (Windows Terminal):** tree navigation, opening a puzzle, the Output view (grid and `asm`), keyboard scrubbing, the help overlay, a clean exit.
+- **Browser login:** the window opens the real AoC login page, and closing it cancels cleanly.
+
+Not yet verified:
+- **Finishing a real login** (with your account) and a real submission.
+- **Interactive details:**
+  - TUI: mouse support, the `$EDITOR` sample round trip, terminal restore after a crash.
+  - GUI: dragging and docking tabs.
+- **Platforms:** macOS and Linux builds and runs, including the webview login there.
+- **The AoC calendar/star parser** against the live site (it is tested against invented fixtures only).
 - **Python 3.10:** the Python SDK was tested on 3.12 and 3.14 only.
 
 ### Etiquette

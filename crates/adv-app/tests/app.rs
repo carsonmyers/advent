@@ -293,6 +293,23 @@ fn tree_lists_all_days_parts_and_solutions() {
 }
 
 #[test]
+fn eager_run_prefers_first_unsolved_part_without_description() {
+    // Regression (found in the GUI): offline / logged out there is no description, so every part
+    // counts as visible. The eager run must still pick part 1 (unsolved) over part 2.
+    let fx = Fixture::new(false);
+    write(
+        &fx.project.puzzles_dir().join("aoc/2025/01/samples.toml"),
+        "[[part1]]\ninput = \"1 2 3\\n\"\nexpected = \"6\"\nsource = \"user\"\n\n\
+         [[part2]]\ninput = \"1 2 3\\n\"\nsource = \"user\"\n",
+    );
+    let app = fx.start_opts(true);
+    app.send(Command::Open(day(1)));
+    let (verdict, answer, _) = wait_finished(&app, &day(1).part(1), &sample_key(0));
+    assert_eq!((verdict, answer.as_deref()), (Some(Verdict::Pass), Some("6")));
+    app.with_session(&day(1), |s| assert!(s.run(2, &sample_key(0)).is_none(), "part 2 must not run eagerly")).unwrap();
+}
+
+#[test]
 fn open_runs_samples_eagerly_and_passes() {
     let fx = Fixture::new(true);
     let app = fx.start();

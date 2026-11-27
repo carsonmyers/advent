@@ -189,3 +189,12 @@ While a modal is open it receives every key, so `q` cancels instead of quitting.
   run picks the part, and the requested part is selected in the view.
 * No "open in browser" key (`core.web_url` exists) and no Cancel key (`Command::Cancel`). Both are
   easy additions using the keybinding recipe above.
+
+## Tree cursor styling
+The cursor row is marked three ways so it stays visible on any terminal:
+- **A `›` in a one-column gutter.** This survives even `NO_COLOR`, where crossterm drops colours and most attributes.
+- **Reverse video + bold** when the tree is focused.
+- **Underline** when it isn't.
+
+The style is patched into every span, because a span's own style overrides a line-level style. An earlier dark RGB
+background was invisible in Windows Terminal's default scheme. The test `tree_cursor_is_reverse_video` covers this.

@@ -287,3 +287,23 @@ fn tiny_terminal_does_not_panic() {
         app.modal = None;
     }
 }
+
+/// Regression (seen in Windows Terminal): the tree cursor used a dark RGB background that was
+/// indistinguishable from the terminal's own background. It must be reverse video when focused.
+#[test]
+fn tree_cursor_is_reverse_video() {
+    let (mut app, core) = setup();
+    let mut term = Terminal::new(TestBackend::new(120, 30)).unwrap();
+    term.draw(|f| draw(f, &mut app, &core)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let tree_w = app.hits.tree.right();
+    let reversed: String = (0..buf.area.height)
+        .flat_map(|y| (0..tree_w).map(move |x| (x, y)))
+        .filter(|&p| buf[p].modifier.contains(ratatui::style::Modifier::REVERSED))
+        .map(|p| buf[p].symbol().to_string())
+        .collect();
+    // The whole row (label included), not just its indent, must be highlighted.
+    assert!(reversed.chars().filter(|c| c.is_alphanumeric()).count() >= 2, "a highlighted tree row: {reversed:?}");
+    // ...plus a colour-independent marker (NO_COLOR terminals drop most attributes).
+    assert!(reversed.contains('›'), "cursor marker: {reversed:?}");
+}

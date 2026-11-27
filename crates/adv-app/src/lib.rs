@@ -7,7 +7,7 @@
 //!
 //! Behavior rules:
 //! * Opening a puzzle fetches its description (if unlocked and authenticated) and runs the
-//!   **samples** of the highest available part eagerly.
+//!   **samples** of the first unsolved part (or the highest, once all are solved) eagerly.
 //! * When the watcher reports a change to a solution, every open session using it re-runs its
 //!   samples (cancelling in-flight runs of that session). Real input is **never** run implicitly.
 //! * `Submit` is only sent by front ends after explicit user confirmation.

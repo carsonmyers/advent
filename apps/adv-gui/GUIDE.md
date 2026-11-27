@@ -143,3 +143,12 @@ in the library so the headless smoke test can drive it.
 - The sample editor is not refreshed if the samples change underneath it while it is open (Cancel and reopen).
 - The tree shows the selection only for open puzzles. Picking a solution for a puzzle that isn't open opens it.
 - Sets are labelled `Year <n>`, using `provider_labels().set`.
+
+## Fonts
+egui's bundled fonts lack many symbols the UI uses (★ ☆ ✔ …). At startup, `install_symbol_fallback`
+([src/main.rs](src/main.rs)) appends the first system symbol font it finds as the last fallback of both families:
+- Windows: Segoe UI Symbol / Emoji
+- macOS: Apple Symbols
+- Linux: DejaVu Sans / Noto Sans Symbols 2
+
+If none is found, those glyphs render as boxes, but nothing breaks.

@@ -71,6 +71,19 @@ pub fn fit_view(view: Vec2, w: usize, h: usize, base: f32) -> (f32, Vec2) {
     (zoom, pan)
 }
 
+/// Largest zoom applied automatically on first display (small grids are enlarged up to this).
+pub const GRID_MAX_FIRST_ZOOM: f32 = 3.0;
+
+/// The initial view: [`fit_view`], with the zoom capped at [`GRID_MAX_FIRST_ZOOM`] (centred).
+pub fn first_view(view: Vec2, w: usize, h: usize, base: f32) -> (f32, Vec2) {
+    let (zoom, pan) = fit_view(view, w, h, base);
+    if zoom <= GRID_MAX_FIRST_ZOOM || w == 0 || h == 0 {
+        return (zoom, pan);
+    }
+    let cell = base * GRID_MAX_FIRST_ZOOM;
+    (GRID_MAX_FIRST_ZOOM, (view - vec2(w as f32, h as f32) * cell) * 0.5)
+}
+
 /// The cell under `rel` (a point relative to the view's top-left), if any.
 pub fn cell_at(rel: Vec2, pan: Vec2, cell: f32, w: usize, h: usize) -> Option<(usize, usize)> {
     if cell <= 0.0 {
@@ -242,14 +255,28 @@ impl EguiRenderer for GridRenderer {
         let rect = resp.rect;
         let (w, h) = (g.width(), g.height());
 
-        // First display: fit if the grid would overflow at the current zoom.
+        // First display (untouched view): fit the grid to the canvas — shrinking large grids, and
+        // enlarging small ones up to GRID_MAX_FIRST_ZOOM so a 4×2 sample isn't a speck in a corner.
+        // While the user hasn't zoomed/panned (the view is still what we last set automatically),
+        // re-fit whenever the canvas or grid size changes, so a resize never strands the grid
+        // off-screen.
         let fitted_id = id.with("fitted");
-        if w > 0 && h > 0 && !ui.data(|d| d.get_temp::<bool>(fitted_id).unwrap_or(false)) {
-            let natural = vec2(w as f32, h as f32) * GRID_BASE_CELL * ctx.zoom;
-            if ctx.zoom == 1.0 && ctx.pan == Vec2::ZERO && (natural.x > rect.width() || natural.y > rect.height()) {
-                (ctx.zoom, ctx.pan) = fit_view(rect.size(), w, h, GRID_BASE_CELL);
+        if w > 0 && h > 0 {
+            // (zoom, pan, canvas size, grid size) of the last automatic fit.
+            let last: Option<(f32, Vec2, Vec2, (usize, usize))> = ui.data(|d| d.get_temp(fitted_id));
+            let untouched = match last {
+                None => ctx.zoom == 1.0 && ctx.pan == Vec2::ZERO,
+                Some((z, p, _, _)) => ctx.zoom == z && ctx.pan == p,
+            };
+            let changed = last.is_none_or(|(_, _, s, g)| s != rect.size() || g != (w, h));
+            if untouched && changed {
+                (ctx.zoom, ctx.pan) = first_view(rect.size(), w, h, GRID_BASE_CELL);
+                let rec = (ctx.zoom, ctx.pan, rect.size(), (w, h));
+                ui.data_mut(|d| d.insert_temp(fitted_id, rec));
+            } else if !untouched && last.is_some() {
+                // The user took over; stop auto-fitting (double-click re-fits on demand).
+                ui.data_mut(|d| d.remove::<(f32, Vec2, Vec2, (usize, usize))>(fitted_id));
             }
-            ui.data_mut(|d| d.insert_temp(fitted_id, true));
         }
         if resp.double_clicked() {
             (ctx.zoom, ctx.pan) = fit_view(rect.size(), w, h, GRID_BASE_CELL);

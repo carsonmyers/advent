@@ -84,6 +84,20 @@ fn renders_listing_registers_status_and_curves() {
     assert!(curves >= 1, "jump curves drawn");
 }
 
+/// Regression: listing rows inherited a left-to-right layout, so every row after the first was
+/// placed off to the right (only line 0 was visible in the real app).
+#[test]
+fn listing_rows_stack_vertically() {
+    let s = sample();
+    let ctx = Context::default();
+    let mut ectx = EguiCtx { id_salt: "t/stack".into(), ..Default::default() };
+    let shapes = frame(&ctx, vec![], &mut |ui| AsmEgui.ui(&s, ui, &mut ectx));
+    let pos = |want: &str| texts(&shapes).into_iter().find(|(t, _)| t == want).map(|(_, p)| p).unwrap();
+    let (first, third, last) = (pos("cpy 2 a"), pos("jnz a -1"), pos("jnz 1 9"));
+    assert!((first.x - third.x).abs() < 0.5 && (first.x - last.x).abs() < 0.5, "{first:?} {third:?} {last:?}");
+    assert!(first.y < third.y && third.y < last.y, "{first:?} {third:?} {last:?}");
+}
+
 #[test]
 fn tooltip_text_and_hover() {
     let s = sample();

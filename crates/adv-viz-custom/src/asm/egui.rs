@@ -146,98 +146,105 @@ fn listing(s: &AsmState, ui: &mut Ui, ctx: &EguiCtx, size: egui::Vec2) {
     let pc_color = style_color("current");
     let mod_color = style_color(MODIFIED_STYLE);
     let out = area.show_rows(ui, rh, s.len(), |ui, range| {
-        let width = ui.available_width().max(text_x + (longest + 4) as f32 * cw);
-        let mut first_top: Option<f32> = None;
-        let mut left = 0.0;
-        for i in range.clone() {
-            let (rect, resp) = ui.allocate_exact_size(vec2(width, rh), Sense::hover());
-            first_top.get_or_insert(rect.min.y);
-            left = rect.min.x;
-            let painter = ui.painter();
-            let l = &s.lines()[i];
-            let is_pc = s.pc_line() == Some(i);
-            let mut text_color = visuals.text_color();
-            if let Some(m) = l.mark() {
-                let fill = blend(bg, style_color(m), 0.55);
-                painter.rect_filled(rect, 0.0, fill);
-                text_color = adv_viz_egui::contrast_text_color(fill);
-            }
-            if is_pc {
-                if l.mark().is_none() {
-                    painter.rect_filled(rect, 0.0, pc_color.gamma_multiply(0.25));
+        // The scroll area inherits the caller's left-to-right layout; rows must stack vertically
+        // (otherwise every row after the first is placed off to the right).
+        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+            let width = ui.available_width().max(text_x + (longest + 4) as f32 * cw);
+            let mut first_top: Option<f32> = None;
+            let mut left = 0.0;
+            for i in range.clone() {
+                let (rect, resp) = ui.allocate_exact_size(vec2(width, rh), Sense::hover());
+                first_top.get_or_insert(rect.min.y);
+                left = rect.min.x;
+                let painter = ui.painter();
+                let l = &s.lines()[i];
+                let is_pc = s.pc_line() == Some(i);
+                let mut text_color = visuals.text_color();
+                if let Some(m) = l.mark() {
+                    let fill = blend(bg, style_color(m), 0.55);
+                    painter.rect_filled(rect, 0.0, fill);
+                    text_color = adv_viz_egui::contrast_text_color(fill);
                 }
-                painter.rect_stroke(rect, 0.0, Stroke::new(1.0, pc_color), StrokeKind::Inside);
-            }
-            let heat = egui::Rect::from_min_size(rect.min, vec2(HEAT_WIDTH, rh));
-            painter.rect_filled(heat, 1.0, heat_color(bg, s.exec_count(i), s.hotness(i)));
-            let y = rect.center().y;
-            let num = format!("{}{:>digits$} ", if is_pc { "▶" } else { " " }, i);
-            painter.text(
-                pos2(rect.min.x + num_x, y),
-                Align2::LEFT_CENTER,
-                num,
-                font.clone(),
-                if is_pc { pc_color } else { visuals.weak_text_color() },
-            );
-            let tx = rect.min.x + text_x;
-            if l.is_modified() {
-                painter.text(pos2(tx - 2.0 * cw, y), Align2::LEFT_CENTER, "~", font.clone(), mod_color);
-                let r = painter.text(pos2(tx, y), Align2::LEFT_CENTER, l.text(), font.clone(), mod_color);
-                painter.text(
-                    pos2(r.max.x + 2.0 * cw, y),
-                    Align2::LEFT_CENTER,
-                    format!("(was: {})", l.original()),
-                    font.clone(),
-                    visuals.weak_text_color(),
-                );
-                if s.last_edit() == Some(i) {
-                    painter.line_segment([pos2(r.min.x, r.max.y), pos2(r.max.x, r.max.y)], Stroke::new(1.0, mod_color));
-                }
-            } else {
-                painter.text(pos2(tx, y), Align2::LEFT_CENTER, l.text(), font.clone(), text_color);
-            }
-            resp.on_hover_text(tooltip_text(s, i));
-        }
-        if arrows && let Some(top) = first_top {
-            let y_of = |line: usize| top + (line as f32 - range.start as f32) * row_total + rh / 2.0;
-            let gx = left + HEAT_WIDTH + 2.0 + gutter_arrow - 2.0;
-            let painter = ui.painter();
-            let visible = |a: usize, b: usize| a.min(b) < range.end && a.max(b) >= range.start;
-            if s.len() <= MAX_STATIC_ARROWS_LINES {
-                for (from, to) in s.jump_targets() {
-                    if Some(from) == s.pc_line() {
-                        continue;
+                if is_pc {
+                    if l.mark().is_none() {
+                        painter.rect_filled(rect, 0.0, pc_color.gamma_multiply(0.25));
                     }
-                    if let Ok(t) = usize::try_from(to)
-                        && t < s.len()
-                        && visible(from, t)
-                    {
-                        draw_curve(
-                            painter,
-                            gx,
-                            y_of(from),
-                            y_of(t),
-                            gutter_arrow,
-                            Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.6)),
+                    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, pc_color), StrokeKind::Inside);
+                }
+                let heat = egui::Rect::from_min_size(rect.min, vec2(HEAT_WIDTH, rh));
+                painter.rect_filled(heat, 1.0, heat_color(bg, s.exec_count(i), s.hotness(i)));
+                let y = rect.center().y;
+                let num = format!("{}{:>digits$} ", if is_pc { "▶" } else { " " }, i);
+                painter.text(
+                    pos2(rect.min.x + num_x, y),
+                    Align2::LEFT_CENTER,
+                    num,
+                    font.clone(),
+                    if is_pc { pc_color } else { visuals.weak_text_color() },
+                );
+                let tx = rect.min.x + text_x;
+                if l.is_modified() {
+                    painter.text(pos2(tx - 2.0 * cw, y), Align2::LEFT_CENTER, "~", font.clone(), mod_color);
+                    let r = painter.text(pos2(tx, y), Align2::LEFT_CENTER, l.text(), font.clone(), mod_color);
+                    painter.text(
+                        pos2(r.max.x + 2.0 * cw, y),
+                        Align2::LEFT_CENTER,
+                        format!("(was: {})", l.original()),
+                        font.clone(),
+                        visuals.weak_text_color(),
+                    );
+                    if s.last_edit() == Some(i) {
+                        painter.line_segment(
+                            [pos2(r.min.x, r.max.y), pos2(r.max.x, r.max.y)],
+                            Stroke::new(1.0, mod_color),
                         );
                     }
+                } else {
+                    painter.text(pos2(tx, y), Align2::LEFT_CENTER, l.text(), font.clone(), text_color);
+                }
+                resp.on_hover_text(tooltip_text(s, i));
+            }
+            if arrows && let Some(top) = first_top {
+                let y_of = |line: usize| top + (line as f32 - range.start as f32) * row_total + rh / 2.0;
+                let gx = left + HEAT_WIDTH + 2.0 + gutter_arrow - 2.0;
+                let painter = ui.painter();
+                let visible = |a: usize, b: usize| a.min(b) < range.end && a.max(b) >= range.start;
+                if s.len() <= MAX_STATIC_ARROWS_LINES {
+                    for (from, to) in s.jump_targets() {
+                        if Some(from) == s.pc_line() {
+                            continue;
+                        }
+                        if let Ok(t) = usize::try_from(to)
+                            && t < s.len()
+                            && visible(from, t)
+                        {
+                            draw_curve(
+                                painter,
+                                gx,
+                                y_of(from),
+                                y_of(t),
+                                gutter_arrow,
+                                Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.6)),
+                            );
+                        }
+                    }
+                }
+                if let Some(pc) = s.pc_line()
+                    && let Some(to) = s.jump_target(pc)
+                {
+                    let stroke = Stroke::new(2.0, pc_color);
+                    match usize::try_from(to).ok().filter(|&t| t < s.len()) {
+                        Some(t) if t == pc => {
+                            painter.circle_stroke(pos2(gx - 6.0, y_of(pc)), (rh / 2.0 - 1.0).max(2.0), stroke);
+                        }
+                        Some(t) => draw_curve(painter, gx, y_of(pc), y_of(t), gutter_arrow, stroke),
+                        None => {
+                            painter.text(pos2(gx - 4.0, y_of(pc)), Align2::RIGHT_CENTER, "↯", font.clone(), pc_color);
+                        }
+                    }
                 }
             }
-            if let Some(pc) = s.pc_line()
-                && let Some(to) = s.jump_target(pc)
-            {
-                let stroke = Stroke::new(2.0, pc_color);
-                match usize::try_from(to).ok().filter(|&t| t < s.len()) {
-                    Some(t) if t == pc => {
-                        painter.circle_stroke(pos2(gx - 6.0, y_of(pc)), (rh / 2.0 - 1.0).max(2.0), stroke);
-                    }
-                    Some(t) => draw_curve(painter, gx, y_of(pc), y_of(t), gutter_arrow, stroke),
-                    None => {
-                        painter.text(pos2(gx - 4.0, y_of(pc)), Align2::RIGHT_CENTER, "↯", font.clone(), pc_color);
-                    }
-                }
-            }
-        }
+        });
     });
     let next = Follow { pc: s.pc_line(), offset: out.state.clamped_offset().y, view_h: out.inner_rect.height() };
     ui.data_mut(|d| d.insert_temp(follow_id, next));

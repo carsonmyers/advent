@@ -230,3 +230,9 @@ caller's `TuiCtx`/`EguiCtx` and in egui temp memory, keyed by `id_salt`.
 - Register values are `i64`. Wider values would need a string form.
 - The egui listing measures its width from the first 5000 lines.
 - The example uses `aoc/2015/25` as a placeholder id, so it shows up in that puzzle's solution list.
+
+## Note for egui renderers: layouts inside scroll areas
+A `ScrollArea` inherits its parent's layout. The `asm` listing is placed in a left-to-right layout, so its rows used
+to be laid out horizontally: every row after the first was off-screen, and only line 0 was visible in the real app.
+Rows are now wrapped in `ui.with_layout(Layout::top_down(..))`. Do the same in custom renderers. The test
+`listing_rows_stack_vertically` checks row positions, not just that the text exists.

@@ -199,7 +199,14 @@ fn draw_tree(frame: &mut Frame, area: Rect, app: &mut App) {
     let open: Vec<&adv_core::PuzzleId> = app.tabs.iter().map(|t| &t.id).collect();
     let mut lines = Vec::new();
     for (i, row) in ui.rows.iter().enumerate().skip(ui.offset).take(h) {
-        let mut spans = vec![Span::raw("  ".repeat(row.depth as usize))];
+        // One-column gutter with a `›` on the cursor row: visible even where colours and
+        // attributes are unavailable (e.g. NO_COLOR).
+        let gutter = if i == ui.cursor {
+            Span::styled("›", Style::new().add_modifier(Modifier::BOLD))
+        } else {
+            Span::raw(" ")
+        };
+        let mut spans = vec![gutter, Span::raw("  ".repeat(row.depth as usize))];
         spans.push(Span::styled(
             if !row.expandable {
                 "  "
@@ -268,14 +275,20 @@ fn draw_tree(frame: &mut Frame, area: Rect, app: &mut App) {
                 }
             }
         }
-        let mut line = Line::from(spans);
         if i == ui.cursor {
-            line = line.style(if focused {
-                Style::new().bg(Color::Rgb(0x30, 0x40, 0x60)).add_modifier(Modifier::BOLD)
+            // Reverse video is visible on every terminal colour scheme (a fixed dark RGB background
+            // was indistinguishable from Windows Terminal's default background). Patch it into each
+            // span: a span's own style would otherwise override a line-level style.
+            let cursor = if focused {
+                Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD)
             } else {
-                Style::new().bg(Color::Rgb(0x30, 0x30, 0x30))
-            });
+                Style::new().add_modifier(Modifier::UNDERLINED)
+            };
+            for s in &mut spans {
+                s.style = s.style.patch(cursor);
+            }
         }
+        let line = Line::from(spans);
         lines.push(line);
     }
     if ui.rows.is_empty() {
@@ -688,7 +701,7 @@ fn draw_runs(
             Span::styled(time, dim()),
         ]);
         if cursor {
-            l = l.style(Style::new().bg(Color::Rgb(0x30, 0x30, 0x30)));
+            l = l.style(Style::new().bg(Color::DarkGray));
         }
         l
     };

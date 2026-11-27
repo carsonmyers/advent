@@ -585,8 +585,9 @@ impl Inner {
         e
     }
 
-    /// Samples of the highest part that has a selected solution, is unsolved and visible (or
-    /// part 1).
+    /// Samples of the part the user is working on: the **first** unsolved, visible part that has a
+    /// selected solution (parts are solved in order, so an unsolved part 1 comes before part 2);
+    /// if every such part is solved, the highest one with a selected solution.
     fn eager_run(self: &Arc<Self>, id: &PuzzleId) {
         let Some(slot) = self.shared.slot(id) else { return };
         let (parts, visible) = {
@@ -598,10 +599,9 @@ impl Inner {
             let st = lock(&self.st);
             parts
                 .iter()
-                .rev()
                 .copied()
                 .find(|p| !st.state.is_solved(&id.part(*p)) && visible.is_none_or(|v| *p <= v))
-                .or(parts.contains(&1).then_some(1))
+                .or(parts.iter().copied().max())
         };
         if let Some(p) = part {
             self.run_samples(&id.part(p), None, None);

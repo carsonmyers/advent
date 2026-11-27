@@ -1030,3 +1030,29 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Guide check: all relative links in every `*.md` resolve (script check, 0 broken).
 - Committed `.adv/config.toml` so this repo is ready to use as an adv project (set `aoc.user_agent` contact).
 - **All work packages are merged.** Pending only the user's OK for manual GUI/TUI/webview verification.
+
+## 2026-11-27 · main (interactive verification, user approved screen use)
+- No computer-use tool was available, so I drove the apps with a PowerShell helper (`ui.ps1` in the session scratchpad):
+  window screenshots via `CopyFromScreen`, clicks and scroll via `user32`, keys via `SendKeys`. The test project was a
+  scratch dir with `solution_roots` pointing at `examples/` and user samples for 2015/01 and 2015/25.
+- Bugs found and fixed (each with a regression test where possible):
+  1. **GUI glyphs:** ★ ☆ rendered as boxes, since egui's bundled fonts lack them. Added `install_symbol_fallback` in
+     `apps/adv-gui/src/main.rs` (system symbol fonts as the last fallback). Verified on screen.
+  2. **Eager run picked part 2:** with no description (offline / logged out) every part counted as visible, so opening
+     a puzzle ran part 2's samples while the tab showed part 1. `engine::eager_run` now picks the *first* unsolved part.
+     New test `eager_run_prefers_first_unsolved_part_without_description` fails without the fix.
+  3. **`asm` egui listing showed only line 0:** the ScrollArea inherited a left-to-right layout, so rows went off to the
+     right. Wrapped the rows in a top-down layout. New test `listing_rows_stack_vertically` fails without the fix.
+  4. **Small grids were tiny in the corner:** first view now fits and enlarges up to 3×, centred, and re-fits on resize
+     until the user zooms or pans. A first version stranded the grid off-screen after a window resize (seen on
+     screen); fixed, with test `grid_refits_on_resize_until_user_zooms`.
+  5. **TUI tree cursor invisible:** a dark RGB background was indistinguishable in Windows Terminal, and line-level
+     styles were overridden by span styles. Now reverse+bold (focused) or underline, patched per span, plus a `›`
+     gutter marker. Test `tree_cursor_is_reverse_video`. Investigating showed my tool environment sets `NO_COLOR=1`,
+     which the TUI correctly honours; the later checks ran with it cleared.
+  6. **Login message:** stray spaces from a lost line continuation; fixed.
+- Verified working: GUI (tree, tabs, samples, grid and asm views, timeline scrub, login dialog, light theme, resize);
+  TUI (navigation, open/run, Output with grid and asm, scrub keys, help overlay, clean exit); browser login (the
+  webview loads the real AoC login page; closing it gives "Cancelled; nothing saved."). No credentials were entered.
+- Not verified: completing a real login or submission, TUI mouse and `$EDITOR`, GUI tab docking, macOS/Linux.
+- Final: `cargo test --workspace` gives 345 passed, 0 failed; clippy clean.

@@ -20,6 +20,7 @@ fn main() -> anyhow::Result<()> {
             // The waker runs on the engine thread; it reads the context set here.
             let ctx_cell: Arc<OnceLock<egui::Context>> = Arc::new(OnceLock::new());
             let _ = ctx_cell.set(cc.egui_ctx.clone());
+            install_symbol_fallback(&cc.egui_ctx);
             let starter = Box::new(move |project| {
                 let cell = ctx_cell.clone();
                 let waker: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
@@ -44,4 +45,33 @@ fn main() -> anyhow::Result<()> {
         }),
     )
     .map_err(|e| anyhow::anyhow!("eframe: {e}"))
+}
+
+/// egui's bundled fonts lack many symbols the UI uses (★ ☆ ✔ …). Append a system symbol font, if
+/// one is installed, as the last fallback of both families. Missing fonts are silently skipped.
+fn install_symbol_fallback(ctx: &egui::Context) {
+    const CANDIDATES: &[&str] = &[
+        "C:/Windows/Fonts/seguisym.ttf",                     // Windows: Segoe UI Symbol
+        "C:/Windows/Fonts/seguiemj.ttf",                     // Windows: Segoe UI Emoji
+        "/System/Library/Fonts/Apple Symbols.ttf",           // macOS
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",   // Debian/Ubuntu
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", // Fedora
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",               // Arch
+        "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    ];
+    let mut fonts = egui::FontDefinitions::default();
+    let mut added = false;
+    for (i, path) in CANDIDATES.iter().enumerate() {
+        if let Ok(bytes) = std::fs::read(path) {
+            let name = format!("adv-symbols-{i}");
+            fonts.font_data.insert(name.clone(), Arc::new(egui::FontData::from_owned(bytes)));
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts.families.entry(family).or_default().push(name.clone());
+            }
+            added = true;
+        }
+    }
+    if added {
+        ctx.set_fonts(fonts);
+    }
 }

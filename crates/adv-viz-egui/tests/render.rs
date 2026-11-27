@@ -220,21 +220,53 @@ fn grid_interaction_zoom_pan_hover() {
     ctx.global_style_mut(|s| s.interaction.tooltip_delay = 0.0);
     let mut ectx = EguiCtx { id_salt: "s/g".into(), ..Default::default() };
     frame(&ctx, vec![], &mut |ui| reg.view_ui(v, ui, &mut ectx));
-    assert_eq!(ectx.zoom, 1.0, "small grid is not auto-fitted");
+    let z0 = ectx.zoom;
+    assert!(z0 > 1.0 && z0 <= adv_viz_egui::grid::GRID_MAX_FIRST_ZOOM, "small grid is enlarged to fit: {z0}");
 
-    // Hover cell (3, 2): the grid starts below the header; find it by hovering mid-grid.
+    // Hover the canvas centre: the (enlarged, centred) grid always covers it.
     let mut out = None;
     for _ in 0..4 {
-        out = Some(frame(&ctx, vec![Event::PointerMoved(pos2(70.0, 90.0))], &mut |ui| reg.view_ui(v, ui, &mut ectx)));
+        out = Some(frame(&ctx, vec![Event::PointerMoved(pos2(600.0, 420.0))], &mut |ui| reg.view_ui(v, ui, &mut ectx)));
     }
     let t = texts(&out.unwrap());
     assert!(t.iter().any(|s| s.starts_with('(') && s.contains(", ")), "tooltip coords: {t:?}");
     assert!(t.iter().any(|s| s.starts_with("value: ")), "tooltip value: {t:?}");
 
     // ctrl+scroll / pinch zoom about the pointer
-    frame(&ctx, vec![Event::PointerMoved(pos2(70.0, 90.0)), Event::Zoom(2.0)], &mut |ui| reg.view_ui(v, ui, &mut ectx));
-    assert!((ectx.zoom - 2.0).abs() < 1e-4, "zoom {}", ectx.zoom);
+    frame(&ctx, vec![Event::PointerMoved(pos2(600.0, 420.0)), Event::Zoom(2.0)], &mut |ui| {
+        reg.view_ui(v, ui, &mut ectx)
+    });
+    assert!((ectx.zoom - z0 * 2.0).abs() < 1e-3, "zoom {} (from {z0})", ectx.zoom);
     assert!(ectx.pan != egui::Vec2::ZERO, "zoom about pointer adjusts pan");
+}
+
+/// Regression (seen in the real app): the first-display fit was computed once, so shrinking the
+/// window left the centred grid off-screen. An untouched view must re-fit on resize.
+#[test]
+fn grid_refits_on_resize_until_user_zooms() {
+    let reg = EguiRegistry::builtin();
+    let sc = grid_scene(4, 2);
+    let v = sc.view("g").unwrap();
+    let ctx = Context::default();
+    let mut ectx = EguiCtx { id_salt: "s/resize".into(), ..Default::default() };
+    let run = |size: egui::Vec2, ectx: &mut EguiCtx| {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+        let _ = finish(ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| reg.view_ui(v, ui, ectx));
+        }));
+    };
+    run(vec2(1200.0, 800.0), &mut ectx);
+    let big = (ectx.zoom, ectx.pan);
+    run(vec2(600.0, 300.0), &mut ectx);
+    assert_ne!((ectx.zoom, ectx.pan), big, "untouched view re-fits after a resize");
+    let cell = adv_viz_egui::grid::GRID_BASE_CELL * ectx.zoom;
+    let grid_end = ectx.pan + vec2(4.0, 2.0) * cell;
+    assert!(ectx.pan.x >= 0.0 && ectx.pan.y >= 0.0 && grid_end.x <= 600.0 && grid_end.y <= 300.0, "{ectx:?}");
+    // Once the user zooms, resizes no longer move the view.
+    ectx.zoom *= 1.5;
+    let manual = (ectx.zoom, ectx.pan);
+    run(vec2(900.0, 500.0), &mut ectx);
+    assert_eq!((ectx.zoom, ectx.pan), manual);
 }
 
 #[test]
