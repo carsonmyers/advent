@@ -1,0 +1,644 @@
+//! Integration tests for `AppCore` with a fake provider, an in-memory credential store and a
+//! real solution process (`adv-app-fake-solution`). No network.
+
+use adv_app::*;
+use adv_auth::{AuthError, Credential, CredentialSource, CredentialStore, SaveTarget, TokenValidator};
+use adv_core::doc::Doc;
+use adv_core::provider::*;
+use adv_core::samples::{Sample, SampleSet, SampleSource};
+use adv_core::scaffold::ScaffoldRequest;
+use adv_core::state::{State, SubmissionResult};
+use adv_core::verdict::Verdict;
+use adv_core::{EventId, PartRef, Project, ProjectConfig, PuzzleId, SolutionId};
+use chrono::{DateTime, Utc};
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_adv-app-fake-solution");
+const YEAR: u32 = 2025;
+const SOL: &str = "solutions/2025/day01/fake";
+const REAL_INPUT: &str = "10\n20\n30\n";
+
+// ------------------------------------------------------------------ fakes
+
+#[derive(Default)]
+struct MemStore {
+    token: Mutex<Option<String>>,
+}
+
+impl CredentialStore for MemStore {
+    fn load(&self, _service: &str) -> Result<Option<Credential>, AuthError> {
+        Ok(self.token.lock().unwrap().clone().map(|token| Credential { token, source: CredentialSource::Keyring }))
+    }
+    fn save(&self, _service: &str, token: &str, _target: &SaveTarget) -> Result<CredentialSource, AuthError> {
+        *self.token.lock().unwrap() = Some(token.to_string());
+        Ok(CredentialSource::Keyring)
+    }
+    fn clear(&self, _service: &str) -> Result<(), AuthError> {
+        *self.token.lock().unwrap() = None;
+        Ok(())
+    }
+}
+
+struct FakeValidator;
+
+#[async_trait::async_trait]
+impl TokenValidator for FakeValidator {
+    async fn validate(&self, token: &str) -> Result<Option<String>, AuthError> {
+        if token == "good" { Ok(Some("tester".into())) } else { Err(AuthError::Invalid) }
+    }
+}
+
+/// Days 1..=3 of 2025 are unlocked, 4..=12 locked. Authenticated iff the store has a token.
+struct FakeProvider {
+    cache_dir: PathBuf,
+    store: Arc<MemStore>,
+    part1_solved: AtomicBool,
+    script: Mutex<VecDeque<SubmitOutcome>>,
+    submitted: Mutex<Vec<(PartRef, String)>>,
+    calls: AtomicUsize,
+}
+
+impl FakeProvider {
+    fn authed(&self) -> Result<(), ProviderError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        if self.store.token.lock().unwrap().is_some() { Ok(()) } else { Err(ProviderError::NotAuthenticated) }
+    }
+}
+
+#[async_trait::async_trait]
+impl Provider for FakeProvider {
+    fn event(&self) -> EventId {
+        EventId::aoc()
+    }
+    fn labels(&self) -> Labels {
+        Labels { event: "Fake Code", set: "Year", puzzle: "Day" }
+    }
+    fn parts_per_puzzle(&self) -> u8 {
+        2
+    }
+    fn puzzles_in_set(&self, _set: u32) -> u32 {
+        12
+    }
+    fn sets(&self, _now: DateTime<Utc>) -> Vec<u32> {
+        vec![YEAR]
+    }
+    fn unlock_time(&self, id: &PuzzleId) -> DateTime<Utc> {
+        let s = if id.puzzle <= 3 { "2000-01-01T00:00:00Z" } else { "2100-01-01T00:00:00Z" };
+        s.parse().unwrap()
+    }
+    fn current(&self, _now: DateTime<Utc>) -> Option<PuzzleId> {
+        None
+    }
+    fn web_url(&self, id: &PuzzleId) -> String {
+        format!("https://example.invalid/{}/day/{}", id.set, id.puzzle)
+    }
+    async fn description(&self, id: &PuzzleId, _refresh: bool) -> Result<PuzzleDescription, ProviderError> {
+        self.authed()?;
+        let solved = self.part1_solved.load(Ordering::SeqCst);
+        let mut parts = vec![PartDescription { part: 1, doc: Doc::default(), answer: solved.then(|| "60".into()) }];
+        if solved {
+            parts.push(PartDescription { part: 2, doc: Doc::default(), answer: None });
+        }
+        let ex = |input: &str, expected: &str| Sample {
+            input: input.into(),
+            expected: Some(expected.into()),
+            source: SampleSource::Extracted,
+        };
+        Ok(PuzzleDescription {
+            id: id.clone(),
+            title: format!("Fake Day {}", id.puzzle),
+            parts,
+            samples: SampleSet { part1: vec![ex("1\n2\n3\n", "6")], part2: vec![ex("", "3")] },
+            fetched_at: Utc::now(),
+        })
+    }
+    async fn input(&self, id: &PuzzleId) -> Result<String, ProviderError> {
+        self.authed()?;
+        let dir = self.cache_dir.join("aoc").join(id.set.to_string()).join(format!("{:02}", id.puzzle));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("input.txt"), REAL_INPUT)?;
+        Ok(REAL_INPUT.into())
+    }
+    async fn progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
+        self.authed()?;
+        let stars = if self.part1_solved.load(Ordering::SeqCst) { 1 } else { 0 };
+        Ok(SetProgress { set, stars: BTreeMap::from([(1, stars)]), user: Some("tester".into()) })
+    }
+    async fn submit(&self, part: &PartRef, answer: &str) -> Result<SubmitOutcome, ProviderError> {
+        self.authed()?;
+        self.submitted.lock().unwrap().push((part.clone(), answer.to_string()));
+        let outcome =
+            self.script.lock().unwrap().pop_front().unwrap_or(SubmitOutcome::Wrong { hint: None, wait: None });
+        if outcome == SubmitOutcome::Correct && part.part == 1 {
+            self.part1_solved.store(true, Ordering::SeqCst);
+        }
+        Ok(outcome)
+    }
+}
+
+// ------------------------------------------------------------------ fixture
+
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    project: Project,
+    store: Arc<MemStore>,
+    provider: Arc<FakeProvider>,
+    wakes: Arc<AtomicUsize>,
+}
+
+fn manifest(name: &str, day: u32, parts: &str, extra_args: &str) -> String {
+    format!(
+        "name = \"{name}\"\nlanguage = \"rust\"\n[run]\ncommand = ['{FAKE}'{extra_args}]\n\
+         [[solves]]\nyear = {YEAR}\nday = {day}\nparts = {parts}\n"
+    )
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+impl Fixture {
+    fn new(authed: bool) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let project = Project::init(tmp.path(), ProjectConfig::default()).unwrap();
+        let root = project.root.clone();
+        write(&root.join(SOL).join("adv.toml"), &manifest("fake", 1, "[1, 2]", ""));
+        write(&root.join(SOL).join("main.txt"), "v1\n");
+        let store = Arc::new(MemStore::default());
+        if authed {
+            *store.token.lock().unwrap() = Some("good".into());
+        }
+        let provider = Arc::new(FakeProvider {
+            cache_dir: project.cache_dir(),
+            store: store.clone(),
+            part1_solved: AtomicBool::new(false),
+            script: Mutex::new(VecDeque::new()),
+            submitted: Mutex::new(Vec::new()),
+            calls: AtomicUsize::new(0),
+        });
+        Fixture { _tmp: tmp, root, project, store, provider, wakes: Arc::new(AtomicUsize::new(0)) }
+    }
+
+    fn start(&self) -> AppCore {
+        self.start_opts(false)
+    }
+
+    fn start_opts(&self, offline: bool) -> AppCore {
+        let wakes = self.wakes.clone();
+        let options = AppOptions {
+            waker: Some(Arc::new(move || {
+                wakes.fetch_add(1, Ordering::SeqCst);
+            })),
+            kinds: None,
+            offline,
+        };
+        let services =
+            Services { provider: self.provider.clone(), validator: Arc::new(FakeValidator), store: self.store.clone() };
+        AppCore::start_with_services(self.project.clone(), options, services).unwrap()
+    }
+
+    fn state(&self) -> State {
+        State::load(&self.project.state_path()).unwrap()
+    }
+}
+
+fn day(d: u32) -> PuzzleId {
+    PuzzleId::aoc(YEAR, d)
+}
+
+fn sol() -> SolutionId {
+    SolutionId(SOL.into())
+}
+
+fn sample_key(i: usize) -> RunKey {
+    RunKey { solution: sol(), input: InputKindKey::Sample(i) }
+}
+
+fn real_key() -> RunKey {
+    RunKey { solution: sol(), input: InputKindKey::Real }
+}
+
+/// Poll `drain_events` until `done` holds; returns every event seen. Panics after `secs`.
+fn wait(app: &AppCore, secs: u64, mut done: impl FnMut(&AppCore, &[Event]) -> bool) -> Vec<Event> {
+    let deadline = Instant::now() + Duration::from_secs(secs);
+    let mut seen = Vec::new();
+    loop {
+        seen.extend(app.drain_events());
+        if done(app, &seen) {
+            return seen;
+        }
+        if Instant::now() > deadline {
+            panic!("timed out; events: {seen:#?}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// `(verdict, answer, started_at)` of a finished run.
+type Done = (Option<Verdict>, Option<String>, DateTime<Utc>);
+
+fn finished(app: &AppCore, part: &PartRef, key: &RunKey) -> Option<Done> {
+    app.with_session(&part.puzzle, |s| {
+        s.run(part.part, key)
+            .filter(|r| !r.running && r.outcome.is_some())
+            .map(|r| (r.verdict.clone(), r.outcome.as_ref().and_then(|o| o.answer.clone()), r.started_at))
+    })
+    .flatten()
+}
+
+fn wait_finished(app: &AppCore, part: &PartRef, key: &RunKey) -> Done {
+    let mut out = None;
+    wait(app, 20, |a, _| {
+        out = finished(a, part, key);
+        out.is_some()
+    });
+    out.unwrap()
+}
+
+fn has_run(app: &AppCore, part: &PartRef, key: &RunKey) -> bool {
+    app.with_session(&part.puzzle, |s| s.run(part.part, key).is_some()).unwrap_or(false)
+}
+
+// ------------------------------------------------------------------ tests
+
+#[test]
+fn tree_lists_all_days_parts_and_solutions() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    let tree = app.tree();
+    assert_eq!(tree.sets.len(), 1);
+    let set = &tree.sets[0];
+    assert_eq!((set.set, set.label.as_str()), (YEAR, "2025"));
+    assert_eq!(set.puzzles.len(), 12);
+    let locked: Vec<u32> = set.puzzles.iter().filter(|p| p.locked).map(|p| p.id.puzzle).collect();
+    assert_eq!(locked, (4..=12).collect::<Vec<_>>());
+    let d1 = &set.puzzles[0];
+    assert_eq!(d1.parts.len(), 2);
+    assert_eq!(d1.parts[0].solutions.len(), 1);
+    assert_eq!(d1.parts[0].solutions[0].name, "fake");
+    assert_eq!(d1.parts[0].solutions[0].language.as_deref(), Some("rust"));
+    assert!(d1.parts[0].solutions[0].sample_verdict.is_none());
+    let d2 = &set.puzzles[1];
+    assert!(!d2.locked);
+    assert_eq!(d2.parts.len(), 2, "unlocked days show their parts even without solutions");
+    assert!(d2.parts.iter().all(|p| p.solutions.is_empty() && !p.solved));
+    assert_eq!(app.provider_labels().puzzle, "Day");
+    assert_eq!(app.parts_per_puzzle(), 2);
+}
+
+#[test]
+fn open_runs_samples_eagerly_and_passes() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    let (verdict, answer, _) = wait_finished(&app, &p1, &sample_key(0));
+    assert_eq!(verdict, Some(Verdict::Pass));
+    assert_eq!(answer.as_deref(), Some("6"));
+    assert!(fx.wakes.load(Ordering::SeqCst) > 0, "waker called");
+    assert_eq!(app.open_sessions(), vec![day(1)]);
+
+    app.with_session(&day(1), |s| {
+        assert_eq!(s.description.as_ref().unwrap().title, "Fake Day 1");
+        assert_eq!(s.selected.get(&1), Some(&sol()));
+        assert_eq!(s.samples.part1.len(), 1);
+        assert!(!s.has_real_input);
+        let r = s.run(1, &sample_key(0)).unwrap();
+        assert_eq!(r.timeline.len(), 3, "one frame per input number");
+        assert!(r.log.contains(&LogLine::Stdout("plain output line".into())), "{:?}", r.log);
+        assert!(r.log.contains(&LogLine::Stderr("fake stderr line".into())), "{:?}", r.log);
+        assert!(r.log.iter().any(|l| matches!(l, LogLine::Log { msg, .. } if msg.contains("3 numbers"))));
+        assert!(s.run(1, &real_key()).is_none(), "real input is never run implicitly");
+        assert!(s.run(2, &sample_key(0)).is_none(), "part 2 isn't visible yet");
+    })
+    .unwrap();
+
+    let text = |scene: &Scene| scene.state_as::<adv_viz::primitives::TextState>("acc").map(|t| t.text().to_string());
+    assert_eq!(app.with_scene(&p1, &sample_key(0), Some(0), text).flatten().as_deref(), Some("1"));
+    assert_eq!(app.with_scene(&p1, &sample_key(0), Some(1), text).flatten().as_deref(), Some("3"));
+    assert_eq!(app.with_scene(&p1, &sample_key(0), None, text).flatten().as_deref(), Some("6"));
+    assert!(app.scene_for(&p1, &sample_key(0), Some(2)).is_some());
+    assert!(app.scene_for(&p1, &sample_key(0), Some(99)).is_none());
+
+    // Tree badge and title.
+    wait(&app, 10, |a, _| {
+        let t = a.tree();
+        let d1 = &t.sets[0].puzzles[0];
+        d1.title.as_deref() == Some("Fake Day 1") && d1.parts[0].solutions[0].sample_verdict == Some(Verdict::Pass)
+    });
+    // open_tabs persisted.
+    wait(&app, 10, |_, _| fx.state().open_tabs == vec![day(1)]);
+    drop(app);
+
+    // Restored on the next start.
+    let app = fx.start();
+    assert_eq!(app.open_sessions(), vec![day(1)]);
+    wait_finished(&app, &p1, &sample_key(0));
+}
+
+#[test]
+fn run_events_are_reported() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    let events = wait(&app, 20, |_, evs| {
+        evs.iter().any(|e| matches!(e, Event::Run { event: adv_core::run::RunEvent::Finished(_), .. }))
+    });
+    let lifecycle: Vec<String> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Run { part, key, event } if part == &p1 && key == &sample_key(0) => {
+                Some(format!("{event:?}").split(['(', ' ', '{']).next().unwrap().to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lifecycle, ["Started", "Spawned", "Finished"], "output lines are coalesced");
+    assert!(events.iter().any(|e| matches!(e, Event::SessionChanged(id) if id == &day(1))));
+}
+
+#[test]
+fn watcher_reruns_samples_after_source_change() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    let (_, _, first) = wait_finished(&app, &p1, &sample_key(0));
+    // Give the watcher a moment to be armed, then edit the source.
+    std::thread::sleep(Duration::from_millis(300));
+    write(&fx.root.join(SOL).join("main.txt"), "v2\n");
+    let mut rerun = None;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut touched = Instant::now();
+    wait(&app, 12, |a, _| {
+        // Some file systems coalesce early events; touch again every 2 s until we see a re-run.
+        if Instant::now() < deadline && touched.elapsed() > Duration::from_secs(2) {
+            write(&fx.root.join(SOL).join("main.txt"), &format!("{:?}\n", Instant::now()));
+            touched = Instant::now();
+        }
+        rerun = finished(a, &p1, &sample_key(0)).filter(|(_, _, at)| *at > first);
+        rerun.is_some()
+    });
+    assert_eq!(rerun.unwrap().0, Some(Verdict::Pass));
+    assert!(!has_run(&app, &p1, &real_key()), "watcher never runs the real input");
+}
+
+#[test]
+fn real_run_only_when_commanded() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    wait_finished(&app, &p1, &sample_key(0));
+    assert!(!has_run(&app, &p1, &real_key()));
+    app.send(Command::RunReal { part: p1.clone(), solution: None });
+    let (verdict, answer, _) = wait_finished(&app, &p1, &real_key());
+    assert_eq!(answer.as_deref(), Some("60"));
+    assert_eq!(verdict, Some(Verdict::Unknown));
+    app.with_session(&day(1), |s| {
+        assert!(s.has_real_input);
+        assert!(s.input_shape.is_some());
+    });
+    assert!(fx.project.cache_dir().join("aoc/2025/01/input.txt").is_file());
+}
+
+#[test]
+fn submit_correct_advances_state() {
+    let fx = Fixture::new(true);
+    fx.provider.script.lock().unwrap().push_back(SubmitOutcome::Correct);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    wait_finished(&app, &p1, &sample_key(0));
+    app.send(Command::Submit { part: p1.clone(), answer: "60".into() });
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Submitted { outcome: SubmitOutcome::Correct, .. })));
+    // Description refreshed (part 2 appears), tree shows the star.
+    wait(&app, 10, |a, _| {
+        let visible = a.with_session(&day(1), |s| s.visible_parts()).unwrap_or(0);
+        let t = a.tree();
+        visible == 2 && t.sets[0].puzzles[0].parts[0].solved && t.sets[0].puzzles[0].stars == 1
+    });
+    wait(&app, 10, |_, _| fx.state().is_solved(&p1));
+    let st = fx.state();
+    assert_eq!(st.solved.get(&p1.to_string()).map(String::as_str), Some("60"));
+    assert_eq!(st.submissions[&p1.to_string()][0].result, SubmissionResult::Correct);
+    // Re-submitting an accepted answer is not sent.
+    app.send(Command::Submit { part: p1.clone(), answer: "60".into() });
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Notice(m) if m.contains("already accepted"))));
+    assert_eq!(fx.provider.submitted.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn submit_refuses_known_wrong_answers() {
+    let fx = Fixture::new(true);
+    fx.provider
+        .script
+        .lock()
+        .unwrap()
+        .push_back(SubmitOutcome::Wrong { hint: Some(Hint::TooLow), wait: Some(Duration::from_secs(60)) });
+    let app = fx.start();
+    let p1 = day(1).part(1);
+    app.send(Command::Submit { part: p1.clone(), answer: "5".into() });
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Submitted { .. })));
+    app.send(Command::Submit { part: p1.clone(), answer: "3".into() });
+    let evs = wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Error(_))));
+    let msg = evs.iter().find_map(|e| if let Event::Error(m) = e { Some(m.clone()) } else { None }).unwrap();
+    assert!(msg.contains("too low"), "{msg}");
+    app.send(Command::Submit { part: p1.clone(), answer: "5".into() });
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("already rejected"))));
+    assert_eq!(fx.provider.submitted.lock().unwrap().len(), 1, "refused answers are not sent");
+    wait(&app, 10, |_, _| fx.state().submissions.get(&p1.to_string()).is_some_and(|v| v.len() == 1));
+    assert_eq!(fx.state().submissions[&p1.to_string()][0].result, SubmissionResult::TooLow);
+}
+
+#[test]
+fn submit_rate_limited_is_recorded() {
+    let fx = Fixture::new(true);
+    fx.provider.script.lock().unwrap().push_back(SubmitOutcome::RateLimited { wait: Some(Duration::from_secs(30)) });
+    let app = fx.start();
+    let p1 = day(1).part(1);
+    app.send(Command::Submit { part: p1.clone(), answer: "61".into() });
+    let evs = wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Submitted { .. })));
+    assert!(evs.iter().any(|e| matches!(e,
+        Event::Submitted { outcome: SubmitOutcome::RateLimited { wait: Some(w) }, answer, .. }
+            if *w == Duration::from_secs(30) && answer == "61")));
+    wait(&app, 10, |_, _| fx.state().submissions.contains_key(&p1.to_string()));
+    let st = fx.state();
+    assert_eq!(st.submissions[&p1.to_string()][0].result, SubmissionResult::RateLimited);
+    assert!(!st.is_solved(&p1));
+}
+
+#[test]
+fn set_sample_persists_overrides_and_reruns() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    wait_finished(&app, &p1, &sample_key(0));
+    let extra = Sample { input: "5\n5\n".into(), expected: Some("10".into()), source: SampleSource::User };
+    app.send(Command::SetSample { part: p1.clone(), index: None, sample: extra });
+    wait(&app, 20, |a, _| {
+        finished(a, &p1, &sample_key(1)).is_some_and(|d| d.0 == Some(Verdict::Pass))
+            && finished(a, &p1, &sample_key(0)).is_some_and(|d| d.0 == Some(Verdict::Pass))
+    });
+    let path = fx.project.puzzles_dir().join("aoc/2025/01/samples.toml");
+    let user = SampleSet::load(&path).unwrap();
+    assert_eq!(user.part1.len(), 2, "seeded with the extracted sample, plus the new one");
+    assert_eq!(user.part1[0].input, "1\n2\n3\n");
+    assert_eq!(user.part1[1].expected.as_deref(), Some("10"));
+    assert_eq!(user.part1[1].source, SampleSource::User);
+
+    // Replace sample 1 with a failing expectation, then remove it.
+    let wrong = Sample { input: "1\n".into(), expected: Some("2".into()), source: SampleSource::User };
+    app.send(Command::SetSample { part: p1.clone(), index: Some(1), sample: wrong });
+    wait(&app, 20, |a, _| finished(a, &p1, &sample_key(1)).is_some_and(|d| matches!(d.0, Some(Verdict::Fail { .. }))));
+    wait(&app, 10, |a, _| {
+        a.tree().sets[0].puzzles[0].parts[0].solutions[0]
+            .sample_verdict
+            .as_ref()
+            .is_some_and(|v| matches!(v, Verdict::Fail { .. }))
+    });
+    app.send(Command::RemoveSample { part: p1.clone(), index: 1 });
+    wait(&app, 20, |a, _| {
+        a.with_session(&day(1), |s| s.samples.part1.len() == 1 && s.run(1, &sample_key(1)).is_none()).unwrap_or(false)
+            && finished(a, &p1, &sample_key(0)).is_some()
+    });
+    assert_eq!(SampleSet::load(&path).unwrap().part1.len(), 1);
+}
+
+#[test]
+fn scaffold_creates_solution_and_tree_updates() {
+    let fx = Fixture::new(true);
+    write(
+        &fx.root.join("templates/fake/adv.toml.tmpl"),
+        &format!(
+            "name = \"{{{{name}}}}\"\n[run]\ncommand = ['{FAKE}']\n[[solves]]\nyear = {{{{year}}}}\nday = {{{{day}}}}\nparts = {{{{parts}}}}\n"
+        ),
+    );
+    write(&fx.root.join("templates/fake/notes.txt"), "hello\n");
+    let app = fx.start();
+    assert_eq!(app.templates(), vec!["fake".to_string()]);
+    app.send(Command::Scaffold(ScaffoldRequest {
+        template: "fake".into(),
+        name: "scaf".into(),
+        event: "aoc".into(),
+        year: YEAR,
+        day: 2,
+        parts: vec![1],
+        dest: None,
+        parse_hint: None,
+    }));
+    let evs = wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Scaffolded { .. } | Event::Error(_))));
+    let dir = evs.iter().find_map(|e| if let Event::Scaffolded { dir } = e { Some(dir.clone()) } else { None });
+    let dir = dir.unwrap_or_else(|| panic!("{evs:?}"));
+    assert!(dir.join("adv.toml").is_file());
+    assert!(dir.ends_with("solutions/2025/day02/scaf"));
+    wait(&app, 10, |a, _| {
+        let t = a.tree();
+        t.sets[0].puzzles[1].parts[0].solutions.iter().any(|s| s.name == "scaf")
+    });
+}
+
+#[test]
+fn auth_required_once_then_login() {
+    let fx = Fixture::new(false);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    app.send(Command::Open(day(2)));
+    wait(&app, 10, |a, _| {
+        a.with_session(&day(2), |s| s.last_error.is_some()).unwrap_or(false)
+            && a.with_session(&day(1), |s| s.last_error.is_some()).unwrap_or(false)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    app.drain_events();
+    // A further failure in the same occurrence does not repeat AuthRequired.
+    app.send(Command::Fetch(day(1)));
+    std::thread::sleep(Duration::from_millis(300));
+    let later = app.drain_events();
+    assert!(!later.iter().any(|e| matches!(e, Event::AuthRequired)), "{later:?}");
+
+    app.send(Command::Login { token: "bad".into() });
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("login failed"))));
+    app.send(Command::Login { token: "good".into() });
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::LoggedIn { user: Some(u) } if u == "tester")));
+    assert_eq!(fx.store.token.lock().unwrap().as_deref(), Some("good"));
+    // Descriptions of open sessions are loaded after the login.
+    wait(&app, 10, |a, _| a.with_session(&day(1), |s| s.description.is_some()).unwrap_or(false));
+}
+
+#[test]
+fn auth_required_emitted_exactly_once() {
+    let fx = Fixture::new(false);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    app.send(Command::Open(day(2)));
+    app.send(Command::Open(day(3)));
+    let evs = wait(&app, 10, |a, _| {
+        [1, 2, 3].iter().all(|d| a.with_session(&day(*d), |s| s.last_error.is_some()).unwrap_or(false))
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    let all: Vec<Event> = evs.into_iter().chain(app.drain_events()).collect();
+    assert_eq!(all.iter().filter(|e| matches!(e, Event::AuthRequired)).count(), 1, "{all:?}");
+}
+
+#[test]
+fn auth_required_with_real_provider_and_no_token() {
+    let fx = Fixture::new(false);
+    let aoc =
+        adv_provider::aoc::AocProvider::new(fx.project.config.aoc.clone(), fx.project.cache_dir(), Arc::new(|| None));
+    let services = Services { provider: Arc::new(aoc), validator: Arc::new(FakeValidator), store: fx.store.clone() };
+    let app = AppCore::start_with_services(fx.project.clone(), AppOptions::default(), services).unwrap();
+    // A past, unlocked puzzle with nothing cached: the provider fails before any request.
+    app.send(Command::Open(PuzzleId::aoc(2024, 1)));
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::AuthRequired)));
+}
+
+#[test]
+fn offline_makes_no_provider_calls() {
+    let fx = Fixture::new(true);
+    let app = fx.start_opts(true);
+    app.send(Command::Open(day(1)));
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Notice(m) if m.contains("no samples"))));
+    app.send(Command::RunReal { part: day(1).part(1), solution: None });
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("offline"))));
+    app.select_set(YEAR);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(fx.provider.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn pick_solution_and_cancel() {
+    let fx = Fixture::new(true);
+    let slow = "solutions/2025/day01/slow";
+    write(&fx.root.join(slow).join("adv.toml"), &manifest("slow", 1, "[1]", ", 'sleep=30000'"));
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    // "fake" sorts first, so it is the default.
+    wait_finished(&app, &p1, &sample_key(0));
+    let slow_key = RunKey { solution: SolutionId(slow.into()), input: InputKindKey::Sample(0) };
+    app.send(Command::PickSolution { part: p1.clone(), solution: SolutionId(slow.into()) });
+    wait(&app, 10, |a, _| a.with_session(&day(1), |s| s.run(1, &slow_key).is_some_and(|r| r.running)).unwrap_or(false));
+    wait(&app, 10, |_, _| fx.state().last_solution_for(&p1) == Some(&SolutionId(slow.into())));
+    std::thread::sleep(Duration::from_millis(300));
+    app.send(Command::Cancel { part: p1.clone() });
+    let started = Instant::now();
+    wait(&app, 10, |a, _| {
+        a.with_session(&day(1), |s| {
+            s.run(1, &slow_key).is_some_and(|r| {
+                matches!(r.outcome.as_ref().map(|o| &o.status), Some(adv_core::run::RunStatus::Cancelled))
+            })
+        })
+        .unwrap_or(false)
+    });
+    assert!(started.elapsed() < Duration::from_secs(10));
+    app.send(Command::Close(day(1)));
+    wait(&app, 10, |a, _| a.open_sessions().is_empty());
+}
