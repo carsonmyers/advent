@@ -1112,3 +1112,9 @@ registration), the example solution `solutions/examples/vm-toggle`, and
   - The UIs got minimal compile fixes (unknown is shown as 0 until their WPs land).
   - Full tests: 358 passed.
 - Launching WP 6a (provider cache + engine fetch/refresh policy), 6b (TUI), 6c (GUI) in parallel.
+- Merged `wp/6c` (GUI: `?`/spinner/⚠ stars, a "new" pill for unread days, a ⟳ per-year refresh with an "updated … ago"
+  tooltip; 31 tests) and `wp/6b` (TUI: `??`/braille spinner/`!`, a `•` unread marker, `u`/F5/⟳ refresh, a scrollable and
+  filterable year picker tested with 300 sets down to 20×6; 40 tests).
+- Integrator fixes: the GUI stars column has a fixed width so chips stay aligned; `days::sets` ignores locked puzzles
+  when deciding whether a set's stars are known (otherwise an unfetched year could show `0★` instead of `?★`; raised by 6b).
+- WP 6a was interrupted by the usage limit and resumed in place.
