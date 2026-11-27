@@ -19,6 +19,7 @@ pub mod samples;
 pub mod scaffold;
 pub mod shape;
 pub mod state;
+mod util;
 pub mod verdict;
 
 pub use config::{Project, ProjectConfig};

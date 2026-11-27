@@ -23,6 +23,14 @@ process-wrap.workspace = true
 ignore.workspace = true
 globset.workspace = true
 
+# Helper child process for the runner integration tests (tests/runner.rs). Not shipped.
+[[bin]]
+name = "fake_solution"
+path = "tests/bin/fake_solution.rs"
+test = false
+doc = false
+bench = false
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

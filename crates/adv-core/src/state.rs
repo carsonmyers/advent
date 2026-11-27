@@ -50,25 +50,134 @@ pub enum StateError {
 impl State {
     /// Missing file = default state. **WP 1a.**
     pub fn load(path: &Path) -> Result<Self, StateError> {
-        let _ = path;
-        todo!("WP 1a: State::load")
+        match std::fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|e| StateError::Parse(format!("{}: {e}", path.display()))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
     }
     /// Atomic write (temp file + rename). **WP 1a.**
     pub fn save(&self, path: &Path) -> Result<(), StateError> {
-        let _ = path;
-        todo!("WP 1a: State::save")
+        let text = toml::to_string_pretty(self).map_err(|e| StateError::Parse(e.to_string()))?;
+        crate::util::atomic_write(path, text.as_bytes())?;
+        Ok(())
     }
     /// Record a submission; also updates `solved` on Correct. **WP 1a.**
     pub fn record_submission(&mut self, part: &PartRef, sub: Submission) {
-        let _ = (part, sub);
-        todo!("WP 1a: State::record_submission")
+        let key = part.to_string();
+        if sub.result == SubmissionResult::Correct {
+            self.solved.insert(key.clone(), sub.answer.trim().to_string());
+        }
+        self.submissions.entry(key).or_default().push(sub);
     }
     /// Derive verdict knowledge for the real input of `part` from history. **WP 1a.**
+    ///
+    /// `correct` comes from a `Correct` submission or, failing that, from `solved` (e.g. learned
+    /// from provider progress). Wrong/TooHigh/TooLow answers are collected in `wrong`; numeric
+    /// TooHigh/TooLow answers tighten the exclusive bounds. RateLimited/WrongLevel say nothing.
     pub fn expected_real(&self, part: &PartRef) -> crate::verdict::Expected {
-        let _ = part;
-        todo!("WP 1a: State::expected_real")
+        let key = part.to_string();
+        let mut e = crate::verdict::Expected::default();
+        for s in self.submissions.get(&key).into_iter().flatten() {
+            let answer = s.answer.trim().to_string();
+            match s.result {
+                SubmissionResult::Correct => e.correct = Some(answer),
+                SubmissionResult::Wrong | SubmissionResult::TooHigh | SubmissionResult::TooLow => {
+                    if let Ok(n) = answer.parse::<i128>() {
+                        if s.result == SubmissionResult::TooHigh {
+                            e.upper_exclusive = Some(e.upper_exclusive.map_or(n, |u| u.min(n)));
+                        } else if s.result == SubmissionResult::TooLow {
+                            e.lower_exclusive = Some(e.lower_exclusive.map_or(n, |l| l.max(n)));
+                        }
+                    }
+                    if !e.wrong.contains(&answer) {
+                        e.wrong.push(answer);
+                    }
+                }
+                SubmissionResult::RateLimited | SubmissionResult::WrongLevel => {}
+            }
+        }
+        if e.correct.is_none() {
+            e.correct = self.solved.get(&key).map(|a| a.trim().to_string()).filter(|a| !a.is_empty());
+        }
+        e
+    }
+
+    /// Remember `solution` as the last one used for `part`.
+    pub fn set_last_solution(&mut self, part: &PartRef, solution: SolutionId) {
+        self.last_solution.insert(part.to_string(), solution);
+    }
+
+    /// The last solution used for `part`, if any.
+    pub fn last_solution_for(&self, part: &PartRef) -> Option<&SolutionId> {
+        self.last_solution.get(&part.to_string())
     }
     pub fn is_solved(&self, part: &PartRef) -> bool {
         self.solved.contains_key(&part.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::verdict::{Verdict, judge};
+
+    fn sub(answer: &str, result: SubmissionResult) -> Submission {
+        Submission { answer: answer.into(), at: "2025-12-03T05:00:00Z".parse().unwrap(), result }
+    }
+
+    #[test]
+    fn roundtrip_and_missing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(".adv").join("state.toml");
+        assert_eq!(State::load(&path).unwrap(), State::default());
+        let p = PuzzleId::aoc(2025, 3).part(1);
+        let mut s = State { cursor: Some(p.clone()), ..Default::default() };
+        s.set_last_solution(&p, SolutionId("solutions/2025/03/fast".into()));
+        s.record_submission(&p, sub("10", SubmissionResult::TooLow));
+        s.record_submission(&p, sub("99", SubmissionResult::Correct));
+        s.open_tabs = vec![PuzzleId::aoc(2025, 3), PuzzleId::aoc(2024, 25)];
+        s.save(&path).unwrap();
+        let back = State::load(&path).unwrap();
+        assert_eq!(back, s);
+        assert!(back.is_solved(&p));
+        assert_eq!(back.last_solution_for(&p).unwrap().0, "solutions/2025/03/fast");
+        // Saving again replaces the file.
+        State::default().save(&path).unwrap();
+        assert_eq!(State::load(&path).unwrap(), State::default());
+        std::fs::write(&path, "cursor = 5").unwrap();
+        assert!(matches!(State::load(&path), Err(StateError::Parse(_))));
+    }
+
+    #[test]
+    fn expected_from_history() {
+        let p = PuzzleId::aoc(2025, 3).part(2);
+        let mut s = State::default();
+        s.record_submission(&p, sub("500", SubmissionResult::TooHigh));
+        s.record_submission(&p, sub("300", SubmissionResult::TooHigh));
+        s.record_submission(&p, sub("100", SubmissionResult::TooLow));
+        s.record_submission(&p, sub("150", SubmissionResult::TooLow));
+        s.record_submission(&p, sub("200", SubmissionResult::Wrong));
+        s.record_submission(&p, sub("200", SubmissionResult::Wrong));
+        s.record_submission(&p, sub("250", SubmissionResult::RateLimited));
+        let e = s.expected_real(&p);
+        assert_eq!(e.correct, None);
+        assert_eq!(e.upper_exclusive, Some(300));
+        assert_eq!(e.lower_exclusive, Some(150));
+        assert_eq!(e.wrong, vec!["500", "300", "100", "150", "200"]);
+        assert!(!s.is_solved(&p));
+        assert_eq!(judge(Some("250"), &e), Verdict::Unknown);
+        assert!(matches!(judge(Some("301"), &e), Verdict::KnownWrong { .. }));
+        assert!(matches!(judge(Some("200"), &e), Verdict::KnownWrong { .. }));
+
+        s.record_submission(&p, sub("251", SubmissionResult::Correct));
+        assert!(s.is_solved(&p));
+        assert_eq!(s.expected_real(&p).correct.as_deref(), Some("251"));
+
+        // `solved` alone (provider progress) also provides the correct answer.
+        let mut t = State::default();
+        t.solved.insert(p.to_string(), "77".into());
+        assert_eq!(t.expected_real(&p).correct.as_deref(), Some("77"));
+        assert_eq!(t.expected_real(&PuzzleId::aoc(2025, 4).part(1)), crate::verdict::Expected::default());
     }
 }
