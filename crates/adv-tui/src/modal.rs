@@ -31,6 +31,11 @@ pub enum Modal {
     },
     /// In-app sample editor.
     Sample(SampleForm),
+    /// Pick the year (set) the list shows.
+    Years {
+        items: Vec<adv_app::days::SetEntry>,
+        cursor: usize,
+    },
 }
 
 /// What a modal key did.
@@ -40,6 +45,8 @@ pub enum ModalResult {
     Stay,
     /// Close it, emitting these effects.
     Close(Vec<Effect>),
+    /// Close it and show this year in the list (year picker).
+    Year(u32),
 }
 
 /// A minimal multi-line text area (char-indexed cursor).
@@ -327,6 +334,30 @@ impl Modal {
                 }
             },
             Modal::Sample(f) => f.key(k),
+            Modal::Years { items, cursor } => match k.code {
+                KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('y') => ModalResult::Close(vec![]),
+                KeyCode::Up | KeyCode::Char('k') => {
+                    *cursor = cursor.saturating_sub(1);
+                    ModalResult::Stay
+                }
+                KeyCode::Down | KeyCode::Char('j') => {
+                    *cursor = (*cursor + 1).min(items.len().saturating_sub(1));
+                    ModalResult::Stay
+                }
+                KeyCode::Home => {
+                    *cursor = 0;
+                    ModalResult::Stay
+                }
+                KeyCode::End => {
+                    *cursor = items.len().saturating_sub(1);
+                    ModalResult::Stay
+                }
+                KeyCode::Enter => match items.get(*cursor) {
+                    Some(e) => ModalResult::Year(e.set),
+                    None => ModalResult::Close(vec![]),
+                },
+                _ => ModalResult::Stay,
+            },
         }
     }
 }

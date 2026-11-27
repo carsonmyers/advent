@@ -4,8 +4,8 @@
 //! ([`TabSnapshot`], [`App::tree`]) refreshed by [`App::sync`], and engine writes are queued as
 //! [`Effect`]s that the event loop executes.
 
+use crate::list::{self, ListUi, RowKey};
 use crate::modal::{Modal, ModalResult, SampleForm, ScaffoldForm, TextArea};
-use crate::tree::{self, NodeKey, TreeUi};
 use adv_app::{AppCore, Command, Event, InputKindKey, PuzzleSession, RunKey, RunRecord, TreeModel};
 use adv_core::provider::{Hint, PuzzleDescription, SubmitOutcome};
 use adv_core::run::RunOutcome;
@@ -17,7 +17,7 @@ use adv_viz_tui::{TuiCtx, TuiRegistry};
 use chrono::{DateTime, Utc};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::{Position, Rect};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 /// Playback speeds (frames per second) selectable with `+`/`-`.
@@ -89,11 +89,19 @@ pub enum Action {
     ModalKey(KeyEvent),
     Quit,
     Help,
-    // tree
+    // puzzle list (left pane)
     TreeMove(i32),
+    /// Collapse a multi-solution day (on a solution row: go to its day).
     TreeCollapse,
+    /// Expand a multi-solution day (when expanded: move into its solutions).
     TreeExpand,
     Activate,
+    /// Show the year `n` steps away: positive = newer (`>`), negative = older (`<`).
+    YearStep(i32),
+    /// Open the year picker (`y`).
+    YearPicker,
+    /// Show this year.
+    SetYear(u32),
     // focus / tabs / views
     FocusTree,
     FocusPane,
@@ -147,8 +155,12 @@ pub struct Status {
 /// Clickable regions recorded by the last draw (for mouse handling).
 #[derive(Debug, Clone, Default)]
 pub struct Hits {
-    /// Inner area of the tree pane (row 0 = `tree_ui.offset`).
+    /// Inner area of the list pane (row 0 = `list.offset`).
     pub tree: Rect,
+    /// The `◂` / `▸` arrows and the year label in the list pane's title.
+    pub year_prev: Option<Rect>,
+    pub year_next: Option<Rect>,
+    pub year_label: Option<Rect>,
     pub pane: Rect,
     pub tabs: Vec<(Rect, usize)>,
     pub views: Vec<(Rect, View)>,
@@ -323,12 +335,15 @@ impl TabState {
         }
     }
 
+    /// The part the tab shows, when it knows one: explicit (`t`, a run) or the part of the
+    /// latest run. This is the list row's part override.
+    pub fn shown_part(&self) -> Option<u8> {
+        self.part.or_else(|| self.snap.runs.iter().max_by_key(|(_, r)| r.started_at).map(|((p, _), _)| *p))
+    }
+
     /// The part the run selector shows.
     pub fn current_part(&self) -> u8 {
-        if let Some(p) = self.part {
-            return p;
-        }
-        self.snap.runs.iter().max_by_key(|(_, r)| r.started_at).map(|((p, _), _)| *p).unwrap_or(1)
+        self.shown_part().unwrap_or(1)
     }
 
     pub fn part_ref(&self) -> PartRef {
@@ -425,7 +440,8 @@ impl TabState {
 /// The whole UI state.
 pub struct App {
     pub tree: TreeModel,
-    pub tree_ui: TreeUi,
+    /// The left pane: one year, one row per day.
+    pub list: ListUi,
     pub tabs: Vec<TabState>,
     pub active: usize,
     pub focus: Focus,
@@ -449,7 +465,7 @@ pub struct App {
     /// `.adv/state.toml` as of the last reload (known answers for the Runs view).
     pub state: Option<State>,
     pub hits: Hits,
-    /// Puzzle to open and focus on the first tree load.
+    /// Puzzle to open and focus on the first tree load (its year is the default year).
     pub initial_open: Option<PuzzleId>,
     pub pending_open: HashSet<PuzzleId>,
     pub pending_close: HashSet<PuzzleId>,
@@ -468,7 +484,7 @@ impl App {
     pub fn new(tui: TuiRegistry, parts_per_puzzle: u8) -> Self {
         Self {
             tree: TreeModel::default(),
-            tree_ui: TreeUi::default(),
+            list: ListUi::default(),
             tabs: Vec::new(),
             active: 0,
             focus: Focus::Tree,
@@ -536,30 +552,40 @@ impl App {
         }
     }
 
-    /// Replace the tree; on the first non-empty tree, expand the current set.
+    /// Replace the tree and rebuild the list. On the first non-empty tree, the cursor goes to
+    /// the `initial_open` puzzle.
     pub fn set_tree(&mut self, tree: TreeModel) {
         self.tree = tree;
+        self.rebuild_list();
         if !self.tree_initialized && !self.tree.sets.is_empty() {
             self.tree_initialized = true;
-            let target = self.initial_open.clone().or_else(|| self.tab().map(|t| t.id.clone()));
-            match target {
-                Some(id) => {
-                    self.tree_ui.set_expanded(&NodeKey::Set(id.set), true);
-                    self.tree_ui.set_expanded(&NodeKey::Puzzle(id.clone()), true);
-                    self.tree_ui.rebuild(&self.tree);
-                    self.tree_ui.focus(&NodeKey::Puzzle(id.clone()));
-                    self.want_set(id.set);
-                }
-                None => {
-                    let set = self.tree.sets[0].set;
-                    self.tree_ui.set_expanded(&NodeKey::Set(set), true);
-                    self.tree_ui.rebuild(&self.tree);
-                    self.want_set(set);
-                }
+            if let Some(id) = self.initial_open.clone() {
+                self.list.focus(&RowKey::Day(id));
             }
-        } else {
-            self.tree_ui.rebuild(&self.tree);
         }
+    }
+
+    /// Recompute the list: the year (the user's choice, else the year of `initial_open`, else
+    /// [`adv_app::days::default_set`]'s fallbacks) and its rows, with each open tab's part as
+    /// the row's part override. Asks the engine for the shown year's progress.
+    pub fn rebuild_list(&mut self) {
+        let overrides: HashMap<PuzzleId, u8> =
+            self.tabs.iter().filter_map(|t| t.shown_part().map(|p| (t.id.clone(), p))).collect();
+        let fallback = self.initial_open.as_ref().map(|p| p.set);
+        self.list.rebuild(&self.tree, fallback, &overrides);
+        if let Some(set) = self.list.set {
+            self.want_set(set);
+        }
+    }
+
+    /// Show `set` in the list (the user's choice for this session).
+    pub fn set_year(&mut self, set: u32) {
+        if self.list.set != Some(set) {
+            self.list.cursor = 0;
+            self.list.rows.clear();
+        }
+        self.list.chosen = Some(set);
+        self.rebuild_list();
     }
 
     /// Reconcile the tab list with the engine's open sessions (in engine order), keeping tabs
@@ -592,6 +618,7 @@ impl App {
             .and_then(|id| self.tabs.iter().position(|t| t.id == id))
             .unwrap_or(self.active)
             .min(self.tabs.len().saturating_sub(1));
+        self.rebuild_list();
     }
 
     /// Refresh snapshots from the engine (only what events marked dirty).
@@ -611,6 +638,8 @@ impl App {
                 core.with_session(&tab.id, |s| tab.snap.refresh(s));
                 tab.sync_shown();
             }
+            // The latest run's part is the list row's override.
+            self.rebuild_list();
             self.dirty = true;
         }
         if self.state_dirty {
@@ -621,9 +650,6 @@ impl App {
 
     /// Open (or focus) a puzzle tab.
     pub fn open_puzzle(&mut self, id: PuzzleId) {
-        self.tree_ui.set_expanded(&NodeKey::Set(id.set), true);
-        self.tree_ui.set_expanded(&NodeKey::Puzzle(id.clone()), true);
-        self.tree_ui.rebuild(&self.tree);
         self.want_set(id.set);
         match self.tabs.iter().position(|t| t.id == id) {
             Some(i) => self.active = i,
@@ -662,6 +688,17 @@ impl App {
             Event::Submitted { part, answer, outcome } => {
                 self.state_dirty = true;
                 self.tree_dirty = true;
+                // A solved part moves its tab (and so the list row) on to the next part.
+                if matches!(outcome, SubmitOutcome::Correct)
+                    && part.part < self.parts_per_puzzle
+                    && let Some(t) = self.tabs.iter_mut().find(|t| t.id == part.puzzle)
+                    && t.current_part() == part.part
+                {
+                    t.part = Some(part.part + 1);
+                    t.input = None;
+                    t.runs_cursor = 0;
+                    t.sync_shown();
+                }
                 let (msg, err) = submit_message(&outcome);
                 let text = format!("{} part {}: {answer} → {msg}", part.puzzle, part.part);
                 self.status = Some(Status { text, error: err });
@@ -746,6 +783,9 @@ pub fn action_for_key(app: &App, k: KeyEvent) -> Option<Action> {
         KeyCode::Char('I') => Some(Action::CycleInput(-1)),
         KeyCode::Char('t') => Some(Action::TogglePart),
         KeyCode::Char('v') => Some(Action::CycleViewFocus),
+        KeyCode::Char('<') => Some(Action::YearStep(-1)),
+        KeyCode::Char('>') => Some(Action::YearStep(1)),
+        KeyCode::Char('y') => Some(Action::YearPicker),
         _ => None,
     };
     if global.is_some() {
@@ -811,9 +851,18 @@ fn add_u16(v: u16, d: i32) -> u16 {
 
 /// The pure state machine: apply one action.
 pub fn update(app: &mut App, action: Action) {
-    if !matches!(action, Action::Tick(_)) {
+    let tick = matches!(action, Action::Tick(_));
+    if !tick {
         app.dirty = true;
     }
+    update_inner(app, action);
+    if !tick {
+        // The list rows follow the tabs (open puzzles, the part each tab shows).
+        app.rebuild_list();
+    }
+}
+
+fn update_inner(app: &mut App, action: Action) {
     match action {
         Action::Key(k) => {
             if let Some(a) = action_for_key(app, k) {
@@ -821,14 +870,21 @@ pub fn update(app: &mut App, action: Action) {
             }
         }
         Action::ModalKey(k) => {
-            if let Some(m) = app.modal.as_mut()
-                && let ModalResult::Close(effects) = m.key(k)
-            {
-                app.modal = None;
-                app.effects.extend(effects);
-                if app.pending_login {
-                    app.open_login();
+            let Some(m) = app.modal.as_mut() else { return };
+            let year = match m.key(k) {
+                ModalResult::Stay => return,
+                ModalResult::Close(effects) => {
+                    app.effects.extend(effects);
+                    None
                 }
+                ModalResult::Year(set) => Some(set),
+            };
+            app.modal = None;
+            if let Some(set) = year {
+                app.set_year(set);
+            }
+            if app.pending_login {
+                app.open_login();
             }
         }
         Action::Mouse(m) => mouse(app, m),
@@ -839,27 +895,45 @@ pub fn update(app: &mut App, action: Action) {
         Action::Help => app.modal = Some(Modal::Help),
         Action::TreeMove(d) => tree_move(app, d),
         Action::TreeCollapse => {
-            if let Some(row) = app.tree_ui.current().cloned() {
-                if row.expanded {
-                    app.tree_ui.set_expanded(&row.key, false);
-                    app.tree_ui.rebuild(&app.tree);
-                } else if let Some(p) = app.tree_ui.parent_of_cursor() {
-                    app.tree_ui.cursor = p;
+            if let Some(row) = app.list.current().cloned() {
+                match &row.key {
+                    RowKey::Solution(p, _) => {
+                        app.list.focus(&RowKey::Day(p.clone()));
+                    }
+                    RowKey::Day(p) => {
+                        app.list.expanded.remove(p);
+                        app.rebuild_list();
+                    }
                 }
             }
         }
         Action::TreeExpand => {
-            if let Some(row) = app.tree_ui.current().cloned() {
-                if row.expandable && !row.expanded {
-                    app.tree_ui.set_expanded(&row.key, true);
-                    app.tree_ui.rebuild(&app.tree);
-                    app.want_set(row.key.set());
-                } else if row.expanded {
+            if let Some(row) = app.list.current().cloned()
+                && let RowKey::Day(p) = &row.key
+                && app.list.day_of(&row).is_some_and(|d| d.expandable())
+            {
+                if app.list.expanded.insert(p.clone()) {
+                    app.rebuild_list();
+                } else {
                     tree_move(app, 1);
                 }
             }
         }
         Action::Activate => activate(app),
+        Action::YearStep(d) => match app.list.neighbour(&app.tree, d) {
+            Some(set) => app.set_year(set),
+            None if app.list.set.is_some() => app.notice(if d > 0 { "no newer year" } else { "no older year" }),
+            None => {}
+        },
+        Action::YearPicker => {
+            let items = adv_app::days::sets(&app.tree);
+            if items.is_empty() {
+                return app.notice("nothing discovered yet");
+            }
+            let cursor = items.iter().position(|e| Some(e.set) == app.list.set).unwrap_or(0);
+            app.modal = Some(Modal::Years { items, cursor });
+        }
+        Action::SetYear(set) => app.set_year(set),
         Action::FocusTree => app.focus = Focus::Tree,
         Action::FocusPane => {
             if !app.tabs.is_empty() {
@@ -1017,7 +1091,7 @@ pub fn update(app: &mut App, action: Action) {
         }
         Action::RunSamples => run_samples(app, None),
         Action::RunReal => {
-            let Some(t) = app.tab_mut() else { return app.notice("open a puzzle first (Enter in the tree)") };
+            let Some(t) = app.tab_mut() else { return app.notice("open a puzzle first (Enter in the list)") };
             let part = t.part_ref();
             t.part = Some(part.part);
             t.input = Some(InputKindKey::Real);
@@ -1028,8 +1102,8 @@ pub fn update(app: &mut App, action: Action) {
         Action::Submit => submit(app),
         Action::PickSolution => pick(app),
         Action::Fetch => {
-            let id = match (app.focus, app.tree_ui.current()) {
-                (Focus::Tree, Some(row)) => row.key.puzzle().cloned(),
+            let id = match (app.focus, app.list.current()) {
+                (Focus::Tree, Some(row)) => Some(row.key.puzzle().clone()),
                 _ => None,
             }
             .or_else(|| app.tab().map(|t| t.id.clone()));
@@ -1081,66 +1155,52 @@ pub fn update(app: &mut App, action: Action) {
 }
 
 fn tree_move(app: &mut App, d: i32) {
-    let n = app.tree_ui.rows.len();
+    let n = app.list.rows.len();
     if n == 0 {
         return;
     }
-    let cur = app.tree_ui.cursor as i64;
-    app.tree_ui.cursor = (cur + d as i64).clamp(0, n as i64 - 1) as usize;
-    if let Some(set) = app.tree_ui.current().map(|r| r.key.set()) {
-        app.want_set(set);
-    }
+    let cur = app.list.cursor as i64;
+    app.list.cursor = (cur + d as i64).clamp(0, n as i64 - 1) as usize;
 }
 
+/// Enter on a list row. A day opens (or focuses) its tab, showing the row's part, and, if the tab
+/// was already open, runs that part's samples (a new tab's samples are run by the engine's eager
+/// run on `Open`). A collapsed multi-solution day also expands. A solution row sends `PickSolution`,
+/// which re-runs the samples with it.
 fn activate(app: &mut App) {
-    let Some(row) = app.tree_ui.current().cloned() else { return };
+    let Some(row) = app.list.current().cloned() else { return };
+    let Some(day) = app.list.day_of(&row).cloned() else { return };
+    if day.locked {
+        return app.notice(format!("{} is still locked", day.puzzle));
+    }
+    let id = day.puzzle.clone();
+    let part = id.part(day.part);
+    let was_open = app.tabs.iter().any(|t| t.id == id);
+    app.open_puzzle(id.clone());
+    // The tab shows the row's part (a solved part later moves it on, see `on_event`).
+    if let Some(t) = app.tab_mut()
+        && t.part != Some(day.part)
+    {
+        t.part = Some(day.part);
+        t.input = None;
+        t.runs_cursor = 0;
+        t.sync_shown();
+    }
     match &row.key {
-        NodeKey::Set(set) => {
-            app.tree_ui.set_expanded(&row.key, !row.expanded);
-            app.tree_ui.rebuild(&app.tree);
-            app.want_set(*set);
-        }
-        NodeKey::Puzzle(id) => {
-            if tree::puzzle_of(&app.tree, &row).is_some_and(|p| p.locked) {
-                return app.notice(format!("{id} is still locked"));
-            }
-            app.open_puzzle(id.clone());
-        }
-        NodeKey::Part(part) => {
-            let was_open = app.tabs.iter().any(|t| t.id == part.puzzle);
-            app.open_puzzle(part.puzzle.clone());
-            if let Some(t) = app.tab_mut() {
-                t.part = Some(part.part);
-                t.input = None;
-                t.sync_shown();
+        RowKey::Day(_) => {
+            if day.expandable() {
+                app.list.expanded.insert(id.clone());
             }
             if was_open {
                 run_samples(app, None);
             }
         }
-        NodeKey::Solution(part, sol) => {
-            let was_open = app.tabs.iter().any(|t| t.id == part.puzzle);
-            app.open_puzzle(part.puzzle.clone());
-            let selected = app.tab().and_then(|t| t.snap.selected.get(&part.part).cloned());
-            if let Some(t) = app.tab_mut() {
-                t.part = Some(part.part);
-                t.input = None;
-            }
-            if selected.as_ref() != Some(sol) {
-                // PickSolution re-runs the samples with the new selection.
-                app.send(Command::PickSolution { part: part.clone(), solution: sol.clone() });
-            } else if was_open {
-                app.send(Command::RunSample { part: part.clone(), solution: Some(sol.clone()), sample: None });
-            }
-            if let Some(t) = app.tab_mut() {
-                t.sync_shown();
-            }
-        }
+        RowKey::Solution(_, sol) => app.send(Command::PickSolution { part, solution: sol.clone() }),
     }
 }
 
 fn run_samples(app: &mut App, sample: Option<usize>) {
-    let Some(t) = app.tab_mut() else { return app.notice("open a puzzle first (Enter in the tree)") };
+    let Some(t) = app.tab_mut() else { return app.notice("open a puzzle first (Enter in the list)") };
     let part = t.part_ref();
     t.part = Some(part.part);
     t.input = sample.map(InputKindKey::Sample);
@@ -1253,7 +1313,7 @@ fn pick(app: &mut App) {
     let Some(t) = app.tab() else { return app.notice("open a puzzle first") };
     let part = t.part_ref();
     let current = t.solution_for(part.part);
-    let items: Vec<(SolutionId, String)> = tree::find_part(&app.tree, &part)
+    let items: Vec<(SolutionId, String)> = list::find_part(&app.tree, &part)
         .map(|p| {
             p.solutions
                 .iter()
@@ -1278,13 +1338,11 @@ fn new_solution(app: &mut App) {
     if app.templates.is_empty() {
         return app.error("no templates found (templates/<name>/adv.toml.tmpl)");
     }
-    let from_tree = match (app.focus, app.tree_ui.current()) {
-        (Focus::Tree, Some(row)) => Some((row.key.set(), row.key.puzzle().map(|p| p.puzzle))),
-        _ => None,
-    };
-    let (year, day) = from_tree
+    let from_list = |app: &App| app.list.current().map(|r| (r.key.puzzle().set, Some(r.key.puzzle().puzzle)));
+    let (year, day) = (if app.focus == Focus::Tree { from_list(app) } else { None })
         .or_else(|| app.tab().map(|t| (t.id.set, Some(t.id.puzzle))))
-        .or_else(|| app.tree_ui.current().map(|r| (r.key.set(), r.key.puzzle().map(|p| p.puzzle))))
+        .or_else(|| from_list(app))
+        .or_else(|| app.list.set.map(|s| (s, None)))
         .unwrap_or((0, None));
     let parts: Vec<String> = (1..=app.parts_per_puzzle.max(1)).map(|p| p.to_string()).collect();
     app.modal = Some(Modal::Scaffold(ScaffoldForm {
@@ -1343,15 +1401,23 @@ fn mouse(app: &mut App, m: MouseEvent) {
             if app.modal.is_some() {
                 return;
             }
+            if h.year_prev.is_some_and(|r| hit(r, &m)) {
+                return update(app, Action::YearStep(-1));
+            }
+            if h.year_next.is_some_and(|r| hit(r, &m)) {
+                return update(app, Action::YearStep(1));
+            }
+            if h.year_label.is_some_and(|r| hit(r, &m)) {
+                return update(app, Action::YearPicker);
+            }
             if hit(h.tree, &m) {
                 app.focus = Focus::Tree;
-                let row = app.tree_ui.offset + (m.row - h.tree.y) as usize;
-                if row < app.tree_ui.rows.len() {
-                    if row == app.tree_ui.cursor {
+                let row = app.list.offset + (m.row - h.tree.y) as usize;
+                if row < app.list.rows.len() {
+                    if row == app.list.cursor {
                         activate(app);
                     } else {
-                        app.tree_ui.cursor = row;
-                        tree_move(app, 0);
+                        app.list.cursor = row;
                     }
                 }
                 return;
@@ -1432,7 +1498,11 @@ mod tests {
                 TreeSet {
                     set: 2025,
                     label: "2025".into(),
-                    puzzles: vec![puzzle(1, false, &["fast", "slow"]), puzzle(2, false, &[]), puzzle(3, true, &[])],
+                    puzzles: vec![
+                        puzzle(1, false, &["fast", "slow"]),
+                        puzzle(2, false, &["only"]),
+                        puzzle(3, true, &[]),
+                    ],
                 },
                 TreeSet { set: 2024, label: "2024".into(), puzzles: vec![puzzle(1, false, &[])] },
             ],
@@ -1495,67 +1565,200 @@ mod tests {
         app
     }
 
-    #[test]
-    fn initial_tree_expands_newest_set_and_selects_it() {
-        let mut app = app();
-        let keys: Vec<&NodeKey> = app.tree_ui.rows.iter().map(|r| &r.key).collect();
-        assert_eq!(keys.len(), 5, "2025 + 3 days + 2024: {keys:?}");
-        assert!(matches!(keys[0], NodeKey::Set(2025)));
-        assert!(matches!(keys[4], NodeKey::Set(2024)));
-        assert!(matches!(app.take_effects().as_slice(), [Effect::SelectSet(2025)]));
+    fn days_of(app: &App) -> Vec<u32> {
+        app.list.rows.iter().filter(|r| matches!(r.key, RowKey::Day(_))).map(|r| r.key.puzzle().puzzle).collect()
     }
 
     #[test]
-    fn tree_navigation_expand_collapse_and_open() {
+    fn shows_one_year_and_selects_it() {
+        let mut app = app();
+        assert_eq!(app.list.set, Some(2025), "the newest year with solutions");
+        assert_eq!(days_of(&app), vec![1, 2, 3], "only 2025's days, no set rows");
+        assert!(matches!(app.take_effects().as_slice(), [Effect::SelectSet(2025)]));
+        // The year of `TuiOptions.open` is the default.
+        let mut app = App::new(TuiRegistry::builtin(), 2);
+        app.initial_open = Some(PuzzleId::aoc(2024, 1));
+        app.set_tree(sample_tree());
+        assert_eq!((app.list.set, days_of(&app)), (Some(2024), vec![1]));
+    }
+
+    #[test]
+    fn year_switching_with_keys_and_picker() {
         let mut app = app();
         app.take_effects();
-        update(&mut app, key(KeyCode::Down)); // day 1
-        update(&mut app, key(KeyCode::Right)); // expand day 1 → parts → solutions
-        let n = app.tree_ui.rows.len();
-        assert_eq!(n, 5 + 2 + 4, "two parts with two solutions each");
-        update(&mut app, key(KeyCode::Right)); // into part 1
-        assert!(matches!(app.tree_ui.current().unwrap().key, NodeKey::Part(_)));
-        update(&mut app, key(KeyCode::Left)); // collapse part 1
-        assert_eq!(app.tree_ui.rows.len(), n - 2);
-        update(&mut app, key(KeyCode::Left)); // to parent (day 1)
-        assert!(matches!(&app.tree_ui.current().unwrap().key, NodeKey::Puzzle(p) if p.puzzle == 1));
-        // Moving onto 2024 asks for its progress (once).
-        update(&mut app, key(KeyCode::End));
+        update(&mut app, key(KeyCode::Down));
+        // `<` goes to the older year and asks for its progress.
+        update(&mut app, key(KeyCode::Char('<')));
+        assert_eq!((app.list.set, days_of(&app), app.list.cursor), (Some(2024), vec![1], 0));
         assert!(matches!(app.take_effects().as_slice(), [Effect::SelectSet(2024)]));
+        update(&mut app, key(KeyCode::Char('<')));
+        assert_eq!(app.list.set, Some(2024));
+        assert!(app.status.as_ref().unwrap().text.contains("no older year"));
+        // The choice survives tree rebuilds (and beats the newest-with-solutions default).
+        app.set_tree(sample_tree());
+        assert_eq!(app.list.set, Some(2024));
+        // `>` goes to the newer year; it works from the pane too.
+        app.focus = Focus::Pane;
+        update(&mut app, key(KeyCode::Char('>')));
+        assert_eq!(app.list.set, Some(2025));
+        assert!(app.take_effects().is_empty(), "2025's progress was already requested");
+        update(&mut app, key(KeyCode::Char('>')));
+        assert!(app.status.as_ref().unwrap().text.contains("no newer year"));
+        // `y`: the picker lists the years (newest first) with stars and days with solutions.
+        update(&mut app, key(KeyCode::Char('y')));
+        let Some(Modal::Years { items, cursor }) = &app.modal else { panic!("year picker expected") };
+        assert_eq!(*cursor, 0);
+        assert_eq!(
+            items.iter().map(|e| (e.set, e.stars, e.with_solutions)).collect::<Vec<_>>(),
+            vec![(2025, 1, 2), (2024, 1, 0)]
+        );
+        update(&mut app, key(KeyCode::Down));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(app.modal.is_none());
+        assert_eq!(app.list.set, Some(2024));
+        // Esc cancels.
+        update(&mut app, key(KeyCode::Char('y')));
+        update(&mut app, key(KeyCode::Up));
+        update(&mut app, key(KeyCode::Esc));
+        assert_eq!((app.modal.is_none(), app.list.set), (true, Some(2024)));
+    }
+
+    #[test]
+    fn row_part_follows_progress_and_the_tab() {
+        let mut app = app();
+        // Day 1: part 1 solved → the row shows part 2; day 2 (nothing solved) shows part 1.
+        assert_eq!(app.list.days[0].part, 2);
+        assert_eq!(app.list.days[1].part, 1);
+        let mut tree = sample_tree();
+        tree.sets[0].puzzles[0].parts[0].solved = false;
+        app.set_tree(tree);
+        assert_eq!(app.list.days[0].part, 1, "unsolved part 1 is shown until it is solved");
+        app.set_tree(sample_tree());
+        // Enter opens day 1 at the row's part.
+        update(&mut app, key(KeyCode::Enter));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::Open(p)] if p.puzzle == 1));
+        assert_eq!(app.tab().unwrap().current_part(), 2);
+        // `t` in the tab goes back to part 1: the row follows.
+        app.tab_mut().unwrap().snap.visible_parts = 2;
+        app.focus = Focus::Pane;
+        update(&mut app, key(KeyCode::Char('t')));
+        assert_eq!(app.tab().unwrap().current_part(), 1);
+        assert_eq!(app.list.days[0].part, 1);
+        // Enter on the row (already open) runs the samples of the row's part.
+        update(&mut app, key(KeyCode::Esc));
+        update(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(sends(&mut app).as_slice(), [Command::RunSample { part, solution: None, sample: None }] if part.part == 1)
+        );
+        // Solving part 1 moves the tab, and so the row, to part 2.
+        update(
+            &mut app,
+            Action::Core(Event::Submitted {
+                part: PuzzleId::aoc(2025, 1).part(1),
+                answer: "1".into(),
+                outcome: SubmitOutcome::Correct,
+            }),
+        );
+        assert_eq!(app.tab().unwrap().current_part(), 2);
+        assert_eq!(app.list.days[0].part, 2);
+    }
+
+    #[test]
+    fn single_solution_days_never_expand() {
+        let mut app = app();
+        app.take_effects();
+        update(&mut app, key(KeyCode::Down)); // day 2: one solution
+        assert_eq!(app.list.days[1].single().map(|s| s.name.as_str()), Some("only"));
+        update(&mut app, key(KeyCode::Right));
+        assert_eq!(app.list.rows.len(), 3, "no solution rows");
+        update(&mut app, key(KeyCode::Enter));
+        assert_eq!(app.list.rows.len(), 3, "Enter opens without expanding");
+        assert!(matches!(sends(&mut app).as_slice(), [Command::Open(p)] if p.puzzle == 2));
         // Locked day: a notice, no command.
-        update(&mut app, key(KeyCode::Up)); // 2024 is last, day 3 above
-        assert!(matches!(&app.tree_ui.current().unwrap().key, NodeKey::Puzzle(p) if p.puzzle == 3));
+        update(&mut app, key(KeyCode::Down));
         update(&mut app, key(KeyCode::Enter));
         assert!(sends(&mut app).is_empty());
         assert!(app.status.as_ref().unwrap().text.contains("locked"));
-        update(&mut app, key(KeyCode::Down));
-        assert!(app.take_effects().is_empty());
-        // Open day 2.
-        app.tree_ui.focus(&NodeKey::Puzzle(PuzzleId::aoc(2025, 2)));
-        update(&mut app, key(KeyCode::Enter));
-        assert!(matches!(sends(&mut app).as_slice(), [Command::Open(p)] if p.puzzle == 2));
-        assert_eq!(app.tabs.len(), 1);
-        // Enter again only focuses the tab.
-        update(&mut app, key(KeyCode::Enter));
-        assert!(sends(&mut app).is_empty());
     }
 
     #[test]
-    fn enter_on_solution_picks_or_runs() {
-        let mut app = app_with_run(0, false);
-        app.tree_ui.focus(&NodeKey::Solution(PuzzleId::aoc(2025, 1).part(1), sol("slow")));
+    fn multi_solution_days_expand_and_pick() {
+        let mut app = app();
+        app.take_effects();
+        // Day 1, part 2: fast and slow.
+        assert!(app.list.days[0].expandable());
+        update(&mut app, key(KeyCode::Right));
+        let keys: Vec<RowKey> = app.list.rows.iter().map(|r| r.key.clone()).collect();
+        let d1 = PuzzleId::aoc(2025, 1);
+        assert_eq!(
+            keys[..3],
+            [
+                RowKey::Day(d1.clone()),
+                RowKey::Solution(d1.clone(), sol("fast")),
+                RowKey::Solution(d1.clone(), sol("slow"))
+            ]
+        );
+        assert_eq!(app.list.rows.len(), 5);
+        // → again moves into the solutions; Enter picks one (opening the day first).
+        update(&mut app, key(KeyCode::Right));
+        update(&mut app, key(KeyCode::Down));
+        assert_eq!(app.list.current().unwrap().key, RowKey::Solution(d1.clone(), sol("slow")));
+        update(&mut app, key(KeyCode::Enter));
+        let cmds = sends(&mut app);
+        assert!(
+            matches!(cmds.as_slice(), [Command::Open(_), Command::PickSolution { part, solution }] if part.part == 2 && *solution == sol("slow")),
+            "{cmds:?}"
+        );
+        assert_eq!(app.tab().unwrap().current_part(), 2);
+        // Open now: Enter on a solution only picks it (PickSolution re-runs).
+        update(&mut app, key(KeyCode::Up));
         update(&mut app, key(KeyCode::Enter));
         assert!(
-            matches!(sends(&mut app).as_slice(), [Command::PickSolution { solution, .. }] if *solution == sol("slow"))
+            matches!(sends(&mut app).as_slice(), [Command::PickSolution { solution, .. }] if *solution == sol("fast"))
         );
-        app.tree_ui.focus(&NodeKey::Solution(PuzzleId::aoc(2025, 1).part(1), sol("fast")));
+        // ← goes to the day, ← again collapses.
+        update(&mut app, key(KeyCode::Left));
+        assert_eq!(app.list.current().unwrap().key, RowKey::Day(d1.clone()));
+        update(&mut app, key(KeyCode::Left));
+        assert_eq!(app.list.rows.len(), 3);
+        // Enter on a collapsed multi-solution day expands it too (and runs, as it is open).
         update(&mut app, key(KeyCode::Enter));
-        assert!(
-            matches!(sends(&mut app).as_slice(), [Command::RunSample { solution: Some(s), sample: None, .. }] if *s == sol("fast"))
-        );
-        app.tree_ui.focus(&NodeKey::Part(PuzzleId::aoc(2025, 1).part(1)));
-        update(&mut app, key(KeyCode::Enter));
-        assert!(matches!(sends(&mut app).as_slice(), [Command::RunSample { solution: None, .. }]));
+        assert_eq!(app.list.rows.len(), 5);
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RunSample { .. }]));
+        // Switching the tab to part 1 (also two solutions) keeps the day expanded.
+        app.tab_mut().unwrap().snap.visible_parts = 2;
+        update(&mut app, Action::TogglePart);
+        assert_eq!((app.list.days[0].part, app.list.rows.len()), (1, 5));
+    }
+
+    #[test]
+    fn mouse_on_year_arrows_and_rows() {
+        let mut app = app();
+        app.hits.year_prev = Some(Rect { x: 1, y: 0, width: 2, height: 1 });
+        app.hits.year_next = Some(Rect { x: 8, y: 0, width: 3, height: 1 });
+        app.hits.year_label = Some(Rect { x: 4, y: 0, width: 4, height: 1 });
+        app.hits.tree = Rect { x: 1, y: 1, width: 30, height: 10 };
+        let click = |x, y| {
+            Action::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: x,
+                row: y,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        update(&mut app, click(2, 0));
+        assert_eq!(app.list.set, Some(2024));
+        update(&mut app, click(9, 0));
+        assert_eq!(app.list.set, Some(2025));
+        update(&mut app, click(5, 0));
+        assert!(matches!(app.modal, Some(Modal::Years { .. })));
+        app.modal = None;
+        app.take_effects();
+        // Click a row selects it, clicking it again opens it.
+        update(&mut app, click(5, 2));
+        assert_eq!(app.list.cursor, 1);
+        update(&mut app, click(5, 2));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::Open(p)] if p.puzzle == 2));
     }
 
     #[test]
@@ -1690,7 +1893,7 @@ mod tests {
     fn scaffold_modal_defaults_from_selection() {
         let mut app = app();
         app.templates = vec!["python".into(), "rust".into()];
-        update(&mut app, Action::TreeMove(2)); // day 2
+        update(&mut app, Action::TreeMove(1)); // day 2
         update(&mut app, key(KeyCode::Char('n')));
         let Some(Modal::Scaffold(f)) = &app.modal else { panic!() };
         assert_eq!((f.year.as_str(), f.day.as_str(), f.parts.as_str()), ("2025", "2", "1,2"));

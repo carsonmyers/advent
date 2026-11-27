@@ -2,7 +2,7 @@
 //!
 //! The terminal UI, started by running `adv` with no verb. **Contract (wave 0); WP 3a.**
 //!
-//! Layout: tree pane (sets → puzzles → parts → solutions) on the left; tabs of open puzzles on the
+//! Layout: the puzzle list (one year, one row per day) on the left; tabs of open puzzles on the
 //! right, each with Description / Output (scene + timeline bar) / Log / Runs sub-views.
 //! Keys: Enter open/run samples · R run real · S submit (confirm modal) · ←/→ scrub ·
 //! space play/pause · n new solution · f fetch · Tab focus pane / next view · q quit
@@ -25,8 +25,8 @@ use std::time::{Duration, Instant};
 pub mod app;
 pub mod doc;
 pub mod editor;
+pub mod list;
 pub mod modal;
-pub mod tree;
 pub mod ui;
 
 pub use app::{Action, App, Effect, Focus, TabState, View, action_for_key, update};
