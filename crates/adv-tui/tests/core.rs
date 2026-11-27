@@ -183,7 +183,7 @@ fn opens_puzzle_runs_samples_and_renders_pass_and_scene() {
     assert!(screen.contains("2025 01 Fake Day 1"), "tab title: {screen}");
     assert!(screen.contains("✓ PASS"), "{screen}");
     assert!(screen.contains("answer 6"), "{screen}");
-    assert!(screen.contains("✓ fake · rust"), "tree badge: {screen}");
+    assert!(screen.contains("· fake ✓"), "list badge: {screen}");
     assert!(screen.contains("Accumulator · text"), "scene: {screen}");
     assert!(screen.contains("3/3"), "timeline: {screen}");
 

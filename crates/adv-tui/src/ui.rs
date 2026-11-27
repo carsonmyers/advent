@@ -4,8 +4,9 @@
 
 use crate::app::{App, Focus, Hits, RunSummary, TabState, View};
 use crate::doc::render_doc;
+use crate::list::{self, RowKey};
 use crate::modal::{Modal, SCAFFOLD_FIELDS};
-use crate::tree::{self, NodeKey};
+use adv_app::days;
 use adv_app::{AppCore, InputKindKey, LogLine, RunKey, RunRecord, Scene};
 use adv_core::PartRef;
 use adv_core::run::RunStatus;
@@ -39,14 +40,16 @@ impl CoreView for AppCore {
 
 /// Key hints and descriptions, shown by the help overlay (and documented in GUIDE.md).
 pub const HELP: &[(&str, &str)] = &[
-    ("Tree", ""),
+    ("Puzzle list", ""),
     ("↑/↓ j/k PgUp/PgDn", "move"),
-    ("←/→ h/l", "collapse / expand"),
-    ("Enter", "open puzzle · run samples (part) · select + run solution"),
+    ("Enter", "open the day + run its part's samples · solution row: pick + run"),
+    ("→/← l/h", "expand / collapse a day with several solutions"),
+    ("< / >", "older / newer year (or click ◂ ▸)"),
+    ("y", "year picker"),
     ("Tabs & views", ""),
     ("Tab / Shift-Tab", "focus pane / next · previous view"),
     ("1 2 3 4", "Description · Output · Log · Runs"),
-    ("Esc", "focus the tree"),
+    ("Esc", "focus the puzzle list"),
     ("Ctrl-← / Ctrl-→", "previous / next tab"),
     ("w", "close tab"),
     ("Runs", ""),
@@ -170,7 +173,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, core: &dyn CoreView) {
     let [main, status] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(area);
     let tree_w = (main.width / 3).clamp(24.min(main.width), 44.min(main.width));
     let [left, right] = Layout::horizontal([Constraint::Length(tree_w), Constraint::Min(1)]).areas(main);
-    draw_tree(frame, left, app);
+    draw_list(frame, left, app);
     draw_pane(frame, right, app, core);
     draw_status(frame, status, app);
     if app.modal.is_some() {
@@ -178,104 +181,157 @@ pub fn draw(frame: &mut Frame, app: &mut App, core: &dyn CoreView) {
     }
 }
 
-fn draw_tree(frame: &mut Frame, area: Rect, app: &mut App) {
+/// Truncate `s` to `w` chars, ending in `…` when cut.
+fn truncate(s: &str, w: usize) -> String {
+    if s.chars().count() <= w {
+        return s.to_string();
+    }
+    if w == 0 {
+        return String::new();
+    }
+    let mut t: String = s.chars().take(w - 1).collect();
+    t.push('…');
+    t
+}
+
+fn span_width(spans: &[Span]) -> usize {
+    spans.iter().map(|s| s.content.chars().count()).sum()
+}
+
+/// The list pane's title over the top border: ` ◂ 2024 ▸  11★ `. Records the arrow and label
+/// hit areas.
+fn draw_year_title(frame: &mut Frame, area: Rect, app: &mut App) {
+    let Some(set) = app.list.set else { return };
+    if area.width < 4 {
+        return;
+    }
+    let entry = days::sets(&app.tree).into_iter().find(|e| e.set == set);
+    let label = entry.as_ref().map_or_else(|| set.to_string(), |e| e.label.clone());
+    let stars = entry.map_or(0, |e| e.stars);
+    let arrow = |on: bool| if on { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { dim() };
+    let (older, newer) = (app.list.neighbour(&app.tree, -1).is_some(), app.list.neighbour(&app.tree, 1).is_some());
+    let mut spans = vec![
+        Span::raw(" "),
+        Span::styled("◂", arrow(older)),
+        Span::raw(" "),
+        Span::styled(label.clone(), Style::new().add_modifier(Modifier::BOLD)),
+        Span::raw(" "),
+        Span::styled("▸", arrow(newer)),
+    ];
+    spans.push(if stars > 0 {
+        Span::styled(format!("  {stars}★ "), Style::new().fg(Color::Yellow))
+    } else {
+        Span::raw(" ")
+    });
+    let x0 = area.x + 1;
+    let max_x = area.right().saturating_sub(1);
+    let lw = label.chars().count() as u16;
+    let clip = |x: u16, w: u16| (x < max_x).then(|| Rect { x, y: area.y, width: w.min(max_x - x), height: 1 });
+    // A little slack around the 1-column arrows makes them easier to hit.
+    app.hits.year_prev = clip(x0, 2);
+    app.hits.year_label = clip(x0 + 3, lw);
+    app.hits.year_next = clip(x0 + 3 + lw, 3);
+    frame.render_widget(Paragraph::new(Line::from(spans)), Rect { x: x0, y: area.y, width: max_x - x0, height: 1 });
+}
+
+fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
     let focused = app.focus == Focus::Tree && app.modal.is_none();
-    let block = Block::bordered().title(format!(" {} ", app.event_label)).border_style(border(focused));
+    let block = Block::bordered()
+        .title_bottom(Line::styled(format!(" {} ", app.event_label), dim()))
+        .border_style(border(focused));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     app.hits.tree = inner;
+    draw_year_title(frame, area, app);
     let h = inner.height as usize;
-    let ui = &mut app.tree_ui;
+    let width = inner.width as usize;
+    let list = &mut app.list;
     if h == 0 {
         return;
     }
-    if ui.cursor < ui.offset {
-        ui.offset = ui.cursor;
-    } else if ui.cursor >= ui.offset + h {
-        ui.offset = ui.cursor + 1 - h;
+    if list.cursor < list.offset {
+        list.offset = list.cursor;
+    } else if list.cursor >= list.offset + h {
+        list.offset = list.cursor + 1 - h;
     }
-    ui.offset = ui.offset.min(ui.rows.len().saturating_sub(h));
-    let ppp = app.parts_per_puzzle.max(1);
-    let open: Vec<&adv_core::PuzzleId> = app.tabs.iter().map(|t| &t.id).collect();
+    list.offset = list.offset.min(list.rows.len().saturating_sub(h));
+    let tabs = &app.tabs;
+    let state = app.state.as_ref();
     let mut lines = Vec::new();
-    for (i, row) in ui.rows.iter().enumerate().skip(ui.offset).take(h) {
+    for (i, row) in list.rows.iter().enumerate().skip(list.offset).take(h) {
+        let Some(day) = list.days.get(row.day) else { continue };
+        let tab = tabs.iter().find(|t| t.id == day.puzzle);
         // One-column gutter with a `›` on the cursor row: visible even where colours and
         // attributes are unavailable (e.g. NO_COLOR).
-        let gutter = if i == ui.cursor {
+        let gutter = if i == list.cursor {
             Span::styled("›", Style::new().add_modifier(Modifier::BOLD))
         } else {
             Span::raw(" ")
         };
-        let mut spans = vec![gutter, Span::raw("  ".repeat(row.depth as usize))];
-        spans.push(Span::styled(
-            if !row.expandable {
-                "  "
-            } else if row.expanded {
-                "▾ "
-            } else {
-                "▸ "
-            },
-            dim(),
-        ));
+        let mut spans = vec![gutter];
         match &row.key {
-            NodeKey::Set(_) => {
-                if let Some(s) = tree::set_of(&app.tree, row) {
-                    let stars: u32 = s.puzzles.iter().map(|p| p.stars as u32).sum();
-                    spans.push(Span::styled(s.label.clone(), Style::new().add_modifier(Modifier::BOLD)));
-                    if stars > 0 {
-                        spans.push(Span::styled(format!("  {stars}★"), Style::new().fg(Color::Yellow)));
+            RowKey::Day(_) => {
+                let is_open = tab.is_some();
+                let num = Style::new().add_modifier(if is_open { Modifier::BOLD } else { Modifier::empty() });
+                spans.push(Span::styled(format!("{:02} ", day.puzzle.puzzle), num));
+                if day.locked {
+                    spans.push(Span::styled("locked", dim()));
+                    for s in &mut spans {
+                        s.style = s.style.patch(dim());
                     }
-                }
-            }
-            NodeKey::Puzzle(id) => {
-                if let Some(p) = tree::puzzle_of(&app.tree, row) {
-                    let is_open = open.contains(&id);
-                    let num = Style::new().add_modifier(if is_open { Modifier::BOLD } else { Modifier::empty() });
-                    spans.push(Span::styled(format!("{:02} ", p.id.puzzle), num));
-                    if p.locked {
-                        spans.push(Span::styled("locked", dim()));
-                    } else {
-                        let s = p.stars.min(ppp);
-                        spans.push(Span::styled("★".repeat(s as usize), Style::new().fg(Color::Yellow)));
-                        spans.push(Span::styled("☆".repeat((ppp - s) as usize), dim()));
-                        if let Some(t) = &p.title {
-                            spans.push(Span::styled(format!(" {t}"), num));
+                } else {
+                    let s = day.stars.min(day.parts);
+                    spans.push(Span::styled("★".repeat(s as usize), Style::new().fg(Color::Yellow)));
+                    spans.push(Span::styled("☆".repeat((day.parts - s) as usize), dim()));
+                    let mut suffix = Vec::new();
+                    if is_open {
+                        suffix.push(Span::styled(" ●", Style::new().fg(FOCUS_COLOR)));
+                    }
+                    if day.parts > 1 {
+                        suffix.push(Span::styled(format!(" · p{}", day.part), dim()));
+                    }
+                    match day.solutions.len() {
+                        0 => suffix.push(Span::styled(" · (no solution)", dim())),
+                        1 => {
+                            let s = &day.solutions[0];
+                            let (sym, st) = badge(s.sample_verdict.as_ref());
+                            suffix.push(Span::raw(format!(" · {}", s.name)));
+                            suffix.push(Span::styled(format!(" {sym}"), st));
+                        }
+                        n => {
+                            let arrow = if list.is_expanded(day) { "▾" } else { "▸" };
+                            suffix
+                                .push(Span::styled(format!(" · {n} solutions {arrow}"), Style::new().fg(Color::Cyan)));
                         }
                     }
-                    if is_open {
-                        spans.push(Span::styled(" ●", Style::new().fg(FOCUS_COLOR)));
+                    if let Some(t) = &day.title {
+                        let room = width.saturating_sub(span_width(&spans) + span_width(&suffix) + 1);
+                        if room > 1 {
+                            spans.push(Span::styled(format!(" {}", truncate(t, room)), num));
+                        }
                     }
+                    spans.extend(suffix);
                 }
             }
-            NodeKey::Part(_) => {
-                if let Some(p) = tree::part_of(&app.tree, row) {
-                    spans.push(Span::raw(format!("part {}", p.part.part)));
-                    if p.solved {
-                        spans.push(Span::styled(" ★", Style::new().fg(Color::Yellow)));
-                    }
-                    if p.solutions.is_empty() {
-                        spans.push(Span::styled("  (no solution)", dim()));
-                    }
-                }
-            }
-            NodeKey::Solution(part, id) => {
-                if let Some(s) = tree::solution_of(&app.tree, row) {
-                    let (sym, st) = badge(s.sample_verdict.as_ref());
-                    spans.push(Span::styled(format!("{sym} "), st));
-                    let selected = app
-                        .tabs
-                        .iter()
-                        .find(|t| t.id == part.puzzle)
-                        .is_some_and(|t| t.snap.selected.get(&part.part) == Some(id));
+            RowKey::Solution(_, id) => {
+                if let Some(s) = day.solutions.iter().find(|s| &s.id == id) {
+                    let part = day.puzzle.part(day.part);
+                    let selected = match tab {
+                        Some(t) => t.snap.selected.get(&day.part) == Some(id),
+                        None => state.and_then(|st| st.last_solution_for(&part)) == Some(id),
+                    };
                     let name_style = if selected { Style::new().add_modifier(Modifier::BOLD) } else { Style::new() };
+                    spans.push(Span::raw("     "));
                     spans.push(Span::styled(s.name.clone(), name_style));
                     if let Some(l) = &s.language {
                         spans.push(Span::styled(format!(" · {l}"), dim()));
                     }
+                    let (sym, st) = badge(s.sample_verdict.as_ref());
+                    spans.push(Span::styled(format!(" {sym}"), st));
                 }
             }
         }
-        if i == ui.cursor {
+        if i == list.cursor {
             // Reverse video is visible on every terminal colour scheme (a fixed dark RGB background
             // was indistinguishable from Windows Terminal's default background). Patch it into each
             // span: a span's own style would otherwise override a line-level style.
@@ -288,10 +344,9 @@ fn draw_tree(frame: &mut Frame, area: Rect, app: &mut App) {
                 s.style = s.style.patch(cursor);
             }
         }
-        let line = Line::from(spans);
-        lines.push(line);
+        lines.push(Line::from(spans));
     }
-    if ui.rows.is_empty() {
+    if list.rows.is_empty() {
         lines.push(Line::styled("(nothing discovered yet)", dim()));
     }
     frame.render_widget(Paragraph::new(lines), inner);
@@ -308,7 +363,7 @@ fn draw_pane(frame: &mut Frame, area: Rect, app: &mut App, core: &dyn CoreView) 
             Line::from(""),
             Line::styled("No puzzle open.", Style::new().add_modifier(Modifier::BOLD)),
             Line::from(""),
-            Line::from("Select a day in the tree and press Enter to open it; its samples run right away."),
+            Line::from("Select a day in the list and press Enter to open it; its samples run right away."),
             Line::from("Press n to scaffold a new solution, ? for all keys, q to quit."),
         ];
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), inner);
@@ -377,7 +432,7 @@ fn draw_pane(frame: &mut Frame, area: Rect, app: &mut App, core: &dyn CoreView) 
 
 fn solution_label(tree: &adv_app::TreeModel, part: &PartRef, tab: &TabState) -> (String, usize) {
     let sol = tab.solution_for(part.part);
-    let tp = tree::find_part(tree, part);
+    let tp = list::find_part(tree, part);
     let n = tp.map_or(0, |p| p.solutions.len());
     let name = match (&sol, tp) {
         (Some(id), Some(p)) => p
@@ -773,12 +828,14 @@ fn draw_runs(
 fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
     let hints = match (&app.modal, app.focus, app.tab().map(|t| t.view)) {
         (Some(_), ..) => "Esc close",
-        (None, Focus::Tree, _) => "↑↓ move · ←→ fold · Enter open/run · Tab pane · n new · f fetch · ? help · q quit",
+        (None, Focus::Tree, _) => {
+            "↑↓ move · Enter open/run · →← solutions · < > year · y years · Tab pane · n new · ? help · q quit"
+        }
         (None, Focus::Pane, Some(View::Output)) => {
             "←→ scrub · space play · End live · r run · R real · S submit · c compact · ? help"
         }
         (None, Focus::Pane, Some(View::Runs)) => "↑↓ select · Enter run · e edit · a add · x remove · ? help",
-        (None, Focus::Pane, _) => "↑↓ PgUp/PgDn scroll · Tab view · Esc tree · ? help",
+        (None, Focus::Pane, _) => "↑↓ PgUp/PgDn scroll · Tab view · Esc list · ? help",
     };
     let mut spans = Vec::new();
     if let Some(s) = &app.status {
@@ -857,6 +914,27 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &App) {
             l.push(Line::styled("↑↓ select · Enter pick (re-runs samples) · Esc cancel", dim()));
             let h = l.len() as u16 + 2;
             ("Pick solution", l, 60, h)
+        }
+        Modal::Years { items, cursor } => {
+            let mut l = vec![Line::styled("Show the puzzles of:", dim())];
+            for (i, e) in items.iter().enumerate() {
+                let sel = i == *cursor;
+                let days = match e.with_solutions {
+                    0 => "no solutions".to_string(),
+                    1 => "1 day with solutions".to_string(),
+                    n => format!("{n} days with solutions"),
+                };
+                let st = if sel { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { Style::new() };
+                l.push(Line::from(vec![
+                    Span::styled(format!("{} {:<6}", if sel { "▶" } else { " " }, e.label), st),
+                    Span::styled(format!("{:>4}★  ", e.stars), Style::new().fg(Color::Yellow)),
+                    Span::styled(days, dim()),
+                ]));
+            }
+            l.push(Line::from(""));
+            l.push(Line::styled("↑↓ select · Enter show · Esc cancel", dim()));
+            let h = (l.len() as u16 + 2).min(area.height);
+            ("Year", l, 48, h)
         }
         Modal::Scaffold(f) => {
             let template = match f.templates.get(f.template) {

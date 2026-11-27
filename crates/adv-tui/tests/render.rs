@@ -150,6 +150,8 @@ fn setup() -> (App, FakeCore) {
     let tab = app.tab_mut().unwrap();
     tab.snap = TabSnapshot::from_session(&core.session);
     tab.sync_shown();
+    // `App::sync` does this after a session refresh: the tab's part is the row's override.
+    app.rebuild_list();
     (app, core)
 }
 
@@ -172,11 +174,11 @@ fn main_layout_tree_tabs_and_status() {
     let (mut app, core) = setup();
     let screen = render(&mut app, &core, 120, 30);
     assert!(screen.contains("Advent of Code"), "{screen}");
-    assert!(screen.contains("▾ 2025"), "{screen}");
-    assert!(screen.contains("01 ★☆ Secret Entrance"), "{screen}");
+    assert!(screen.contains("◂ 2025 ▸  1★"), "the year in the list title: {screen}");
+    // Day 1 is open on part 1 (its tab's part overrides the row's default part 2).
+    assert!(screen.contains("01 ★☆ Secret Entrance ● · p1 · fast ✓"), "{screen}");
     assert!(screen.contains("02 locked"), "{screen}");
-    assert!(screen.contains("part 1 ★"), "{screen}");
-    assert!(screen.contains("✓ fast · rust"), "{screen}");
+    assert!(!screen.contains("part 1 ★"), "no part rows: {screen}");
     // Tab bar + view bar.
     assert!(screen.contains("2025 01 Secret Entrance"), "{screen}");
     assert!(screen.contains("1 Description"), "{screen}");
@@ -286,6 +288,97 @@ fn tiny_terminal_does_not_panic() {
         render(&mut app, &core, w, h);
         app.modal = None;
     }
+}
+
+/// A tree for the list tests: 2025 with a multi-solution day, a day without solutions and a
+/// locked day; 2024 with one day.
+fn list_tree() -> TreeModel {
+    let sol = |n: &str| TreeSolution {
+        id: SolutionId(format!("solutions/{n}")),
+        name: n.into(),
+        language: Some("rust".into()),
+        sample_verdict: Some(Verdict::Pass),
+    };
+    let puzzle = |set: u32, day: u32, title: Option<&str>, solved: bool, sols: &[&str]| {
+        let id = PuzzleId::aoc(set, day);
+        TreePuzzle {
+            id: id.clone(),
+            title: title.map(String::from),
+            locked: false,
+            stars: solved as u8,
+            parts: (1..=2)
+                .map(|p| TreePart {
+                    part: id.part(p),
+                    solved: solved && p == 1,
+                    solutions: sols.iter().map(|n| sol(n)).collect(),
+                })
+                .collect(),
+        }
+    };
+    TreeModel {
+        sets: vec![
+            TreeSet {
+                set: 2025,
+                label: "2025".into(),
+                puzzles: vec![
+                    puzzle(2025, 1, Some("Secret Entrance"), true, &["alpha", "beta"]),
+                    puzzle(2025, 2, None, false, &[]),
+                    TreePuzzle { id: PuzzleId::aoc(2025, 3), title: None, locked: true, stars: 0, parts: vec![] },
+                ],
+            },
+            TreeSet {
+                set: 2024,
+                label: "2024".into(),
+                puzzles: vec![puzzle(2024, 6, Some("Guard Gallivant"), false, &["py-check"])],
+            },
+        ],
+    }
+}
+
+#[test]
+fn list_shows_one_year_with_day_rows() {
+    let core = FakeCore { session: session() };
+    let mut app = App::new(adv_viz_tui::TuiRegistry::builtin(), 2);
+    app.set_tree(list_tree());
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("◂ 2025 ▸  1★"), "{screen}");
+    // The title is truncated so the part and the solutions stay visible.
+    assert!(screen.contains("01 ★☆ Secret En… · p2 · 2 solutions ▸"), "part 2 after part 1 is solved: {screen}");
+    assert!(screen.contains("02 ☆☆ · p1 · (no solution)"), "{screen}");
+    assert!(screen.contains("03 locked"), "{screen}");
+    assert!(!screen.contains("Guard Gallivant"), "only one year: {screen}");
+    // Expand the multi-solution day: indented solution rows.
+    update(&mut app, Action::TreeExpand);
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("2 solutions ▾"), "{screen}");
+    assert!(screen.contains("      alpha · rust ✓"), "{screen}");
+    assert!(screen.contains("      beta · rust ✓"), "{screen}");
+    // Older year: a single-solution day shows its solution inline.
+    update(&mut app, Action::YearStep(-1));
+    let screen = render(&mut app, &core, 140, 30);
+    assert!(screen.contains("◂ 2024 ▸"), "{screen}");
+    assert!(screen.contains("06 ☆☆ Guard Gallivant · p1 · py-check ✓"), "{screen}");
+    assert!(!screen.contains("Secret Entrance"), "{screen}");
+    assert!(app.hits.year_prev.is_some() && app.hits.year_next.is_some());
+    // The year picker.
+    update(&mut app, Action::YearPicker);
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains(" Year "), "{screen}");
+    assert!(screen.contains("1 day with solutions"), "{screen}");
+    assert!(screen.contains("▶ 2024     0★"), "the shown year is selected: {screen}");
+}
+
+#[test]
+fn long_titles_are_truncated_to_keep_the_solution_visible() {
+    let core = FakeCore { session: session() };
+    let mut app = App::new(adv_viz_tui::TuiRegistry::builtin(), 2);
+    let mut tree = list_tree();
+    tree.sets[1].puzzles[0].title = Some("A Very Long Puzzle Title That Does Not Fit".into());
+    app.set_tree(tree);
+    app.set_year(2024);
+    let screen = render(&mut app, &core, 120, 20);
+    assert!(screen.contains("06 ☆☆ A Very Long"), "{screen}");
+    assert!(screen.contains("… · p1 · py-check ✓"), "{screen}");
 }
 
 /// Regression (seen in Windows Terminal): the tree cursor used a dark RGB background that was
