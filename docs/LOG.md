@@ -1020,3 +1020,13 @@ registration), the example solution `solutions/examples/vm-toggle`, and
   the relative SDK paths, the e2e paths and the docs; added `solutions/README.md`. e2e 16/16 and adv-viz-custom pass after the move.
 - Full verification: `cargo test --workspace` gives 341 passed, 0 failed; `cargo clippy --workspace --all-targets` is clean;
   `cargo xtask sdk-test` gives rust/go/python/typescript all ok (92/92 each).
+- Smoke-tested the real binary in this repo: `adv init` (non-interactive) created `.adv/` with `config.toml`. `adv new`
+  for all 4 templates followed by `adv check` with a user sample ran correctly in each language (offline). The smoke
+  solutions were deleted afterwards. Minor: the CLI prints "all N sample(s) passed" even when no expected answer is known.
+- Wrote `ARCHITECTURE.md` (crate map, run lifecycle, protocol summary, provider/auth, on-disk layout, cursor,
+  extension models, concurrency, guide index) and `README.md` (install, quick start, auth, adv.toml reference,
+  writing a solution, samples, CLI verbs, TUI keys, GUI, development, the pending manual checks, etiquette).
+  Ran the README's Python example against the real SDK (answer 5; part 2 exits 3).
+- Guide check: all relative links in every `*.md` resolve (script check, 0 broken).
+- Committed `.adv/config.toml` so this repo is ready to use as an adv project (set `aoc.user_agent` contact).
+- **All work packages are merged.** Pending only the user's OK for manual GUI/TUI/webview verification.
