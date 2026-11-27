@@ -321,6 +321,8 @@ impl Inner {
                     self.want_progress(set, true);
                 }
             }
+            // Placeholder until WP 6a implements the cache-aware refresh (spinner + forced fetch).
+            Command::RefreshSet(set) => self.want_progress(set, true),
             Command::Open(id) => self.open(id, false),
             Command::Close(id) => self.close(&id),
             Command::RunSample { part, solution, sample } => self.run_samples(&part, solution, sample),

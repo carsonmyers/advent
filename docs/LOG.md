@@ -1094,3 +1094,21 @@ registration), the example solution `solutions/examples/vm-toggle`, and
   TUI list no longer shows a dangling `·` badge for solutions that haven't run yet.
 - Known follow-ups: the picker and title star counts for years not yet fetched this session come from local state;
   the TUI can't use `today` for the default year (AppCore doesn't expose it); the TUI year picker doesn't scroll.
+
+## 2026-11-27 · main (local cache of progress, unknown vs 0 stars, unread puzzles, refresh; user request)
+- User request:
+  - keep a local cache (descriptions, inputs, available challenges, stars);
+  - distinguish unknown stars from 0, and show a spinner or `?` until the data is known;
+  - proactively fetch missing star data;
+  - check for new challenges on the first launch each day;
+  - add a manual per-year refresh with a spinner;
+  - keep downloading descriptions only on demand, but style "unread" puzzles differently;
+  - make the TUI year picker scroll in small windows, for sources with many sets.
+- Contract changes (main):
+  - `Provider::{cached_progress, has_cached_description, refresh_progress}`, all with defaults;
+  - `State::last_new_challenge_check`;
+  - `adv_app::{ProgressStatus, TreeSet.progress/fetched_at, TreePuzzle.stars: Option<u8>, TreePuzzle.downloaded, Command::RefreshSet}`;
+  - `days::{DayRow.stars: Option, DayRow.downloaded, SetEntry.stars: Option, SetEntry.progress}`.
+  - The UIs got minimal compile fixes (unknown is shown as 0 until their WPs land).
+  - Full tests: 358 passed.
+- Launching WP 6a (provider cache + engine fetch/refresh policy), 6b (TUI), 6c (GUI) in parallel.

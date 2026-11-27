@@ -68,15 +68,25 @@ fn tree() -> TreeModel {
         sets: vec![TreeSet {
             set: 2025,
             label: "2025".into(),
+            progress: adv_app::ProgressStatus::Known,
+            fetched_at: None,
             puzzles: vec![
                 TreePuzzle {
                     id: day1(),
                     title: Some("Secret Entrance".into()),
                     locked: false,
-                    stars: 1,
+                    stars: Some(1),
+                    downloaded: true,
                     parts: parts(Some(Verdict::Pass)),
                 },
-                TreePuzzle { id: PuzzleId::aoc(2025, 2), title: None, locked: true, stars: 0, parts: vec![] },
+                TreePuzzle {
+                    id: PuzzleId::aoc(2025, 2),
+                    title: None,
+                    locked: true,
+                    stars: Some(0),
+                    downloaded: false,
+                    parts: vec![],
+                },
             ],
         }],
     }
@@ -305,7 +315,8 @@ fn list_tree() -> TreeModel {
             id: id.clone(),
             title: title.map(String::from),
             locked: false,
-            stars: solved as u8,
+            stars: Some(solved as u8),
+            downloaded: title.is_some(),
             parts: (1..=2)
                 .map(|p| TreePart {
                     part: id.part(p),
@@ -320,15 +331,26 @@ fn list_tree() -> TreeModel {
             TreeSet {
                 set: 2025,
                 label: "2025".into(),
+                progress: adv_app::ProgressStatus::Known,
+                fetched_at: None,
                 puzzles: vec![
                     puzzle(2025, 1, Some("Secret Entrance"), true, &["alpha", "beta"]),
                     puzzle(2025, 2, None, false, &[]),
-                    TreePuzzle { id: PuzzleId::aoc(2025, 3), title: None, locked: true, stars: 0, parts: vec![] },
+                    TreePuzzle {
+                        id: PuzzleId::aoc(2025, 3),
+                        title: None,
+                        locked: true,
+                        stars: Some(0),
+                        downloaded: false,
+                        parts: vec![],
+                    },
                 ],
             },
             TreeSet {
                 set: 2024,
                 label: "2024".into(),
+                progress: adv_app::ProgressStatus::Known,
+                fetched_at: None,
                 puzzles: vec![puzzle(2024, 6, Some("Guard Gallivant"), false, &["py-check"])],
             },
         ],

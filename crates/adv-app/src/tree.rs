@@ -1,6 +1,6 @@
 //! Building the [`TreeModel`] from the registry, the provider's calendar, state and caches.
 
-use crate::{TreeModel, TreePart, TreePuzzle, TreeSet, TreeSolution};
+use crate::{ProgressStatus, TreeModel, TreePart, TreePuzzle, TreeSet, TreeSolution};
 use adv_core::provider::{Provider, SetProgress};
 use adv_core::state::State;
 use adv_core::verdict::Verdict;
@@ -41,23 +41,24 @@ pub(crate) fn build(i: &TreeInputs<'_>) -> TreeModel {
                 .into_iter()
                 .map(|n| {
                     let id = PuzzleId { event: event.clone(), set, puzzle: n };
-                    puzzle(i, id, ppp, progress.and_then(|p| p.stars.get(&n).copied()).unwrap_or(0))
+                    puzzle(i, id, ppp, progress.map(|p| p.stars.get(&n).copied().unwrap_or(0)))
                 })
                 .collect();
-            TreeSet { set, label: set.to_string(), puzzles }
+            let status = if progress.is_some() { ProgressStatus::Known } else { ProgressStatus::Unknown };
+            TreeSet { set, label: set.to_string(), puzzles, progress: status, fetched_at: None }
         })
         .collect();
     TreeModel { sets }
 }
 
-fn puzzle(i: &TreeInputs<'_>, id: PuzzleId, ppp: u8, progress_stars: u8) -> TreePuzzle {
+fn puzzle(i: &TreeInputs<'_>, id: PuzzleId, ppp: u8, progress_stars: Option<u8>) -> TreePuzzle {
     let mut parts: BTreeSet<u8> = (1..=ppp).collect();
     parts.extend(i.registry.parts_of(&id));
     let parts: Vec<TreePart> = parts
         .into_iter()
         .map(|p| {
             let part = id.part(p);
-            let solved = i.state.is_solved(&part) || progress_stars >= p;
+            let solved = i.state.is_solved(&part) || progress_stars.is_some_and(|s| s >= p);
             let solutions = i
                 .registry
                 .candidates(&part)
@@ -76,7 +77,8 @@ fn puzzle(i: &TreeInputs<'_>, id: PuzzleId, ppp: u8, progress_stars: u8) -> Tree
     TreePuzzle {
         title: i.titles.get(&id).cloned(),
         locked: !i.provider.is_unlocked(&id, i.now),
-        stars: progress_stars.max(solved_parts),
+        stars: progress_stars.map(|s| s.max(solved_parts)),
+        downloaded: i.provider.has_cached_description(&id),
         id,
         parts,
     }

@@ -33,7 +33,7 @@ pub fn year_entries(tree: &TreeModel) -> Vec<YearEntry> {
 }
 
 fn year_entry(e: &SetEntry) -> YearEntry {
-    let short = format!("{} · {}★", e.label, e.stars);
+    let short = format!("{} · {}★", e.label, e.stars.unwrap_or(0));
     let long = format!("{short} · {} with solutions", e.with_solutions);
     YearEntry { set: e.set, short, long }
 }
@@ -145,7 +145,7 @@ fn row_view(r: &DayRow, puzzle_label: &str) -> RowView {
     };
     RowView {
         id: r.puzzle.clone(),
-        stars: stars_text(r.stars, r.parts, r.locked),
+        stars: stars_text(r.stars.unwrap_or(0), r.parts, r.locked),
         label,
         locked: r.locked,
         part: r.part,
@@ -283,7 +283,8 @@ mod tests {
             id: id.clone(),
             title: Some(title.into()),
             locked: false,
-            stars: solved.iter().filter(|s| **s).count() as u8,
+            stars: Some(solved.iter().filter(|s| **s).count() as u8),
+            downloaded: true,
             parts: vec![
                 TreePart { part: id.part(1), solved: solved[0], solutions: s1 },
                 TreePart { part: id.part(2), solved: solved[1], solutions: s2 },
@@ -296,7 +297,8 @@ mod tests {
             id: PuzzleId::aoc(2025, 9),
             title: None,
             locked: true,
-            stars: 0,
+            stars: Some(0),
+            downloaded: false,
             parts: vec![
                 TreePart { part: PuzzleId::aoc(2025, 9).part(1), solved: false, solutions: vec![] },
                 TreePart { part: PuzzleId::aoc(2025, 9).part(2), solved: false, solutions: vec![] },
@@ -308,6 +310,8 @@ mod tests {
                     set: 2025,
                     label: "2025".into(),
                     puzzles: vec![puzzle(2025, 1, "Newer Puzzle", [false, false], [vec![], vec![]]), locked],
+                    progress: adv_app::ProgressStatus::Known,
+                    fetched_at: None,
                 },
                 TreeSet {
                     set: 2024,
@@ -328,8 +332,16 @@ mod tests {
                             [vec![sol("zeta", None), sol("alpha", Some(Verdict::Pass))], vec![]],
                         ),
                     ],
+                    progress: adv_app::ProgressStatus::Known,
+                    fetched_at: None,
                 },
-                TreeSet { set: 2023, label: "2023".into(), puzzles: vec![] },
+                TreeSet {
+                    set: 2023,
+                    label: "2023".into(),
+                    puzzles: vec![],
+                    progress: adv_app::ProgressStatus::Known,
+                    fetched_at: None,
+                },
             ],
         }
     }

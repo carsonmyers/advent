@@ -110,6 +110,22 @@ pub trait Provider: Send + Sync {
     async fn input(&self, id: &PuzzleId) -> Result<String, ProviderError>;
     /// Stars per puzzle in a set.
     async fn progress(&self, set: u32) -> Result<SetProgress, ProviderError>;
+    /// Last progress known locally for `set` and when it was fetched. **No network.**
+    /// `None` = never fetched (unknown, which is different from "0 stars").
+    fn cached_progress(&self, set: u32) -> Option<(SetProgress, DateTime<Utc>)> {
+        let _ = set;
+        None
+    }
+    /// Whether the description of `id` has been downloaded ("read"). **No network.**
+    fn has_cached_description(&self, id: &PuzzleId) -> bool {
+        let _ = id;
+        false
+    }
+    /// Like [`Provider::progress`] but always fetches (ignores cache freshness). Used for manual
+    /// refreshes and the daily "new challenges" check.
+    async fn refresh_progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
+        self.progress(set).await
+    }
     /// Submit an answer. Callers must have obtained explicit user approval.
     async fn submit(&self, part: &PartRef, answer: &str) -> Result<SubmitOutcome, ProviderError>;
 }

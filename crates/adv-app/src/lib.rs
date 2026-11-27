@@ -98,6 +98,8 @@ pub enum Command {
     Login {
         token: String,
     },
+    /// Re-fetch a set's progress / available puzzles now (manual refresh), ignoring the cache.
+    RefreshSet(u32),
 }
 
 #[derive(Debug, Clone)]
@@ -194,6 +196,26 @@ pub struct TreeSet {
     pub set: u32,
     pub label: String,
     pub puzzles: Vec<TreePuzzle>,
+    /// Where this set's progress (stars) stands.
+    pub progress: ProgressStatus,
+    /// When the shown progress was fetched (from the local cache or the network).
+    pub fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// State of a set's progress data. UIs show a spinner for `Loading` and `?` for `Unknown`.
+/// `Known` with stale data may coexist with a refresh: then the status is `Loading` and
+/// `fetched_at`/stars still hold the cached values.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ProgressStatus {
+    /// Never fetched and not cached.
+    #[default]
+    Unknown,
+    /// A fetch is in flight.
+    Loading,
+    /// Data is available (cached or fresh).
+    Known,
+    /// The last fetch failed (message); cached data, if any, is still shown.
+    Failed(String),
 }
 
 #[derive(Debug, Clone)]
@@ -201,7 +223,11 @@ pub struct TreePuzzle {
     pub id: PuzzleId,
     pub title: Option<String>,
     pub locked: bool,
-    pub stars: u8,
+    /// Stars earned; `None` = unknown (progress never fetched), which UIs must show differently
+    /// from `Some(0)`.
+    pub stars: Option<u8>,
+    /// Whether the description has been downloaded ("read"). Unread puzzles are shown differently.
+    pub downloaded: bool,
     pub parts: Vec<TreePart>,
 }
 

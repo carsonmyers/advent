@@ -1476,7 +1476,8 @@ mod tests {
             id: PuzzleId::aoc(2025, day),
             title: (!locked).then(|| format!("Day {day} title")),
             locked,
-            stars: if day == 1 { 1 } else { 0 },
+            stars: Some(if day == 1 { 1 } else { 0 }),
+            downloaded: !locked,
             parts: (1..=2)
                 .map(|p| TreePart {
                     part: PuzzleId::aoc(2025, day).part(p),
@@ -1503,8 +1504,16 @@ mod tests {
                         puzzle(2, false, &["only"]),
                         puzzle(3, true, &[]),
                     ],
+                    progress: adv_app::ProgressStatus::Known,
+                    fetched_at: None,
                 },
-                TreeSet { set: 2024, label: "2024".into(), puzzles: vec![puzzle(1, false, &[])] },
+                TreeSet {
+                    set: 2024,
+                    label: "2024".into(),
+                    puzzles: vec![puzzle(1, false, &[])],
+                    progress: adv_app::ProgressStatus::Known,
+                    fetched_at: None,
+                },
             ],
         }
     }
@@ -1610,7 +1619,7 @@ mod tests {
         assert_eq!(*cursor, 0);
         assert_eq!(
             items.iter().map(|e| (e.set, e.stars, e.with_solutions)).collect::<Vec<_>>(),
-            vec![(2025, 1, 2), (2024, 1, 0)]
+            vec![(2025, Some(1), 2), (2024, Some(1), 0)]
         );
         update(&mut app, key(KeyCode::Down));
         update(&mut app, key(KeyCode::Enter));

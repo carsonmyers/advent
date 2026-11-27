@@ -440,7 +440,7 @@ fn submit_correct_advances_state() {
     wait(&app, 10, |a, _| {
         let visible = a.with_session(&day(1), |s| s.visible_parts()).unwrap_or(0);
         let t = a.tree();
-        visible == 2 && t.sets[0].puzzles[0].parts[0].solved && t.sets[0].puzzles[0].stars == 1
+        visible == 2 && t.sets[0].puzzles[0].parts[0].solved && t.sets[0].puzzles[0].stars == Some(1)
     });
     wait(&app, 10, |_, _| fx.state().is_solved(&p1));
     let st = fx.state();

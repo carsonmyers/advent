@@ -207,7 +207,7 @@ fn draw_year_title(frame: &mut Frame, area: Rect, app: &mut App) {
     }
     let entry = days::sets(&app.tree).into_iter().find(|e| e.set == set);
     let label = entry.as_ref().map_or_else(|| set.to_string(), |e| e.label.clone());
-    let stars = entry.map_or(0, |e| e.stars);
+    let stars = entry.and_then(|e| e.stars).unwrap_or(0);
     let arrow = |on: bool| if on { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { dim() };
     let (older, newer) = (app.list.neighbour(&app.tree, -1).is_some(), app.list.neighbour(&app.tree, 1).is_some());
     let mut spans = vec![
@@ -280,7 +280,7 @@ fn draw_list(frame: &mut Frame, area: Rect, app: &mut App) {
                         s.style = s.style.patch(dim());
                     }
                 } else {
-                    let s = day.stars.min(day.parts);
+                    let s = day.stars.unwrap_or(0).min(day.parts);
                     spans.push(Span::styled("★".repeat(s as usize), Style::new().fg(Color::Yellow)));
                     spans.push(Span::styled("☆".repeat((day.parts - s) as usize), dim()));
                     let mut suffix = Vec::new();
@@ -932,7 +932,7 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &App) {
                 let st = if sel { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { Style::new() };
                 l.push(Line::from(vec![
                     Span::styled(format!("{} {:<6}", if sel { "▶" } else { " " }, e.label), st),
-                    Span::styled(format!("{:>4}★  ", e.stars), Style::new().fg(Color::Yellow)),
+                    Span::styled(format!("{:>4}★  ", e.stars.unwrap_or(0)), Style::new().fg(Color::Yellow)),
                     Span::styled(days, dim()),
                 ]));
             }

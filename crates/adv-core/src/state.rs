@@ -19,6 +19,9 @@ pub struct State {
     pub solved: BTreeMap<String, String>,
     /// UI: open puzzle tabs, in order.
     pub open_tabs: Vec<PuzzleId>,
+    /// Local date of the last automatic "check for new challenges" (done once per day at startup).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_new_challenge_check: Option<chrono::NaiveDate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

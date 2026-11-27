@@ -11,7 +11,7 @@
 //!
 //! Everything here is pure, so both UIs and the tests share one definition.
 
-use crate::{TreeModel, TreePuzzle, TreeSolution};
+use crate::{ProgressStatus, TreeModel, TreePuzzle, TreeSolution};
 use adv_core::{PuzzleId, SolutionId};
 
 /// One row of the simplified list.
@@ -20,8 +20,10 @@ pub struct DayRow {
     pub puzzle: PuzzleId,
     pub title: Option<String>,
     pub locked: bool,
-    /// Stars earned (0..=parts).
-    pub stars: u8,
+    /// Stars earned (0..=parts); `None` = unknown.
+    pub stars: Option<u8>,
+    /// Description downloaded ("read").
+    pub downloaded: bool,
     /// Number of parts the puzzle has.
     pub parts: u8,
     /// The part this row represents (see module docs).
@@ -52,19 +54,16 @@ impl DayRow {
 pub struct SetEntry {
     pub set: u32,
     pub label: String,
-    pub stars: u32,
+    /// Total stars; `None` = unknown (progress never fetched).
+    pub stars: Option<u32>,
+    pub progress: ProgressStatus,
     /// Number of puzzles with at least one solution.
     pub with_solutions: usize,
 }
 
 /// The default part of a puzzle: the first unsolved part, else the last.
 pub fn current_part(p: &TreePuzzle) -> u8 {
-    p.parts
-        .iter()
-        .find(|tp| !tp.solved)
-        .or(p.parts.last())
-        .map(|tp| tp.part.part)
-        .unwrap_or(1)
+    p.parts.iter().find(|tp| !tp.solved).or(p.parts.last()).map(|tp| tp.part.part).unwrap_or(1)
 }
 
 /// Sets for the picker, in tree order (newest first).
@@ -74,7 +73,9 @@ pub fn sets(tree: &TreeModel) -> Vec<SetEntry> {
         .map(|s| SetEntry {
             set: s.set,
             label: s.label.clone(),
-            stars: s.puzzles.iter().map(|p| p.stars as u32).sum(),
+            stars: (s.progress != ProgressStatus::Unknown || s.puzzles.iter().any(|p| p.stars.is_some()))
+                .then(|| s.puzzles.iter().map(|p| p.stars.unwrap_or(0) as u32).sum()),
+            progress: s.progress.clone(),
             with_solutions: s.puzzles.iter().filter(|p| p.parts.iter().any(|tp| !tp.solutions.is_empty())).count(),
         })
         .collect()
@@ -116,6 +117,7 @@ pub fn day_rows(tree: &TreeModel, set: u32, part_override: impl Fn(&PuzzleId) ->
                 title: p.title.clone(),
                 locked: p.locked,
                 stars: p.stars,
+                downloaded: p.downloaded,
                 parts: p.parts.len().max(1) as u8,
                 part,
                 part_solved: tp.is_some_and(|tp| tp.solved),
@@ -140,7 +142,8 @@ mod tests {
             id: id.clone(),
             title: Some(format!("Day {day}")),
             locked: false,
-            stars: solved.iter().filter(|s| **s).count() as u8,
+            stars: Some(solved.iter().filter(|s| **s).count() as u8),
+            downloaded: false,
             parts: (0..2)
                 .map(|i| TreePart {
                     part: id.part(i as u8 + 1),
@@ -158,6 +161,8 @@ mod tests {
                     set: 2025,
                     label: "2025".into(),
                     puzzles: vec![puzzle(2025, 1, [false, false], [&[], &[]])],
+                    progress: ProgressStatus::Known,
+                    fetched_at: None,
                 },
                 TreeSet {
                     set: 2024,
@@ -167,6 +172,8 @@ mod tests {
                         puzzle(2024, 2, [true, false], [&["x"], &["y"]]),
                         puzzle(2024, 3, [true, true], [&["x"], &["p", "q"]]),
                     ],
+                    progress: ProgressStatus::Known,
+                    fetched_at: None,
                 },
             ],
         }
@@ -212,6 +219,6 @@ mod tests {
         assert_eq!(default_set(&t, None, None), Some(2024), "newest set with solutions");
         assert_eq!(default_set(&TreeModel::default(), None, None), None);
         let s = sets(&t);
-        assert_eq!((s[1].set, s[1].stars, s[1].with_solutions), (2024, 3, 3));
+        assert_eq!((s[1].set, s[1].stars, s[1].with_solutions), (2024, Some(3), 3));
     }
 }
