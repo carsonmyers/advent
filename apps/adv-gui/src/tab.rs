@@ -500,9 +500,19 @@ fn output_ui(
         FramePick::Frame(i) => Some(i),
     };
     let salt = format!("{}/{}/{}", tab.id.event, tab.id.set, tab.id.puzzle);
+    let real_verbosity = core.project().config.real_verbosity;
+    let is_real = key.input == InputKindKey::Real;
     ui.allocate_ui(egui::vec2(avail.x, scene_h), |ui| {
         ui.set_min_size(egui::vec2(avail.x, scene_h));
         let mut draw = |scene: &adv_viz::Scene| {
+            // Views are only emitted at verbosity >= 2; real input defaults to 1 for speed.
+            if is_real && scene.views.is_empty() && real_verbosity < 2 {
+                ui.weak(format!(
+                    "No views: real input runs at verbosity {real_verbosity}, and views need 2 or more. \
+                     Set `real_verbosity = 2` in .adv/config.toml to visualize real runs."
+                ));
+                return;
+            }
             for vid in scene.views.keys() {
                 tab.ctxs
                     .entry(vid.clone())

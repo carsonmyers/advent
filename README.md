@@ -208,7 +208,7 @@ Not yet verified:
   - TUI: mouse support, the `$EDITOR` sample round trip, terminal restore after a crash.
   - GUI: dragging and docking tabs.
 - **Platforms:** macOS and Linux builds and runs, including the webview login there.
-- **The AoC calendar/star parser** against the live site (it is tested against invented fixtures only).
+- (Verified: login, the calendar/star parser, description and sample extraction work against the live site.)
 - **Python 3.10:** the Python SDK was tested on 3.12 and 3.14 only.
 
 ### Etiquette

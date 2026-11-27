@@ -5,6 +5,6 @@ sample_verbosity = 2
 real_verbosity = 1
 
 [aoc]
-user_agent = "adv (+https://github.com/; contact not configured)"
+user_agent = "adv (carson@myers.se)"
 throttle_secs = 3.0
 base_url = "https://adventofcode.com"

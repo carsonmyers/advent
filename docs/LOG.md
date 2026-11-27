@@ -1056,3 +1056,24 @@ registration), the example solution `solutions/examples/vm-toggle`, and
   webview loads the real AoC login page; closing it gives "Cancelled; nothing saved."). No credentials were entered.
 - Not verified: completing a real login or submission, TUI mouse and `$EDITOR`, GUI tab docking, macOS/Linux.
 - Final: `cargo test --workspace` gives 345 passed, 0 failed; clippy clean.
+
+## 2026-11-27 · main (live-site testing, user logged in via `adv auth login --browser`)
+- The user logged in with the browser flow; the token is stored in the OS keyring. No answers were submitted and no
+  credentials were handled by me. Requests were kept few: auth status, two calendars, one description and one input,
+  plus GUI progress fetches. All went through the 3 s throttle with the default User-Agent (contact not configured).
+- `adv auth status`: valid, user name parsed.
+- `adv progress -y 2025`: 0/24 stars, which the raw markup confirms (plain `Day N` aria-labels, no `calendar-complete`).
+  `-y 2024`: 11/50 (days 1–5 two stars, day 6 one), matching the page's `Day N, two stars` labels. **The calendar parser
+  works against the live site.**
+- `adv fetch -y 2024 -d 6`: title, part 1 accepted answer (from the page), part 2 visible. Samples extracted correctly
+  (part 1 expects 41, part 2 expects 6; part 2 reuses the part 1 input). Input sniffed as "130×130 char grid".
+- A part-1-only Python check solution in the scratch project: `adv check` gives PASS 41; `adv solve` gives the accepted
+  answer, with no submit prompt. Part 2 was left to the user.
+- GUI: stars and titles from live progress; the real description renders (emphasis, code blocks, lists, links);
+  the sample run animates the guard path on the enlarged grid; the real run gives PASS with Submit disabled.
+- TUI: the real description renders well in the Description view; the tree shows live stars.
+- Improvement: a real run at the default `real_verbosity = 1` showed a bare "no views". The GUI now explains why and
+  how to enable views for real runs.
+- Follow-ups (not fixed): unexpanded years show local-state star counts until expanded (e.g. "2024 ★ 1" before the
+  fetch); the GUI's token label shows the raw source name ("Keyring"); the TUI doc renderer leaves a space before
+  punctuation after an inline link URL.
