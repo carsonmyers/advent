@@ -340,19 +340,27 @@ pub fn list_ui(ui: &mut egui::Ui, rows: &[RowView], cx: &ListCtx<'_>) -> Vec<Act
 const UNREAD_HINT: &str = "not read yet: open it to download the description";
 
 /// Stars, the part chip, the clickable title and (unread) the `new` pill.
+/// Width of the stars column (fits two star glyphs or the lock).
+const STARS_CELL_WIDTH: f32 = 30.0;
+
 fn header_ui(ui: &mut egui::Ui, r: &RowView, cx: &ListCtx<'_>, out: &mut Vec<Action>) {
     let dim = |t: RichText| if r.locked { t.weak() } else { t };
-    match &r.stars {
-        StarsView::Glyphs(g) => {
-            ui.label(dim(RichText::new(g).color(tone_color(ui, Tone::Warn))));
+    // Fixed-width stars cell so stars, "?", a spinner and the lock all leave the chips aligned.
+    let cell = egui::vec2(STARS_CELL_WIDTH, ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(cell, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.set_min_width(STARS_CELL_WIDTH);
+        match &r.stars {
+            StarsView::Glyphs(g) => {
+                ui.label(dim(RichText::new(g).color(tone_color(ui, Tone::Warn))));
+            }
+            StarsView::Unknown => {
+                ui.label(RichText::new("?").weak()).on_hover_text("stars unknown: progress not fetched yet");
+            }
+            StarsView::Loading => {
+                ui.add(egui::Spinner::new().size(SPINNER)).on_hover_text("fetching stars…");
+            }
         }
-        StarsView::Unknown => {
-            ui.label(RichText::new("?").weak()).on_hover_text("stars unknown: progress not fetched yet");
-        }
-        StarsView::Loading => {
-            ui.add(egui::Spinner::new().size(SPINNER)).on_hover_text("fetching stars…");
-        }
-    }
+    });
     // The chip comes before the (variable-width) day label so chips line up in a column.
     if r.locked {
         badge_ui(ui, &Badge { text: "locked".into(), tone: Tone::Neutral, hint: Some("not unlocked yet".into()) });

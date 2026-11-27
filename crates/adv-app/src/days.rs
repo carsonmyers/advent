@@ -73,7 +73,9 @@ pub fn sets(tree: &TreeModel) -> Vec<SetEntry> {
         .map(|s| SetEntry {
             set: s.set,
             label: s.label.clone(),
-            stars: (s.progress != ProgressStatus::Unknown || s.puzzles.iter().any(|p| p.stars.is_some()))
+            // Known once progress was fetched, or once an *unlocked* puzzle has known stars (locked
+            // puzzles trivially have 0 and must not turn an unknown set into "0★").
+            stars: (s.progress != ProgressStatus::Unknown || s.puzzles.iter().any(|p| !p.locked && p.stars.is_some()))
                 .then(|| s.puzzles.iter().map(|p| p.stars.unwrap_or(0) as u32).sum()),
             progress: s.progress.clone(),
             with_solutions: s.puzzles.iter().filter(|p| p.parts.iter().any(|tp| !tp.solutions.is_empty())).count(),
