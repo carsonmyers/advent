@@ -6,13 +6,21 @@ use adv_core::state::State;
 use adv_core::verdict::Verdict;
 use adv_core::{PartRef, PuzzleId, Registry, SolutionId};
 use chrono::{DateTime, Utc};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub(crate) struct TreeInputs<'a> {
     pub provider: &'a dyn Provider,
     pub registry: &'a Registry,
     pub state: &'a State,
+    /// Progress data per set (from the local cache or a fetch). Absent = unknown.
     pub progress: &'a HashMap<u32, SetProgress>,
+    /// When each entry of `progress` was fetched.
+    pub fetched_at: &'a HashMap<u32, DateTime<Utc>>,
+    /// Explicit statuses (`Loading` / `Failed`). Absent = `Known` if `progress` has the set, else
+    /// `Unknown`.
+    pub status: &'a HashMap<u32, ProgressStatus>,
+    /// Puzzles whose description is in the provider cache ("read").
+    pub downloaded: &'a HashSet<PuzzleId>,
     pub titles: &'a HashMap<PuzzleId, String>,
     pub verdicts: &'a HashMap<(PartRef, SolutionId), Verdict>,
     pub now: DateTime<Utc>,
@@ -21,6 +29,11 @@ pub(crate) struct TreeInputs<'a> {
 /// Sets newest first; within a set every puzzle `1..=puzzles_in_set` (locked ones flagged) plus
 /// any puzzle a solution claims; within a puzzle parts `1..=parts_per_puzzle` plus any part a
 /// solution claims. Registry entries of other events are ignored.
+///
+/// Stars: `None` while the set has no progress data (never fetched, or the first fetch is still in
+/// flight / failed), even if parts are solved locally: a lower bound would look like a real count.
+/// Local solves still mark the parts `solved`. With progress data, a puzzle's stars are the higher
+/// of the provider's count and the parts solved locally (a fresh Correct before the re-fetch).
 pub(crate) fn build(i: &TreeInputs<'_>) -> TreeModel {
     let event = i.provider.event();
     let ppp = i.provider.parts_per_puzzle();
@@ -44,8 +57,13 @@ pub(crate) fn build(i: &TreeInputs<'_>) -> TreeModel {
                     puzzle(i, id, ppp, progress.map(|p| p.stars.get(&n).copied().unwrap_or(0)))
                 })
                 .collect();
-            let status = if progress.is_some() { ProgressStatus::Known } else { ProgressStatus::Unknown };
-            TreeSet { set, label: set.to_string(), puzzles, progress: status, fetched_at: None }
+            let status = i.status.get(&set).cloned().unwrap_or(if progress.is_some() {
+                ProgressStatus::Known
+            } else {
+                ProgressStatus::Unknown
+            });
+            let fetched_at = progress.and_then(|_| i.fetched_at.get(&set).copied());
+            TreeSet { set, label: set.to_string(), puzzles, progress: status, fetched_at }
         })
         .collect();
     TreeModel { sets }
@@ -78,7 +96,7 @@ fn puzzle(i: &TreeInputs<'_>, id: PuzzleId, ppp: u8, progress_stars: Option<u8>)
         title: i.titles.get(&id).cloned(),
         locked: !i.provider.is_unlocked(&id, i.now),
         stars: progress_stars.map(|s| s.max(solved_parts)),
-        downloaded: i.provider.has_cached_description(&id),
+        downloaded: i.downloaded.contains(&id),
         id,
         parts,
     }

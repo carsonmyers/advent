@@ -6,7 +6,9 @@
 //! * Throttle all requests globally (`AocConfig::throttle_secs`).
 //! * Cache under `<cache_dir>/aoc/<year>/<day:02>/`: `input.txt` (never re-fetched),
 //!   `description.html` (re-fetched only when `refresh` and a part may have become visible),
-//!   `samples.toml` (extracted). Progress pages are cached for 15 minutes.
+//!   `samples.toml` (extracted). Progress pages are cached for 15 minutes (`calendar.html`), and
+//!   every fetched calendar is also summarised in `<year>/progress.toml` (stars, user,
+//!   `fetched_at`), which [`Provider::cached_progress`] reads without any TTL.
 //! * Send the configured User-Agent and the `session` cookie.
 //! * Logged-out pages (no "[Log Out]" link / redirects to login) → `ProviderError::SessionExpired`.
 
@@ -65,6 +67,33 @@ impl AocProvider {
     /// `<cache_dir>/aoc/<year>/calendar.html`.
     pub fn calendar_cache_path(&self, year: u32) -> PathBuf {
         self.cache_dir.join("aoc").join(year.to_string()).join("calendar.html")
+    }
+
+    /// `<cache_dir>/aoc/<year>/progress.toml`: the last fetched progress (no TTL).
+    pub fn progress_cache_path(&self, year: u32) -> PathBuf {
+        self.cache_dir.join("aoc").join(year.to_string()).join("progress.toml")
+    }
+
+    /// Fetch `/<year>` (no cache check), then update `calendar.html` and `progress.toml`.
+    async fn fetch_calendar(&self, set: u32) -> Result<SetProgress, ProviderError> {
+        let now = Utc::now();
+        if set < FIRST_YEAR {
+            return Err(ProviderError::NotFound);
+        }
+        if set > latest_year(now) {
+            return Err(ProviderError::Locked(unlock_time(set, 1)));
+        }
+        let token = self.token()?;
+        let html = self.request(reqwest::Method::GET, &format!("/{set}"), &token, None).await?;
+        if !parse::is_logged_in(&html) {
+            return Err(ProviderError::SessionExpired);
+        }
+        let progress = parse::calendar(set, &html)?;
+        write_file(&self.calendar_cache_path(set), &html).await?;
+        let file = ProgressFile::new(&progress, Utc::now());
+        let text = toml::to_string(&file).map_err(std::io::Error::other)?;
+        write_file_atomic(&self.progress_cache_path(set), &text).await?;
+        Ok(progress)
     }
 
     fn base(&self) -> &str {
@@ -247,6 +276,46 @@ async fn write_file(path: &Path, contents: &str) -> Result<(), ProviderError> {
     Ok(())
 }
 
+/// Write via a temporary sibling + rename, so a crash never leaves a half-written file.
+async fn write_file_atomic(path: &Path, contents: &str) -> Result<(), ProviderError> {
+    let tmp = path.with_extension("toml.tmp");
+    write_file(&tmp, contents).await?;
+    if let Err(e) = tokio::fs::rename(&tmp, path).await {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err(e.into());
+    }
+    Ok(())
+}
+
+/// On-disk form of `progress.toml` (TOML keys must be strings, so days are stringified).
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ProgressFile {
+    set: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    fetched_at: DateTime<Utc>,
+    #[serde(default)]
+    stars: std::collections::BTreeMap<String, u8>,
+}
+
+impl ProgressFile {
+    fn new(p: &SetProgress, fetched_at: DateTime<Utc>) -> Self {
+        Self {
+            set: p.set,
+            user: p.user.clone(),
+            fetched_at,
+            stars: p.stars.iter().map(|(d, s)| (d.to_string(), *s)).collect(),
+        }
+    }
+    fn into_progress(self) -> SetProgress {
+        SetProgress {
+            set: self.set,
+            stars: self.stars.into_iter().filter_map(|(d, s)| Some((d.parse().ok()?, s))).collect(),
+            user: self.user,
+        }
+    }
+}
+
 async fn write_samples(path: &Path, samples: &adv_core::samples::SampleSet) -> Result<(), ProviderError> {
     let text = toml::to_string(samples).map_err(std::io::Error::other)?;
     write_file(path, &text).await
@@ -324,30 +393,45 @@ impl Provider for AocProvider {
         Ok(text)
     }
     async fn progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
-        let now = Utc::now();
+        if (FIRST_YEAR..=latest_year(Utc::now())).contains(&set) {
+            let path = self.calendar_cache_path(set);
+            let fresh = std::fs::metadata(&path)
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| SystemTime::now().duration_since(t).ok())
+                .is_some_and(|age| age < CALENDAR_TTL);
+            if fresh && let Ok(cached) = tokio::fs::read_to_string(&path).await {
+                return parse::calendar(set, &cached);
+            }
+        }
+        self.fetch_calendar(set).await
+    }
+    /// `progress.toml`, else (caches written before it existed) a parse of `calendar.html` with
+    /// its mtime. No TTL, no network.
+    fn cached_progress(&self, set: u32) -> Option<(SetProgress, DateTime<Utc>)> {
         if set < FIRST_YEAR {
-            return Err(ProviderError::NotFound);
+            return None;
         }
-        if set > latest_year(now) {
-            return Err(ProviderError::Locked(unlock_time(set, 1)));
-        }
-        let path = self.calendar_cache_path(set);
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
+        let from_toml = std::fs::read_to_string(self.progress_cache_path(set))
             .ok()
-            .and_then(|t| SystemTime::now().duration_since(t).ok())
-            .is_some_and(|age| age < CALENDAR_TTL);
-        if fresh && let Ok(cached) = tokio::fs::read_to_string(&path).await {
-            return parse::calendar(set, &cached);
-        }
-        let token = self.token()?;
-        let html = self.request(reqwest::Method::GET, &format!("/{set}"), &token, None).await?;
-        if !parse::is_logged_in(&html) {
-            return Err(ProviderError::SessionExpired);
-        }
-        let progress = parse::calendar(set, &html)?;
-        write_file(&path, &html).await?;
-        Ok(progress)
+            .and_then(|t| toml::from_str::<ProgressFile>(&t).ok())
+            .filter(|f| f.set == set)
+            .map(|f| {
+                let at = f.fetched_at;
+                (f.into_progress(), at)
+            });
+        from_toml.or_else(|| {
+            let path = self.calendar_cache_path(set);
+            let html = std::fs::read_to_string(&path).ok()?;
+            let p = parse::calendar(set, &html).ok()?;
+            Some((p, mtime_utc(&path)?))
+        })
+    }
+    fn has_cached_description(&self, id: &PuzzleId) -> bool {
+        id.event.as_str() == EventId::AOC && self.day_cache_dir(id).join("description.html").is_file()
+    }
+    async fn refresh_progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
+        self.fetch_calendar(set).await
     }
     async fn submit(&self, part: &PartRef, answer: &str) -> Result<SubmitOutcome, ProviderError> {
         let id = &part.puzzle;

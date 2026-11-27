@@ -6,7 +6,9 @@
 
 use crate::runs::{self, RunItem};
 use crate::tree::{self, TreeInputs};
-use crate::{AppOptions, Command, Event, InputKindKey, PuzzleSession, RunKey, RunRecord, Scene, Services, TreeModel};
+use crate::{
+    AppOptions, Command, Event, InputKindKey, ProgressStatus, PuzzleSession, RunKey, RunRecord, Scene, Services, TreeModel,
+};
 use adv_auth::{AuthError, SaveTarget, TokenValidator};
 use adv_core::provider::{Provider, ProviderError, PuzzleDescription, SetProgress, SubmitOutcome};
 use adv_core::run::Runner;
@@ -16,8 +18,8 @@ use adv_core::state::{State, Submission, SubmissionResult};
 use adv_core::verdict::{Expected, Verdict, judge};
 use adv_core::{PartRef, Project, PuzzleId, Registry, SolutionId, SolutionRef};
 use adv_watch::{WatchConfig, WatchEvent, Watcher};
-use chrono::Utc;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use chrono::{DateTime, Utc};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
@@ -83,14 +85,38 @@ impl Shared {
 
 type BatchKey = (PuzzleId, u8, RunKey);
 
+/// One queued progress fetch. The fetch worker runs them **one at a time**, front first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FetchJob {
+    set: u32,
+    /// `refresh_progress` (ignore every cache) instead of `progress` (provider TTL applies).
+    force: bool,
+    /// The daily "new challenges" check: record today's date in the state on success.
+    daily: bool,
+    /// Started by the engine itself (startup), not by the user. Proactive jobs show `Loading`
+    /// only while in flight, and the rest of them are dropped after a network/auth failure.
+    proactive: bool,
+}
+
 struct EngineState {
     state: State,
     dirty: bool,
     /// In-flight batches per run slot: (generation, cancel switch).
     batches: HashMap<BatchKey, (u64, Arc<watch::Sender<bool>>)>,
     next_gen: u64,
+    /// Progress per set: the provider's local cache at startup, then fresh fetches.
     progress: HashMap<u32, SetProgress>,
+    /// When each `progress` entry was fetched.
+    fetched_at: HashMap<u32, DateTime<Utc>>,
+    /// `Loading` / `Failed` overrides; absent = Known/Unknown by `progress`.
+    status: HashMap<u32, ProgressStatus>,
+    /// Sets already requested without `force` this run (select_set/open fetch at most once).
     progress_requested: HashSet<u32>,
+    /// Pending progress fetches and the one in flight.
+    queue: VecDeque<FetchJob>,
+    in_flight: Option<FetchJob>,
+    /// Puzzles whose description is cached ("read").
+    downloaded: HashSet<PuzzleId>,
     titles: HashMap<PuzzleId, String>,
     sample_verdicts: HashMap<(PartRef, SolutionId), Verdict>,
     /// `AuthRequired` was emitted and nothing has fixed it since.
@@ -110,6 +136,8 @@ pub(crate) struct Inner {
     st: Mutex<EngineState>,
     watcher: Mutex<Option<Watcher>>,
     save_notify: Notify,
+    /// Wakes the progress fetch worker.
+    fetch_notify: Notify,
 }
 
 type Created = (Arc<Shared>, mpsc::UnboundedSender<Msg>, mpsc::UnboundedReceiver<Msg>, Arc<Inner>);
@@ -123,6 +151,15 @@ impl Inner {
             State::default()
         });
         let registry = Registry::discover(&project.root, &project.solution_roots());
+        // Known stars show immediately: the provider's local progress cache (no network, no TTL).
+        let mut progress = HashMap::new();
+        let mut fetched_at = HashMap::new();
+        for set in services.provider.sets(Utc::now()) {
+            if let Some((p, at)) = services.provider.cached_progress(set) {
+                progress.insert(set, p);
+                fetched_at.insert(set, at);
+            }
+        }
         let mut reported = HashSet::new();
         for (path, err) in &registry.errors {
             let msg = format!("{}: {err}", path.display());
@@ -152,8 +189,13 @@ impl Inner {
                 dirty: false,
                 batches: HashMap::new(),
                 next_gen: 0,
-                progress: HashMap::new(),
+                progress,
+                fetched_at,
+                status: HashMap::new(),
                 progress_requested: HashSet::new(),
+                queue: VecDeque::new(),
+                in_flight: None,
+                downloaded: HashSet::new(),
                 titles: HashMap::new(),
                 sample_verdicts: HashMap::new(),
                 auth_reported: false,
@@ -161,7 +203,18 @@ impl Inner {
             }),
             watcher: Mutex::new(None),
             save_notify: Notify::new(),
+            fetch_notify: Notify::new(),
         });
+        // A first tree lists every puzzle; then mark the ones whose description is cached.
+        let first = inner.build_tree();
+        let downloaded: HashSet<PuzzleId> = first
+            .sets
+            .iter()
+            .flat_map(|s| s.puzzles.iter())
+            .map(|p| p.id.clone())
+            .filter(|id| inner.provider.has_cached_description(id))
+            .collect();
+        lock(&inner.st).downloaded = downloaded;
         *write(&shared.tree) = inner.build_tree();
         (shared, tx, rx, inner)
     }
@@ -232,6 +285,9 @@ impl Inner {
             registry: &registry,
             state: &st.state,
             progress: &st.progress,
+            fetched_at: &st.fetched_at,
+            status: &st.status,
+            downloaded: &st.downloaded,
             titles: &st.titles,
             verdicts: &st.sample_verdicts,
             now: Utc::now(),
@@ -268,14 +324,17 @@ impl Inner {
             self.update_session(id, |s| s.last_error = Some(msg.clone()));
         }
         match e {
-            ProviderError::NotAuthenticated | ProviderError::SessionExpired => {
-                let first = !std::mem::replace(&mut lock(&self.st).auth_reported, true);
-                if first {
-                    self.emit(Event::AuthRequired);
-                }
-            }
+            ProviderError::NotAuthenticated | ProviderError::SessionExpired => self.report_auth(),
             ProviderError::Locked(_) => self.emit(Event::Notice(msg)),
             _ => self.emit(Event::Error(msg)),
+        }
+    }
+
+    /// Emit `AuthRequired` unless it was already reported and nothing has fixed it since.
+    fn report_auth(&self) {
+        let first = !std::mem::replace(&mut lock(&self.st).auth_reported, true);
+        if first {
+            self.emit(Event::AuthRequired);
         }
     }
 
@@ -318,11 +377,16 @@ impl Inner {
             Command::Refresh => {
                 self.rediscover();
                 for set in self.open_ids().iter().map(|id| id.set).collect::<BTreeSet<_>>() {
-                    self.want_progress(set, true);
+                    self.request_progress(set, true);
                 }
             }
-            // Placeholder until WP 6a implements the cache-aware refresh (spinner + forced fetch).
-            Command::RefreshSet(set) => self.want_progress(set, true),
+            Command::RefreshSet(set) => {
+                if self.offline {
+                    self.emit(Event::Notice("offline: refreshing is disabled".into()));
+                } else {
+                    self.request_progress(set, true);
+                }
+            }
             Command::Open(id) => self.open(id, false),
             Command::Close(id) => self.close(&id),
             Command::RunSample { part, solution, sample } => self.run_samples(&part, solution, sample),
@@ -399,7 +463,7 @@ impl Inner {
             self.sync_tabs_to_state();
         }
         self.emit(Event::SessionChanged(id.clone()));
-        self.want_progress(id.set, false);
+        self.request_progress(id.set, false);
 
         let me = self.clone();
         tokio::spawn(async move {
@@ -460,7 +524,10 @@ impl Inner {
     async fn load_description(&self, id: &PuzzleId, refresh: bool) -> Option<PuzzleDescription> {
         match self.provider.description(id, refresh).await {
             Ok(d) => {
-                let tree_changed = self.learn(&d);
+                let mut tree_changed = self.learn(&d);
+                if self.provider.has_cached_description(id) {
+                    tree_changed |= lock(&self.st).downloaded.insert(id.clone());
+                }
                 let user = SampleSet::load(&self.user_samples_path(id)).unwrap_or_default();
                 self.update_session(id, |s| {
                     s.samples = SampleSet::merged(&d.samples, &user);
@@ -492,7 +559,7 @@ impl Inner {
             .filter(|p| !p.locked)
             .map(|p| p.id.clone())
             .filter(|id| self.provider.is_unlocked(id, now))
-            .filter(|id| self.project.puzzle_dir(&self.project.cache_dir(), id).join("description.html").is_file())
+            .filter(|id| lock(&self.st).downloaded.contains(id))
             .collect();
         if ids.is_empty() {
             return;
@@ -511,35 +578,182 @@ impl Inner {
         });
     }
 
-    /// Fetch progress for `set` in the background: at most once per set per run unless
-    /// `force`, never offline, and only when a token is available.
-    fn want_progress(self: &Arc<Self>, set: u32, force: bool) {
+    // ---------------------------------------------------------------- progress fetching
+
+    /// The user wants `set`'s progress (opened a puzzle, selected the set, refreshed, submitted).
+    /// Without `force`, a set that already has data (cached or fetched) is left alone, and an
+    /// unknown one is fetched at most once per run. With `force` it is always re-fetched with
+    /// `refresh_progress`. Either way the job goes to the **front** of the queue and the set shows
+    /// `Loading` right away. Never offline.
+    pub(crate) fn request_progress(self: &Arc<Self>, set: u32, force: bool) {
         if self.offline {
             return;
         }
         {
             let mut st = lock(&self.st);
-            if !st.progress_requested.insert(set) && !force {
+            if !force && (st.progress.contains_key(&set) || !st.progress_requested.insert(set)) {
                 return;
             }
+        }
+        if self.enqueue(FetchJob { set, force, daily: false, proactive: false }, true) {
+            lock(&self.st).status.insert(set, ProgressStatus::Loading);
+            self.rebuild_tree();
+        }
+    }
+
+    /// Queue a fetch unless an equivalent one is in flight (a queued job for the same set is
+    /// merged into the new one and moved). Returns whether anything was queued.
+    fn enqueue(&self, mut job: FetchJob, front: bool) -> bool {
+        {
+            let mut st = lock(&self.st);
+            if st.in_flight.is_some_and(|f| f.set == job.set && (f.force || !job.force) && (f.daily || !job.daily)) {
+                return false;
+            }
+            if let Some(pos) = st.queue.iter().position(|j| j.set == job.set) {
+                let old = st.queue.remove(pos).expect("position is valid");
+                job.force |= old.force;
+                job.daily |= old.daily;
+                job.proactive &= old.proactive;
+            }
+            if front {
+                st.queue.push_front(job);
+            } else {
+                st.queue.push_back(job);
+            }
+        }
+        self.fetch_notify.notify_one();
+        true
+    }
+
+    /// Startup (and after a login): fetch every set the cache knows nothing about, newest first,
+    /// and once per local day force-refresh the newest set (new puzzles appear there; a new set
+    /// is revealed by `provider.sets(now)`). Without a token: one `AuthRequired`, sets stay
+    /// `Unknown`, and the daily check waits for a login.
+    pub(crate) fn proactive_fetches(self: &Arc<Self>) {
+        if self.offline {
+            return;
+        }
+        let mut sets = self.provider.sets(Utc::now());
+        sets.sort_unstable_by(|a, b| b.cmp(a));
+        sets.dedup();
+        let Some(&newest) = sets.first() else { return };
+        let today = chrono::Local::now().date_naive();
+        let (daily, missing) = {
+            let st = lock(&self.st);
+            let daily = st.state.last_new_challenge_check != Some(today);
+            let missing: Vec<u32> = sets.iter().copied().filter(|s| !st.progress.contains_key(s)).collect();
+            (daily, missing)
+        };
+        if !daily && missing.is_empty() {
+            return;
         }
         let me = self.clone();
         tokio::spawn(async move {
             let probe = me.clone();
-            let has_token = tokio::task::spawn_blocking(move || probe.has_token()).await.unwrap_or(false);
-            if !has_token {
-                // Not counted: try again after a login.
-                lock(&me.st).progress_requested.remove(&set);
+            if !tokio::task::spawn_blocking(move || probe.has_token()).await.unwrap_or(false) {
+                me.report_auth();
                 return;
             }
-            match me.provider.progress(set).await {
-                Ok(p) => {
-                    lock(&me.st).progress.insert(set, p);
-                    me.rebuild_tree();
+            if daily {
+                me.enqueue(FetchJob { set: newest, force: true, daily: true, proactive: true }, false);
+            }
+            for set in missing.into_iter().filter(|s| !(daily && *s == newest)) {
+                let fresh = lock(&me.st).progress_requested.insert(set);
+                if fresh {
+                    me.enqueue(FetchJob { set, force: false, daily: false, proactive: true }, false);
                 }
-                Err(e) => me.provider_error(None, &format!("progress {set}"), e),
             }
         });
+    }
+
+    /// Runs queued progress fetches one at a time (the provider throttles anyway, and this keeps
+    /// the order: user requests first, then the startup fetches newest first).
+    async fn fetch_worker(self: Arc<Self>) {
+        loop {
+            let job = {
+                let mut st = lock(&self.st);
+                let job = st.queue.pop_front();
+                st.in_flight = job;
+                job
+            };
+            match job {
+                Some(job) => {
+                    self.run_fetch(job).await;
+                    lock(&self.st).in_flight = None;
+                }
+                None => self.fetch_notify.notified().await,
+            }
+        }
+    }
+
+    async fn run_fetch(&self, job: FetchJob) {
+        let set = job.set;
+        let has_token = {
+            let store = self.store.clone();
+            let service = self.service();
+            tokio::task::spawn_blocking(move || matches!(store.load(&service), Ok(Some(_)))).await.unwrap_or(false)
+        };
+        if !has_token {
+            // Not counted as tried: fetched after a login. The status falls back to Known/Unknown.
+            {
+                let mut st = lock(&self.st);
+                st.progress_requested.remove(&set);
+                st.status.remove(&set);
+            }
+            self.rebuild_tree();
+            self.report_auth();
+            return;
+        }
+        lock(&self.st).status.insert(set, ProgressStatus::Loading);
+        self.rebuild_tree();
+        let res = if job.force { self.provider.refresh_progress(set).await } else { self.provider.progress(set).await };
+        match res {
+            Ok(p) => {
+                let downloaded: Vec<PuzzleId> = (1..=self.provider.puzzles_in_set(set))
+                    .map(|n| PuzzleId { event: self.provider.event(), set, puzzle: n })
+                    .filter(|id| self.provider.has_cached_description(id))
+                    .collect();
+                {
+                    let mut st = lock(&self.st);
+                    st.progress.insert(set, p);
+                    st.fetched_at.insert(set, Utc::now());
+                    st.status.remove(&set);
+                    st.downloaded.extend(downloaded);
+                    if job.daily {
+                        st.state.last_new_challenge_check = Some(chrono::Local::now().date_naive());
+                        st.dirty = true;
+                    }
+                }
+                if job.daily {
+                    self.save_notify.notify_one();
+                }
+                self.auth_ok();
+                // Rebuilding also re-derives the available puzzles (`sets(now)`, `is_unlocked`).
+                self.rebuild_tree();
+            }
+            Err(e) => {
+                let drop_rest = job.proactive
+                    && matches!(
+                        e,
+                        ProviderError::Network(_) | ProviderError::SessionExpired | ProviderError::NotAuthenticated
+                    );
+                {
+                    let mut st = lock(&self.st);
+                    st.status.insert(set, ProgressStatus::Failed(e.to_string()));
+                    if drop_rest {
+                        // Don't hammer a down site / dead session: the other startup fetches are
+                        // dropped (those sets stay Unknown; select_set or RefreshSet retries).
+                        let dropped: Vec<u32> = st.queue.iter().filter(|j| j.proactive).map(|j| j.set).collect();
+                        st.queue.retain(|j| !j.proactive);
+                        for s in dropped {
+                            st.progress_requested.remove(&s);
+                        }
+                    }
+                }
+                self.rebuild_tree();
+                self.provider_error(None, &format!("progress {set}"), e);
+            }
+        }
     }
 
     /// The input text for a real run: the provider (fetching if needed) or, offline, the cache.
@@ -838,7 +1052,7 @@ impl Inner {
             if self.shared.slot(&part.puzzle).is_some() {
                 self.load_description(&part.puzzle, true).await;
             }
-            self.want_progress(part.puzzle.set, true);
+            self.request_progress(part.puzzle.set, true);
             self.rebuild_tree();
         }
     }
@@ -893,8 +1107,10 @@ impl Inner {
                 self.emit(Event::LoggedIn { user });
                 let open = self.open_ids();
                 for set in open.iter().map(|id| id.set).collect::<BTreeSet<_>>() {
-                    self.want_progress(set, true);
+                    self.request_progress(set, true);
                 }
+                // Whatever the startup could not fetch without a token (missing sets, daily check).
+                self.proactive_fetches();
                 let now = Utc::now();
                 for id in open {
                     let missing = self.shared.slot(&id).is_some_and(|s| lock(&s).session.description.is_none());
@@ -993,13 +1209,15 @@ pub(crate) async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Msg>)
             }
         })
     };
+    let fetcher = tokio::spawn(inner.clone().fetch_worker());
     inner.load_cached_titles();
+    inner.proactive_fetches();
 
     loop {
         tokio::select! {
             m = rx.recv() => match m {
                 Some(Msg::Cmd(c)) => inner.command(c),
-                Some(Msg::WantProgress(set)) => inner.want_progress(set, false),
+                Some(Msg::WantProgress(set)) => inner.request_progress(set, false),
                 Some(Msg::Shutdown) | None => break,
             },
             Some(w) = wrx.recv() => inner.on_watch(w),
@@ -1007,6 +1225,7 @@ pub(crate) async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Msg>)
     }
 
     saver.abort();
+    fetcher.abort();
     inner.cancel_where(|_| true);
     lock(&inner.watcher).take();
     drop(wtx);

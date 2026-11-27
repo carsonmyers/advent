@@ -110,19 +110,23 @@ pub trait Provider: Send + Sync {
     async fn input(&self, id: &PuzzleId) -> Result<String, ProviderError>;
     /// Stars per puzzle in a set.
     async fn progress(&self, set: u32) -> Result<SetProgress, ProviderError>;
-    /// Last progress known locally for `set` and when it was fetched. **No network.**
-    /// `None` = never fetched (unknown, which is different from "0 stars").
+    /// Last progress known locally for `set` and when it was fetched. **No network, no TTL**: an
+    /// old entry is still returned (front ends show it at startup, then refresh on demand).
+    /// `None` = never fetched (unknown, which is different from "0 stars"). Implementations
+    /// should update this cache on every successful `progress`/`refresh_progress` fetch.
     fn cached_progress(&self, set: u32) -> Option<(SetProgress, DateTime<Utc>)> {
         let _ = set;
         None
     }
-    /// Whether the description of `id` has been downloaded ("read"). **No network.**
+    /// Whether the description of `id` has been downloaded ("read"). **No network**; cheap enough
+    /// to call for every puzzle at startup (a file-existence check for AoC).
     fn has_cached_description(&self, id: &PuzzleId) -> bool {
         let _ = id;
         false
     }
-    /// Like [`Provider::progress`] but always fetches (ignores cache freshness). Used for manual
-    /// refreshes and the daily "new challenges" check.
+    /// Like [`Provider::progress`] but always fetches (ignores cache freshness), then updates the
+    /// local cache read by [`Provider::cached_progress`]. Used for manual refreshes and the daily
+    /// "new challenges" check. On error the cache is left as it was.
     async fn refresh_progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
         self.progress(set).await
     }

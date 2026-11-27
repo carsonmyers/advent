@@ -327,3 +327,113 @@ async fn validate_token_uses_given_token() {
     assert!(matches!(p.validate_token("").await, Err(ProviderError::NotAuthenticated)));
     good.assert_calls_async(1).await;
 }
+
+#[tokio::test]
+async fn cached_progress_has_no_ttl_and_refresh_always_fetches() {
+    let server = MockServer::start_async().await;
+    let m = server
+        .mock_async(|when, then| {
+            when.method(GET).path("/2015");
+            then.status(200).body(CALENDAR);
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let p = provider(&server, dir.path(), 0.0, Some("tok"));
+    // Nothing cached: unknown, and no request.
+    assert!(p.cached_progress(2015).is_none());
+    m.assert_calls_async(0).await;
+
+    let before = chrono::Utc::now();
+    let fresh = p.refresh_progress(2015).await.unwrap();
+    let (cached, at) = p.cached_progress(2015).expect("written by the fetch");
+    assert_eq!(cached, fresh);
+    assert_eq!(cached.stars.get(&1), Some(&2));
+    assert_eq!(cached.stars.get(&3), Some(&0), "0 stars is known, not missing");
+    assert_eq!(cached.user.as_deref(), Some("Test Shepherd"));
+    assert!(at >= before - chrono::Duration::seconds(1) && at <= chrono::Utc::now());
+    assert!(dir.path().join("aoc/2015/progress.toml").is_file());
+
+    // refresh_progress ignores the 15-minute calendar TTL; progress() honours it.
+    p.refresh_progress(2015).await.unwrap();
+    m.assert_calls_async(2).await;
+    p.progress(2015).await.unwrap();
+    m.assert_calls_async(2).await;
+
+    // An old calendar: progress() re-fetches, cached_progress still answers (no TTL, no request).
+    let old = std::time::SystemTime::now() - Duration::from_secs(24 * 3600);
+    let f = std::fs::File::options().write(true).open(dir.path().join("aoc/2015/calendar.html")).unwrap();
+    f.set_modified(old).unwrap();
+    drop(f);
+    assert!(p.cached_progress(2015).is_some());
+    m.assert_calls_async(2).await;
+    p.progress(2015).await.unwrap();
+    m.assert_calls_async(3).await;
+
+    // Other years / pre-2015 are unknown.
+    assert!(p.cached_progress(2016).is_none());
+    assert!(p.cached_progress(2014).is_none());
+}
+
+#[tokio::test]
+async fn cached_progress_falls_back_to_calendar_html() {
+    let server = MockServer::start_async().await;
+    let dir = tempfile::tempdir().unwrap();
+    let p = provider(&server, dir.path(), 0.0, None);
+    let path = dir.path().join("aoc/2015/calendar.html");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, CALENDAR).unwrap();
+    let (prog, _) = p.cached_progress(2015).expect("calendar.html from an older cache");
+    assert_eq!(prog.stars.get(&2), Some(&1));
+    // A corrupt progress.toml is ignored in favour of the calendar.
+    std::fs::write(dir.path().join("aoc/2015/progress.toml"), "not = [valid").unwrap();
+    assert!(p.cached_progress(2015).is_some());
+}
+
+#[tokio::test]
+async fn refresh_progress_errors_leave_cache_alone() {
+    let server = MockServer::start_async().await;
+    let ok = server
+        .mock_async(|when, then| {
+            when.method(GET).path("/2015");
+            then.status(200).body(CALENDAR);
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let p = provider(&server, dir.path(), 0.0, Some("tok"));
+    p.refresh_progress(2015).await.unwrap();
+    ok.delete_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/2015");
+            then.status(500);
+        })
+        .await;
+    assert!(matches!(p.refresh_progress(2015).await, Err(ProviderError::Network(_))));
+    assert_eq!(p.cached_progress(2015).unwrap().0.stars.get(&1), Some(&2));
+    // No token: NotAuthenticated, cache untouched.
+    let anon = provider(&server, dir.path(), 0.0, None);
+    assert!(matches!(anon.refresh_progress(2015).await, Err(ProviderError::NotAuthenticated)));
+    assert!(anon.cached_progress(2015).is_some());
+    // A future year is never requested.
+    assert!(matches!(anon.refresh_progress(2999).await, Err(ProviderError::Locked(_))));
+}
+
+#[tokio::test]
+async fn has_cached_description_tracks_description_html() {
+    let server = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method(GET).path("/2015/day/1");
+            then.status(200).body(DAY_PART1);
+        })
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let p = provider(&server, dir.path(), 0.0, Some("tok"));
+    let id = PuzzleId::aoc(2015, 1);
+    assert!(!p.has_cached_description(&id));
+    let _ = p.input(&id).await; // an input alone doesn't count as "read"
+    assert!(!p.has_cached_description(&id));
+    p.description(&id, false).await.unwrap();
+    assert!(p.has_cached_description(&id));
+    assert!(!p.has_cached_description(&PuzzleId::aoc(2015, 2)));
+}

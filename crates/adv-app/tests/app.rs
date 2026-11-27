@@ -11,7 +11,7 @@ use adv_core::state::{State, SubmissionResult};
 use adv_core::verdict::Verdict;
 use adv_core::{EventId, PartRef, Project, ProjectConfig, PuzzleId, SolutionId};
 use chrono::{DateTime, Utc};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -52,14 +52,49 @@ impl TokenValidator for FakeValidator {
     }
 }
 
-/// Days 1..=3 of 2025 are unlocked, 4..=12 locked. Authenticated iff the store has a token.
+/// Days 1..=3 of every set are unlocked, 4..=12 locked. Authenticated iff the store has a token.
+/// Progress has an in-memory "local cache" (`cache`), filled by every successful fetch.
 struct FakeProvider {
     cache_dir: PathBuf,
     store: Arc<MemStore>,
     part1_solved: AtomicBool,
     script: Mutex<VecDeque<SubmitOutcome>>,
     submitted: Mutex<Vec<(PartRef, String)>>,
+    /// Authenticated (network-like) calls.
     calls: AtomicUsize,
+    sets: Mutex<Vec<u32>>,
+    cache: Mutex<HashMap<u32, (SetProgress, DateTime<Utc>)>>,
+    progress_calls: AtomicUsize,
+    refresh_calls: AtomicUsize,
+    /// Sets in the order their progress was fetched.
+    fetch_log: Mutex<Vec<u32>>,
+    in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
+    progress_delay: Mutex<Duration>,
+    fail_progress: AtomicBool,
+}
+
+impl FakeProvider {
+    async fn fetch_progress(&self, set: u32, refresh: bool) -> Result<SetProgress, ProviderError> {
+        self.authed()?;
+        (if refresh { &self.refresh_calls } else { &self.progress_calls }).fetch_add(1, Ordering::SeqCst);
+        self.fetch_log.lock().unwrap().push(set);
+        let n = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(n, Ordering::SeqCst);
+        let delay = *self.progress_delay.lock().unwrap();
+        tokio::time::sleep(delay).await;
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        if self.fail_progress.load(Ordering::SeqCst) {
+            return Err(ProviderError::Network("boom".into()));
+        }
+        let stars = if self.part1_solved.load(Ordering::SeqCst) { 1 } else { 0 };
+        let p = SetProgress { set, stars: BTreeMap::from([(1, stars)]), user: Some("tester".into()) };
+        self.cache.lock().unwrap().insert(set, (p.clone(), Utc::now()));
+        Ok(p)
+    }
+    fn description_path(&self, id: &PuzzleId) -> PathBuf {
+        self.cache_dir.join("aoc").join(id.set.to_string()).join(format!("{:02}", id.puzzle)).join("description.html")
+    }
 }
 
 impl FakeProvider {
@@ -84,7 +119,7 @@ impl Provider for FakeProvider {
         12
     }
     fn sets(&self, _now: DateTime<Utc>) -> Vec<u32> {
-        vec![YEAR]
+        self.sets.lock().unwrap().clone()
     }
     fn unlock_time(&self, id: &PuzzleId) -> DateTime<Utc> {
         let s = if id.puzzle <= 3 { "2000-01-01T00:00:00Z" } else { "2100-01-01T00:00:00Z" };
@@ -108,6 +143,9 @@ impl Provider for FakeProvider {
             expected: Some(expected.into()),
             source: SampleSource::Extracted,
         };
+        let path = self.description_path(id);
+        std::fs::create_dir_all(path.parent().unwrap())?;
+        std::fs::write(&path, "<html></html>")?;
         Ok(PuzzleDescription {
             id: id.clone(),
             title: format!("Fake Day {}", id.puzzle),
@@ -124,9 +162,16 @@ impl Provider for FakeProvider {
         Ok(REAL_INPUT.into())
     }
     async fn progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
-        self.authed()?;
-        let stars = if self.part1_solved.load(Ordering::SeqCst) { 1 } else { 0 };
-        Ok(SetProgress { set, stars: BTreeMap::from([(1, stars)]), user: Some("tester".into()) })
+        self.fetch_progress(set, false).await
+    }
+    async fn refresh_progress(&self, set: u32) -> Result<SetProgress, ProviderError> {
+        self.fetch_progress(set, true).await
+    }
+    fn cached_progress(&self, set: u32) -> Option<(SetProgress, DateTime<Utc>)> {
+        self.cache.lock().unwrap().get(&set).cloned()
+    }
+    fn has_cached_description(&self, id: &PuzzleId) -> bool {
+        self.description_path(id).is_file()
     }
     async fn submit(&self, part: &PartRef, answer: &str) -> Result<SubmitOutcome, ProviderError> {
         self.authed()?;
@@ -181,6 +226,15 @@ impl Fixture {
             script: Mutex::new(VecDeque::new()),
             submitted: Mutex::new(Vec::new()),
             calls: AtomicUsize::new(0),
+            sets: Mutex::new(vec![YEAR]),
+            cache: Mutex::new(HashMap::new()),
+            progress_calls: AtomicUsize::new(0),
+            refresh_calls: AtomicUsize::new(0),
+            fetch_log: Mutex::new(Vec::new()),
+            in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+            progress_delay: Mutex::new(Duration::ZERO),
+            fail_progress: AtomicBool::new(false),
         });
         Fixture { _tmp: tmp, root, project, store, provider, wakes: Arc::new(AtomicUsize::new(0)) }
     }
@@ -206,6 +260,31 @@ impl Fixture {
     fn state(&self) -> State {
         State::load(&self.project.state_path()).unwrap()
     }
+
+    /// Put `stars` (day → count) for `set` into the provider's local progress cache.
+    fn cache(&self, set: u32, stars: &[(u32, u8)], at: DateTime<Utc>) {
+        let p = SetProgress { set, stars: stars.iter().copied().collect(), user: None };
+        self.provider.cache.lock().unwrap().insert(set, (p, at));
+    }
+
+    /// Pretend today's "new challenges" check already ran (isolates the other progress tests).
+    fn checked_on(&self, date: Option<chrono::NaiveDate>) {
+        let mut st = self.state();
+        st.last_new_challenge_check = date;
+        st.save(&self.project.state_path()).unwrap();
+    }
+
+    fn fetches(&self) -> (usize, usize) {
+        (self.provider.progress_calls.load(Ordering::SeqCst), self.provider.refresh_calls.load(Ordering::SeqCst))
+    }
+}
+
+fn today() -> chrono::NaiveDate {
+    chrono::Local::now().date_naive()
+}
+
+fn tree_set(app: &AppCore, set: u32) -> TreeSet {
+    app.tree().sets.into_iter().find(|s| s.set == set).unwrap()
 }
 
 fn day(d: u32) -> PuzzleId {
@@ -658,4 +737,207 @@ fn pick_solution_and_cancel() {
     assert!(started.elapsed() < Duration::from_secs(10));
     app.send(Command::Close(day(1)));
     wait(&app, 10, |a, _| a.open_sessions().is_empty());
+}
+
+// ------------------------------------------------------------------ progress cache & fetching
+
+#[test]
+fn cached_sets_are_known_immediately_without_fetching() {
+    let fx = Fixture::new(true);
+    let at: DateTime<Utc> = "2026-11-01T12:00:00Z".parse().unwrap();
+    fx.cache(YEAR, &[(1, 2), (2, 0)], at);
+    fx.checked_on(Some(today()));
+    for offline in [false, true] {
+        let app = fx.start_opts(offline);
+        let set = tree_set(&app, YEAR);
+        assert_eq!(set.progress, ProgressStatus::Known);
+        assert_eq!(set.fetched_at, Some(at));
+        assert_eq!(set.puzzles[0].stars, Some(2));
+        assert_eq!(set.puzzles[1].stars, Some(0), "known zero");
+        assert_eq!(set.puzzles[2].stars, Some(0));
+        assert!(set.puzzles[0].parts.iter().all(|p| p.solved), "stars mark parts solved");
+        app.select_set(YEAR);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(tree_set(&app, YEAR).progress, ProgressStatus::Known);
+    }
+    assert_eq!(fx.fetches(), (0, 0), "cached data is enough");
+    assert_eq!(fx.provider.calls.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn uncached_sets_are_fetched_in_background_newest_first_one_at_a_time() {
+    let fx = Fixture::new(true);
+    *fx.provider.sets.lock().unwrap() = vec![2023, 2024, YEAR];
+    *fx.provider.progress_delay.lock().unwrap() = Duration::from_millis(150);
+    fx.checked_on(Some(today()));
+    let app = fx.start();
+    // Observe every status per set while the fetches run.
+    let mut seen: HashMap<u32, Vec<ProgressStatus>> = HashMap::new();
+    let events = wait(&app, 20, |a, _| {
+        let t = a.tree();
+        let loading = t.sets.iter().filter(|s| s.progress == ProgressStatus::Loading).count();
+        assert!(loading <= 1, "one fetch at a time");
+        for s in &t.sets {
+            if s.progress != ProgressStatus::Known {
+                assert!(s.puzzles.iter().all(|p| p.stars.is_none()), "no data → unknown stars, not 0");
+                assert!(s.fetched_at.is_none());
+            }
+            let v = seen.entry(s.set).or_default();
+            if v.last() != Some(&s.progress) {
+                v.push(s.progress.clone());
+            }
+        }
+        t.sets.iter().all(|s| s.progress == ProgressStatus::Known)
+    });
+    assert_eq!(*fx.provider.fetch_log.lock().unwrap(), vec![YEAR, 2024, 2023], "newest first");
+    assert_eq!(fx.provider.max_in_flight.load(Ordering::SeqCst), 1);
+    assert_eq!(fx.fetches(), (3, 0));
+    // The oldest set waited (Unknown) while newer ones loaded, then went through Loading.
+    assert_eq!(seen[&2023], vec![ProgressStatus::Unknown, ProgressStatus::Loading, ProgressStatus::Known]);
+    for set in [2024, YEAR] {
+        let v = &seen[&set];
+        assert!(v.ends_with(&[ProgressStatus::Loading, ProgressStatus::Known]), "{set}: {v:?}");
+    }
+    assert!(events.iter().filter(|e| matches!(e, Event::TreeChanged)).count() >= 6, "TreeChanged per transition");
+    let set = tree_set(&app, 2023);
+    assert!(set.fetched_at.is_some());
+    assert_eq!(set.puzzles[0].stars, Some(0));
+    // Fetched sets aren't fetched again by select_set.
+    app.select_set(2023);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(fx.fetches(), (3, 0));
+}
+
+#[test]
+fn unauthenticated_sets_stay_unknown_with_one_auth_required() {
+    let fx = Fixture::new(false);
+    *fx.provider.sets.lock().unwrap() = vec![2024, YEAR];
+    let app = fx.start();
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::AuthRequired)));
+    app.select_set(2024);
+    app.send(Command::RefreshSet(YEAR));
+    std::thread::sleep(Duration::from_millis(400));
+    let later = app.drain_events();
+    assert!(!later.iter().any(|e| matches!(e, Event::AuthRequired)), "{later:?}");
+    for s in app.tree().sets {
+        assert_eq!(s.progress, ProgressStatus::Unknown, "{}", s.set);
+        assert!(s.puzzles.iter().all(|p| p.stars.is_none()));
+    }
+    assert_eq!(fx.provider.calls.load(Ordering::SeqCst), 0, "no provider calls without a token");
+    assert_eq!(fx.state().last_new_challenge_check, None, "the daily check waits for a login");
+
+    // After a login the missing sets and the daily check run.
+    app.send(Command::Login { token: "good".into() });
+    wait(&app, 10, |a, _| a.tree().sets.iter().all(|s| s.progress == ProgressStatus::Known));
+    wait(&app, 10, |_, _| fx.state().last_new_challenge_check == Some(today()));
+}
+
+#[test]
+fn daily_new_challenge_check_runs_once_per_local_day() {
+    let fx = Fixture::new(true);
+    *fx.provider.sets.lock().unwrap() = vec![2024, YEAR];
+    let at: DateTime<Utc> = "2026-11-01T12:00:00Z".parse().unwrap();
+    fx.cache(2024, &[(1, 2)], at);
+    fx.cache(YEAR, &[(1, 1)], at);
+    *fx.provider.progress_delay.lock().unwrap() = Duration::from_millis(300);
+    let app = fx.start();
+    // While the daily check is in flight, the cached stars and fetched_at stay visible.
+    wait(&app, 10, |a, _| {
+        let s = tree_set(a, YEAR);
+        s.progress == ProgressStatus::Loading && s.puzzles[0].stars == Some(1) && s.fetched_at == Some(at)
+    });
+    wait(&app, 10, |_, _| fx.state().last_new_challenge_check == Some(today()));
+    wait(&app, 10, |a, _| tree_set(a, YEAR).fetched_at.is_some_and(|t| t > at));
+    assert_eq!(fx.fetches(), (0, 1), "only the newest set is force-refreshed");
+    assert_eq!(*fx.provider.fetch_log.lock().unwrap(), vec![YEAR]);
+    assert_eq!(tree_set(&app, 2024).fetched_at, Some(at));
+    drop(app);
+
+    // Second start on the same day: nothing is fetched.
+    let app = fx.start();
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(fx.fetches(), (0, 1));
+    drop(app);
+
+    // A new day: checked again. A missing newest set is fetched once, not twice.
+    fx.checked_on(Some(today() - chrono::Days::new(1)));
+    fx.provider.cache.lock().unwrap().remove(&YEAR);
+    let app = fx.start();
+    wait(&app, 10, |_, _| fx.state().last_new_challenge_check == Some(today()));
+    wait(&app, 10, |a, _| tree_set(a, YEAR).progress == ProgressStatus::Known);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(fx.fetches(), (0, 2));
+}
+
+#[test]
+fn refresh_set_shows_loading_and_forces_a_fetch() {
+    let fx = Fixture::new(true);
+    let at: DateTime<Utc> = "2026-11-01T12:00:00Z".parse().unwrap();
+    fx.cache(YEAR, &[(1, 0)], at);
+    fx.checked_on(Some(today()));
+    *fx.provider.progress_delay.lock().unwrap() = Duration::from_millis(300);
+    fx.provider.part1_solved.store(true, Ordering::SeqCst); // solved elsewhere
+    let app = fx.start();
+    assert_eq!(tree_set(&app, YEAR).puzzles[0].stars, Some(0));
+    app.send(Command::RefreshSet(YEAR));
+    wait(&app, 10, |a, _| {
+        let s = tree_set(a, YEAR);
+        // Cached stars stay visible while loading.
+        s.progress == ProgressStatus::Loading && s.puzzles[0].stars == Some(0) && s.fetched_at == Some(at)
+    });
+    wait(&app, 10, |a, _| tree_set(a, YEAR).progress == ProgressStatus::Known);
+    let s = tree_set(&app, YEAR);
+    assert_eq!(s.puzzles[0].stars, Some(1));
+    assert!(s.fetched_at.is_some_and(|t| t > at));
+    assert!(!s.puzzles[0].locked && s.puzzles[3].locked, "available puzzles re-derived");
+    assert_eq!(fx.fetches(), (0, 1), "RefreshSet ignores the cache");
+}
+
+#[test]
+fn failed_fetch_keeps_cached_stars() {
+    let fx = Fixture::new(true);
+    let at: DateTime<Utc> = "2026-11-01T12:00:00Z".parse().unwrap();
+    fx.cache(YEAR, &[(1, 2)], at);
+    fx.checked_on(Some(today()));
+    fx.provider.fail_progress.store(true, Ordering::SeqCst);
+    let app = fx.start();
+    app.send(Command::RefreshSet(YEAR));
+    let evs = wait(&app, 10, |a, _| matches!(tree_set(a, YEAR).progress, ProgressStatus::Failed(_)));
+    let s = tree_set(&app, YEAR);
+    let ProgressStatus::Failed(msg) = &s.progress else { unreachable!() };
+    assert!(msg.contains("boom"), "{msg}");
+    assert_eq!(s.puzzles[0].stars, Some(2));
+    assert_eq!(s.fetched_at, Some(at));
+    std::thread::sleep(Duration::from_millis(100));
+    let evs: Vec<Event> = evs.into_iter().chain(app.drain_events()).collect();
+    assert!(evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("boom"))), "{evs:?}");
+
+    // A failure without cached data (startup fetch) stays "unknown stars".
+    let fx2 = Fixture::new(true);
+    fx2.checked_on(Some(today()));
+    fx2.provider.fail_progress.store(true, Ordering::SeqCst);
+    let app2 = fx2.start();
+    let evs = wait(&app2, 10, |a, _| matches!(tree_set(a, YEAR).progress, ProgressStatus::Failed(_)));
+    assert!(tree_set(&app2, YEAR).puzzles.iter().all(|p| p.stars.is_none()));
+    let evs: Vec<Event> = evs.into_iter().chain(app2.drain_events()).collect();
+    assert!(evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("progress"))), "{evs:?}");
+}
+
+#[test]
+fn downloaded_flips_after_open_fetches_the_description() {
+    let fx = Fixture::new(true);
+    fx.cache(YEAR, &[], Utc::now());
+    fx.checked_on(Some(today()));
+    let app = fx.start();
+    assert!(app.tree().sets[0].puzzles.iter().all(|p| !p.downloaded), "nothing read yet");
+    app.send(Command::Open(day(2)));
+    let evs = wait(&app, 10, |a, _| a.tree().sets[0].puzzles[1].downloaded);
+    assert!(evs.iter().any(|e| matches!(e, Event::TreeChanged)));
+    assert!(!app.tree().sets[0].puzzles[0].downloaded);
+    app.send(Command::Close(day(2)));
+    drop(app);
+    // Known from the cache on the next start.
+    let app = fx.start();
+    assert!(app.tree().sets[0].puzzles[1].downloaded);
+    assert!(!app.tree().sets[0].puzzles[2].downloaded);
 }

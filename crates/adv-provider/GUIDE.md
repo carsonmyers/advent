@@ -1,15 +1,15 @@
 # adv-provider — guide
 **Purpose / where it fits:** implementations of `adv_core::provider::Provider`. Right now that is
-only [`AocProvider`](src/aoc.rs:31), the Advent of Code client. It covers HTTP (throttled, with
+only [`AocProvider`](src/aoc.rs:33), the Advent of Code client. It covers HTTP (throttled, with
 cookie and User-Agent), the on-disk cache, unlock rules, HTML → `Doc` conversion, sample/answer
 extraction, progress (stars) and answer submission. Front ends reach it through `adv-app`.
-`adv-auth` uses [`validate_token`](src/aoc.rs:51) (wrapped in a `TokenValidator`) to check a
+`adv-auth` uses [`validate_token`](src/aoc.rs:49) (wrapped in a `TokenValidator`) to check a
 session cookie.
 
 ## Module map
 | file | key items |
 |---|---|
-| [src/aoc.rs](src/aoc.rs) | `AocProvider` (+ `day_cache_dir`, `calendar_cache_path`, `validate_token`), `TokenFn`, `days_in_year`, `unlock_time` (`:246`), `latest_year` (`:256`), `current_puzzle` (`:262`), `form_encode` (`:226`), `FIRST_YEAR`, `CALENDAR_TTL`, `STALE_MARKER`; private `throttle` (`:110`), `request` (`:132`), `client` (`:205`); the `Provider` impl (`description :324`, `input :371`, `progress :389`, `submit :417`) |
+| [src/aoc.rs](src/aoc.rs) | `AocProvider` (+ `day_cache_dir`, `calendar_cache_path`, `progress_cache_path`, `validate_token`), `TokenFn`, `days_in_year`, `unlock_time` (`:245`), `latest_year` (`:255`), `current_puzzle` (`:261`), `form_encode` (`:227`), `FIRST_YEAR`, `CALENDAR_TTL`, `STALE_MARKER`; private `fetch_calendar` (`:78`), `throttle` (`:124`), `request` (`:143`), `client` (`:206`), `ProgressFile` (`:292`); the `Provider` impl (`description :353`, `input :383`, `progress :395`, `cached_progress :411`, `has_cached_description :430`, `refresh_progress :433`, `submit :436`) |
 | [src/aoc/parse.rs](src/aoc/parse.rs) | pure functions: `day_page` / `day_page_with_base` (`:115`), `article_to_doc` / `article_to_doc_with_base` (`:152`), `extract_samples` (`:481`), `calendar` (`:524`), `is_logged_in` (`:576`), `submit_response` (`:592`), `resolve_url` (`:366`), `DEFAULT_BASE_URL` |
 
 ## Data flow & concurrency model
@@ -41,7 +41,18 @@ Every network call goes through `AocProvider::request`:
 | `<day:02>/description.html` | used as-is, unless (a) `description.stale` exists, or (b) `refresh == true` **and** the cached page isn't *complete*. Complete means both parts show "Your puzzle answer was", or `p.day-success` is present (day 25). Re-fetched pages are parsed before they are written. |
 | `<day:02>/samples.toml` | the extracted `SampleSet` (toml + serde), rewritten on every fetch and created on a cache hit if missing. The user overrides in `.adv/puzzles/...` are not this crate's job (`SampleSet::merged`, WP 1a). |
 | `<day:02>/description.stale` | written after a `Correct` or `WrongLevel` submit, when a description is cached. Removed after the next successful fetch. |
-| `calendar.html` | `progress()` cache. It is fresh while its mtime is less than 15 min old, and deleted after a `Correct`/`WrongLevel` submit. |
+| `calendar.html` | `progress()` cache. It is fresh while its mtime is less than 15 min old, and deleted after a `Correct`/`WrongLevel` submit. Rewritten by every calendar fetch. |
+| `progress.toml` | the last fetched progress of the year, with **no TTL**: `set`, `user` (optional), `fetched_at` (RFC 3339), and `[stars]` mapping day (as a string key, TOML requires it) → 0..=2. Written atomically (temp file + rename) by every calendar fetch, i.e. by `progress()` on a cache miss and by `refresh_progress()`. Not deleted by a submit: stale stars are better than unknown ones, and the engine re-fetches after a Correct submit. |
+
+Progress API:
+* `progress(year)`: the 15-minute `calendar.html` cache, else a fetch.
+* `refresh_progress(year)`: always fetches (no TTL), same guards (pre-2015 → `NotFound`, future → `Locked`,
+  no token → `NotAuthenticated`, all without a request). On error neither cache file changes.
+* `cached_progress(year)`: sync, no network, no TTL. Reads `progress.toml` → `(SetProgress, fetched_at)`;
+  if it is missing, corrupt or for another year, falls back to parsing `calendar.html` with its mtime
+  as `fetched_at` (caches written before `progress.toml` existed). `None` = never fetched (unknown, not 0).
+* `has_cached_description(id)`: `<day:02>/description.html` exists. A cached `input.txt` alone doesn't
+  count as "read".
 
 `PuzzleDescription::fetched_at` is the fetch time, or the cached file's mtime on a cache hit.
 
@@ -124,6 +135,10 @@ Per article (index 0 = part 1, index 1 = part 2):
   * logged-out page → `SessionExpired`, not cached; redirect to `/auth/login` → `SessionExpired`
     (not followed)
   * calendar cache
+  * `cached_progress`: none before a fetch, written by `refresh_progress` (0-star days kept, user,
+    `fetched_at`), no TTL (an old calendar still answers while `progress()` re-fetches),
+    `calendar.html` fallback, corrupt `progress.toml` ignored; `refresh_progress` ignores the TTL;
+    errors (500, no token, future year) leave the cache alone; `has_cached_description`
   * submit form encoding and headers; a Correct submit invalidates the calendar and marks the
     description stale
   * throttle spacing (0.15 s, 3 requests ≥ 0.3 s; shared across instances); `validate_token`
