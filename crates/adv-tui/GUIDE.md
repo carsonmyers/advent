@@ -24,9 +24,9 @@ front end over the [`adv-app`](../adv-app/GUIDE.md) engine (`AppCore`). Scenes a
 |---|---|
 | [src/lib.rs](src/lib.rs) | `TuiOptions`, `run` ([:45](src/lib.rs:45)), `new_app` ([:54](src/lib.rs:54)), `apply_effects` ([:74](src/lib.rs:74)), `run_with_core` (the event loop, [:87](src/lib.rs:87)), `edit_external` ($EDITOR suspend/resume), `TermGuard` (raw mode, alternate screen, mouse capture, panic hook) |
 | [src/app.rs](src/app.rs) | `View`, `Focus`, `Effect`, `Action`, `RunSummary`, `TabSnapshot`, `TabState` (selector, `shown_part`, scrub, per-view `TuiCtx`s, scrolls), `App` (`sync`, `on_event`, `open_puzzle`, `set_tree`, `rebuild_list`, `set_year`, `set_tab_ids`), `action_for_key`, `update`, `activate` (Enter on a list row), `tick` (playback), `mouse`; the state-machine unit tests |
-| [src/ui.rs](src/ui.rs) | `CoreView` (implemented for `AppCore`), `HELP`, `draw`, the list (`draw_list`, `draw_year_title`), pane, per-view and modal renderers, `badge`, `run_status_spans`, `fmt_duration` |
+| [src/ui.rs](src/ui.rs) | `CoreView` (implemented for `AppCore`), `HELP`, `draw`, the list (`draw_list`, `draw_year_title`, `set_stars_span`, `progress_marker`), pane, per-view and modal renderers (`draw_year_picker`), `badge`, `run_status_spans`, `fmt_duration` |
 | [src/list.rs](src/list.rs) | the puzzle list over [`adv_app::days`](../adv-app/src/days.rs): `RowKey` (Day / Solution), `Row`, `ListUi` (shown year, user's choice, day rows, expansion, cursor, `rebuild`, `focus`, `neighbour`), `find_part` |
-| [src/modal.rs](src/modal.rs) | `Modal` (Help, Confirm, Picker, Scaffold, Login, Sample, Years), `ModalResult` (`Stay`, `Close(effects)`, `Year(set)`), `TextArea`, `SampleForm`, `ScaffoldForm` |
+| [src/modal.rs](src/modal.rs) | `Modal` (Help, Confirm, Picker, Scaffold, Login, Sample, `Years(YearPicker)`), `ModalResult` (`Stay`, `Close(effects)`, `Year(set)`), `YearPicker` (filter, `visible`, `selected`, `set_items`, `move_by`, `key`), `TextArea`, `SampleForm`, `ScaffoldForm` |
 | [src/doc.rs](src/doc.rs) | `render_doc` (puzzle `Doc` → wrapped, styled `Line`s, a port of the CLI's `render.rs`), `line_text` |
 | [src/editor.rs](src/editor.rs) | `$VISUAL`/`$EDITOR` sample file format (`format_sample`, `parse_sample`), `editor_from_env`, `spawn_editor` |
 | [tests/render.rs](tests/render.rs) | `TestBackend` render tests with a fake `CoreView` |
@@ -101,10 +101,38 @@ puzzle list" there), held in `App::list` ([`ListUi`](src/list.rs)):
   progress is fetched.
 * **Year switching.** `days::sets` is newest first. `>` / `▸` go to the **newer** year (right =
   forward in time), `<` / `◂` to the older one. The ends don't wrap: a notice says "no newer/older
-  year", and the arrow is dimmed. The title is drawn over the top border as ` ◂ 2024 ▸  11★ `, and
-  its arrow and label areas are recorded in `Hits` (click ◂/▸ to step, click the year for the
-  picker). `y` opens the `Years` modal (year, stars, days with solutions); Enter returns
+  year", and the arrow is dimmed. The title is drawn over the top border as ` ◂ 2024 ▸  11★ ⟳ `, and
+  its arrow, label and `⟳` areas are recorded in `Hits` (click ◂/▸ to step, click the year for the
+  picker, click `⟳` to refresh). `y` opens the year picker (below); Enter returns
   `ModalResult::Year(set)`. The event label moved to the bottom border.
+* **Progress status** (`TreeSet.progress`, driven by the engine). The same rules apply to the
+  title, the day rows and the picker:
+
+  | status / stars | day row | title | picker |
+  |---|---|---|---|
+  | `Some(n)` stars | `★☆` (zero known stars stay `☆☆`) | `11★` (yellow), `0★` (dim) | same as title |
+  | `None` (unknown) | dim `??` | dim `?★` | dim `?★` |
+  | `Loading` | cached stars, else the spinner (`⠋⠙⠹…`) | the spinner replaces `⟳` | spinner before the stars |
+  | `Failed(msg)` | as above | red `!` before `⟳`; ` ! 2024: msg ` in the status line while the list is focused | red `!` |
+
+  The spinner (`app::SPINNER`, 10 braille frames) advances on `Tick` every `SPIN_INTERVAL`
+  (100 ms), only while some set is `Loading`, and marks the app dirty so it redraws.
+* **Manual refresh.** `u`, F5 or a click on `⟳` sends `Command::RefreshSet(shown year)` with a
+  "refreshing 2024…" notice. While that set is already `Loading` it only says so (and the `⟳` is
+  hidden). The engine then drives `Loading → Known/Failed`; the TUI never sets a status itself.
+* **Year picker** (`Modal::Years(YearPicker)`). It lists `days::sets` (newest first): label,
+  progress marker, stars, days with solutions. It is sized to the terminal, not to the number of
+  sets (sources other than AoC may have hundreds): at most 56 columns and as many rows as fit.
+  It has a filter line, the rows around the cursor (the renderer keeps the cursor visible and writes
+  back `offset` and `page`), a key hint when there is room, and ` 13–20 of 300 ` on the bottom
+  border. Keys: ↑/↓, PgUp/PgDn (by the shown page), Home/End, mouse wheel (3 rows), click (select,
+  click again to show). `>`/`<` move to the newer/older set instead of their global meaning. Every
+  other printable character, including `y`, `q`, `j` and `k`, is **filter text** (case-insensitive
+  substring of the label), and Backspace edits it. Esc clears a non-empty filter (the cursor stays
+  on its set), else closes. Enter shows the selected set; with no match it does nothing. When the
+  tree changes while it is open, `set_tree` refreshes its items (spinners and stars stay live)
+  and keeps the cursor on the same set. It renders down to 20×6 (filter + 3 rows) and doesn't
+  panic below that.
 * **One row per day** from `days::day_rows(tree, year, override)`. The override is each open tab's
   `TabState::shown_part()` (explicit part, else the latest run's part), so `t` in a tab moves the
   row to that part and back. Without a tab, the row shows the first unsolved part, or the last
@@ -114,6 +142,12 @@ puzzle list" there), held in `App::list` ([`ListUi`](src/list.rs)):
   `…` so the suffix stays visible), `●` if a tab is open, the part (omitted for one-part puzzles),
   then `(no solution)`, the single solution with its badge, or `N solutions ▸`/`▾`. Locked days are
   a dimmed `NN locked`.
+* **Unread puzzles.** A day that is unlocked but whose description hasn't been downloaded
+  (`downloaded == false`) gets a bold cyan `•` after the stars. Its title, if known, is shown in dim
+  italics, and the placeholder `new` is used when no title is known:
+  `02 ☆☆ • new · p1 · (no solution)`. The `•` is a glyph, so it survives `NO_COLOR`, where only the
+  colour and italics are lost. Downloaded days show their title normally. Locked days never show the
+  marker.
 * **Expansion.** Only days with several solutions for the shown part expand (→ or Enter), into
   indented rows `name · language ✓`; the selected one (tab selection, else `state.last_solution`)
   is bold. Expansion is remembered per day; days with zero or one solution never expand.
@@ -130,7 +164,8 @@ puzzle list" there), held in `App::list` ([`ListUi`](src/list.rs)):
 | `→`/`←` `l`/`h` | list | expand / collapse a day with several solutions (→ on an expanded day enters its solutions, ← on a solution goes to its day). No effect on other days |
 | Enter | list | day: open the tab, or focus it, at the row's part (locked: notice); if the tab was already open, run that part's samples (a new tab's samples are run by the engine on `Open`); a collapsed multi-solution day also expands. Solution row: open if needed, `PickSolution` (re-runs the samples) |
 | `<` / `>` | any | older / newer year (or click `◂` / `▸` in the list title) |
-| `y` | any | year picker (or click the year in the list title): ↑↓, Enter show, Esc cancel |
+| `y` | any | year picker (or click the year in the list title): type to filter, Backspace, ↑↓ PgUp/PgDn Home/End, wheel, `>`/`<`, Enter show, Esc clear filter / close |
+| `u`, F5 | any | refresh the shown year: `RefreshSet` (or click `⟳` in the list title) |
 | mouse click / wheel | list | select (click again = Enter) / move |
 | Tab / Shift-Tab | any | list → focus pane; pane → next / previous view |
 | `1` `2` `3` `4` | any | Description / Output / Log / Runs (focuses the pane) |
@@ -185,10 +220,14 @@ While a modal is open it receives every key, so `q` cancels instead of quitting.
 
 ## Testing
 `cargo test -p adv-tui` (about 3 s) and `cargo clippy -p adv-tui --all-targets` (clean).
-* **Unit tests (19).**
+* **Unit tests (24).**
   * State machine ([src/app.rs](src/app.rs)): one year only (newest with solutions, or the year
     of `TuiOptions.open`) and its `select_set`; `<`/`>` stepping (ends give a notice, the choice
-    survives tree rebuilds, works from the pane), the `y` picker (items, Enter, Esc); the row's
+    survives tree rebuilds, works from the pane), the `y` picker (items, Enter, Esc); `u`/F5/`⟳`
+    → `RefreshSet(shown year)` (not while loading); the spinner advancing on `Tick` only while
+    loading; the picker over 300 sets (`<`/`>`, PgDn/PgUp/End/Home, filtering by digits, `q` as
+    filter text, Backspace, Esc clears then closes), wheel and click in the picker, picker items
+    refreshed on a tree change; the row's
     part (part 2 after part 1 is solved, the tab's `t` overriding it back to part 1, a `Correct`
     submit moving tab and row to part 2, Enter on an open day running the row's part);
     single-solution days never expanding, locked notice; multi-solution days expanding, →/↓ into
@@ -202,10 +241,14 @@ While a modal is open it receives every key, so `q` cancels instead of quitting.
     toggle, per-view scroll and focus cycling, log follow; help and quit.
   * Other modules: textarea and scaffold validation (`modal.rs`), the editor file round trip
     (`editor.rs`), doc wrapping and styles (`doc.rs`).
-* **Render tests (9, [tests/render.rs](tests/render.rs)).** Main layout (year title, day row with
+* **Render tests (15, [tests/render.rs](tests/render.rs)).** Main layout (year title, day row with
   the tab's part override, locked, no part rows, tab and view bars, status hints, hits); the list
   (one year, `p2` after part 1 solved, `(no solution)`, `N solutions ▸`/`▾` and indented solution
-  rows, another year with an inline single solution, the year picker); long titles truncated so
+  rows, another year with an inline single solution, the year picker); `None` vs `Some(0)` stars
+  (`??`/`?★` vs `☆☆`/`0★`); the spinner while `Loading` (title and unknown days, cached stars kept,
+  frames advancing on `Tick`); the `Failed` `!` and status-line message; the unread `•` marker; the
+  picker with 300 sets at 40×12 (indicator, PgDn, End, Up, filter, no match) and at 20×6 down to 1×1;
+  long titles truncated so
   the solution stays visible; the Output tab with the scene, PASS status, answer,
   duration and `TimelineBar` (counter and label), plus scrubbing redrawing frame 1; the help overlay;
   Description (doc and "Part 2 is locked"), Log (build, stdout, stderr), Runs (rows, real row, known
@@ -233,7 +276,10 @@ While a modal is open it receives every key, so `q` cancels instead of quitting.
 * Opening a day that isn't open yet only sends `Open`. The engine's eager run picks its part (the
   first unsolved part with a selection), and the row's part is selected in the view; they can
   differ, e.g. when the row's part has no solution yet.
-* The year picker has no scrolling; with more years than terminal rows the bottom ones are cut.
+* The picker can't refresh a set itself (F5 in it is ignored), because `ModalResult` has no
+  "stay open and emit effects" variant. Show the year, then press `u`.
+* `days::sets` counts a set's stars as known as soon as any puzzle has `Some` stars, locked days
+  included, so the TUI shows whatever the engine puts there.
 * `today` isn't known to the TUI (`AppCore` has no accessor for `Provider::current`), so the
   default year in December is the newest year with solutions, not necessarily the running one.
 * Switching tabs (Ctrl-←/→) to a puzzle of another year doesn't switch the list's year.

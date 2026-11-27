@@ -5,8 +5,8 @@
 //! [`Effect`]s that the event loop executes.
 
 use crate::list::{self, ListUi, RowKey};
-use crate::modal::{Modal, ModalResult, SampleForm, ScaffoldForm, TextArea};
-use adv_app::{AppCore, Command, Event, InputKindKey, PuzzleSession, RunKey, RunRecord, TreeModel};
+use crate::modal::{Modal, ModalResult, SampleForm, ScaffoldForm, TextArea, YearPicker};
+use adv_app::{AppCore, Command, Event, InputKindKey, ProgressStatus, PuzzleSession, RunKey, RunRecord, TreeModel};
 use adv_core::provider::{Hint, PuzzleDescription, SubmitOutcome};
 use adv_core::run::RunOutcome;
 use adv_core::samples::{Sample, SampleSet, SampleSource};
@@ -102,6 +102,8 @@ pub enum Action {
     YearPicker,
     /// Show this year.
     SetYear(u32),
+    /// Re-fetch the shown year's progress and puzzles (`u`, F5, click `⟳`): `RefreshSet`.
+    RefreshYear,
     // focus / tabs / views
     FocusTree,
     FocusPane,
@@ -161,6 +163,10 @@ pub struct Hits {
     pub year_prev: Option<Rect>,
     pub year_next: Option<Rect>,
     pub year_label: Option<Rect>,
+    /// The `⟳` refresh button in the list title.
+    pub year_refresh: Option<Rect>,
+    /// Rows of the year picker: (area, index into `YearPicker::visible`).
+    pub year_rows: Vec<(Rect, usize)>,
     pub pane: Rect,
     pub tabs: Vec<(Rect, usize)>,
     pub views: Vec<(Rect, View)>,
@@ -478,7 +484,15 @@ pub struct App {
     pub sessions_dirty: HashSet<PuzzleId>,
     pub last_step: Option<Instant>,
     pub last_live_redraw: Option<Instant>,
+    /// Spinner frame (index into [`SPINNER`]), advanced by `Tick` while a set is `Loading`.
+    pub spin: usize,
+    pub last_spin: Option<Instant>,
 }
+
+/// Braille spinner frames shown while a set's progress is `Loading`.
+pub const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// Time per spinner frame.
+pub const SPIN_INTERVAL: Duration = Duration::from_millis(100);
 
 impl App {
     pub fn new(tui: TuiRegistry, parts_per_puzzle: u8) -> Self {
@@ -514,6 +528,8 @@ impl App {
             sessions_dirty: HashSet::new(),
             last_step: None,
             last_live_redraw: None,
+            spin: 0,
+            last_spin: None,
         }
     }
 
@@ -541,6 +557,16 @@ impl App {
         self.tabs.get_mut(self.active)
     }
 
+    /// The current spinner frame.
+    pub fn spinner(&self) -> &'static str {
+        SPINNER[self.spin % SPINNER.len()]
+    }
+
+    /// Progress status of a set (`Unknown` if it isn't in the tree).
+    pub fn set_progress(&self, set: u32) -> ProgressStatus {
+        self.tree.sets.iter().find(|s| s.set == set).map(|s| s.progress.clone()).unwrap_or_default()
+    }
+
     pub fn fps(&self) -> u32 {
         SPEEDS[self.speed.min(SPEEDS.len() - 1)]
     }
@@ -556,6 +582,9 @@ impl App {
     /// the `initial_open` puzzle.
     pub fn set_tree(&mut self, tree: TreeModel) {
         self.tree = tree;
+        if let Some(Modal::Years(p)) = &mut self.modal {
+            p.set_items(adv_app::days::sets(&self.tree));
+        }
         self.rebuild_list();
         if !self.tree_initialized && !self.tree.sets.is_empty() {
             self.tree_initialized = true;
@@ -786,6 +815,7 @@ pub fn action_for_key(app: &App, k: KeyEvent) -> Option<Action> {
         KeyCode::Char('<') => Some(Action::YearStep(-1)),
         KeyCode::Char('>') => Some(Action::YearStep(1)),
         KeyCode::Char('y') => Some(Action::YearPicker),
+        KeyCode::Char('u') | KeyCode::F(5) => Some(Action::RefreshYear),
         _ => None,
     };
     if global.is_some() {
@@ -930,10 +960,19 @@ fn update_inner(app: &mut App, action: Action) {
             if items.is_empty() {
                 return app.notice("nothing discovered yet");
             }
-            let cursor = items.iter().position(|e| Some(e.set) == app.list.set).unwrap_or(0);
-            app.modal = Some(Modal::Years { items, cursor });
+            app.modal = Some(Modal::Years(YearPicker::new(items, app.list.set)));
         }
         Action::SetYear(set) => app.set_year(set),
+        Action::RefreshYear => {
+            let Some(set) = app.list.set else { return app.notice("nothing to refresh") };
+            let label =
+                app.tree.sets.iter().find(|s| s.set == set).map_or_else(|| set.to_string(), |s| s.label.clone());
+            if app.set_progress(set) == ProgressStatus::Loading {
+                return app.notice(format!("{label} is already being refreshed"));
+            }
+            app.send(Command::RefreshSet(set));
+            app.notice(format!("refreshing {label}…"));
+        }
         Action::FocusTree => app.focus = Focus::Tree,
         Action::FocusPane => {
             if !app.tabs.is_empty() {
@@ -1220,6 +1259,20 @@ fn scrub_by(t: &mut TabState, d: i64) {
 }
 
 fn tick(app: &mut App, now: Instant) {
+    // Spinner while any set's progress is loading.
+    if app.tree.sets.iter().any(|s| s.progress == ProgressStatus::Loading) {
+        match app.last_spin {
+            None => app.last_spin = Some(now),
+            Some(l) if now.saturating_duration_since(l) >= SPIN_INTERVAL => {
+                app.spin = (app.spin + 1) % SPINNER.len();
+                app.last_spin = Some(now);
+                app.dirty = true;
+            }
+            Some(_) => {}
+        }
+    } else {
+        app.last_spin = None;
+    }
     let fps = app.fps();
     let Some(t) = app.tabs.get_mut(app.active) else { return };
     // Periodic redraw while a run is in flight (elapsed time).
@@ -1388,6 +1441,9 @@ fn mouse(app: &mut App, m: MouseEvent) {
     match m.kind {
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
             let d = if m.kind == MouseEventKind::ScrollUp { -3 } else { 3 };
+            if let Some(Modal::Years(p)) = &mut app.modal {
+                return p.move_by(d as i64);
+            }
             if app.modal.is_some() {
                 return;
             }
@@ -1398,8 +1454,25 @@ fn mouse(app: &mut App, m: MouseEvent) {
             }
         }
         MouseEventKind::Down(MouseButton::Left) => {
+            if let Some(Modal::Years(p)) = &mut app.modal {
+                // Click a row to select it, click the selected row again to show it.
+                if let Some(&(_, i)) = h.year_rows.iter().find(|(r, _)| hit(*r, &m)) {
+                    if i == p.cursor {
+                        if let Some(set) = p.selected().map(|e| e.set) {
+                            app.modal = None;
+                            app.set_year(set);
+                        }
+                    } else {
+                        p.cursor = i;
+                    }
+                }
+                return;
+            }
             if app.modal.is_some() {
                 return;
+            }
+            if h.year_refresh.is_some_and(|r| hit(r, &m)) {
+                return update(app, Action::RefreshYear);
             }
             if h.year_prev.is_some_and(|r| hit(r, &m)) {
                 return update(app, Action::YearStep(-1));
@@ -1615,10 +1688,10 @@ mod tests {
         assert!(app.status.as_ref().unwrap().text.contains("no newer year"));
         // `y`: the picker lists the years (newest first) with stars and days with solutions.
         update(&mut app, key(KeyCode::Char('y')));
-        let Some(Modal::Years { items, cursor }) = &app.modal else { panic!("year picker expected") };
-        assert_eq!(*cursor, 0);
+        let Some(Modal::Years(p)) = &app.modal else { panic!("year picker expected") };
+        assert_eq!(p.cursor, 0);
         assert_eq!(
-            items.iter().map(|e| (e.set, e.stars, e.with_solutions)).collect::<Vec<_>>(),
+            p.items.iter().map(|e| (e.set, e.stars, e.with_solutions)).collect::<Vec<_>>(),
             vec![(2025, Some(1), 2), (2024, Some(1), 0)]
         );
         update(&mut app, key(KeyCode::Down));
@@ -1630,6 +1703,169 @@ mod tests {
         update(&mut app, key(KeyCode::Up));
         update(&mut app, key(KeyCode::Esc));
         assert_eq!((app.modal.is_none(), app.list.set), (true, Some(2024)));
+    }
+
+    /// A tree of `n` sets labelled by year, newest first (2026, 2025, ...), with one day each.
+    pub(crate) fn many_sets(n: u32) -> TreeModel {
+        let mut tree = sample_tree();
+        let template = tree.sets[1].clone();
+        tree.sets = (0..n)
+            .map(|i| {
+                let set = 2026 - i;
+                let mut s = template.clone();
+                s.set = set;
+                s.label = set.to_string();
+                for p in &mut s.puzzles {
+                    p.id = PuzzleId::aoc(set, p.id.puzzle);
+                }
+                s
+            })
+            .collect();
+        tree
+    }
+
+    fn picker(app: &App) -> &YearPicker {
+        match &app.modal {
+            Some(Modal::Years(p)) => p,
+            _ => panic!("year picker expected"),
+        }
+    }
+
+    #[test]
+    fn refresh_key_sends_refresh_set_for_the_shown_year() {
+        let mut app = app();
+        app.take_effects();
+        update(&mut app, key(KeyCode::Char('u')));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RefreshSet(2025)]));
+        assert!(app.status.as_ref().unwrap().text.contains("refreshing 2025"));
+        // F5 too, and from the pane; it follows the shown year.
+        update(&mut app, key(KeyCode::Char('<')));
+        app.take_effects();
+        app.focus = Focus::Pane;
+        update(&mut app, key(KeyCode::F(5)));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RefreshSet(2024)]));
+        // Not while that set is already loading.
+        app.tree.sets[1].progress = ProgressStatus::Loading;
+        update(&mut app, key(KeyCode::Char('u')));
+        assert!(sends(&mut app).is_empty());
+        assert!(app.status.as_ref().unwrap().text.contains("already"));
+        // Clicking the ⟳ in the title.
+        app.tree.sets[1].progress = ProgressStatus::Known;
+        app.hits.year_refresh = Some(Rect { x: 14, y: 0, width: 1, height: 1 });
+        update(
+            &mut app,
+            Action::Mouse(MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 14,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            }),
+        );
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RefreshSet(2024)]));
+    }
+
+    #[test]
+    fn spinner_advances_on_tick_only_while_loading() {
+        let mut app = app();
+        let t0 = Instant::now();
+        update(&mut app, Action::Tick(t0));
+        update(&mut app, Action::Tick(t0 + SPIN_INTERVAL * 2));
+        assert_eq!(app.spin, 0, "nothing is loading");
+        app.tree.sets[0].progress = ProgressStatus::Loading;
+        update(&mut app, Action::Tick(t0));
+        app.dirty = false;
+        update(&mut app, Action::Tick(t0 + SPIN_INTERVAL / 2));
+        assert_eq!((app.spin, app.dirty), (0, false));
+        update(&mut app, Action::Tick(t0 + SPIN_INTERVAL));
+        assert_eq!((app.spin, app.dirty, app.spinner()), (1, true, SPINNER[1]));
+        update(&mut app, Action::Tick(t0 + SPIN_INTERVAL * 2));
+        assert_eq!(app.spin, 2);
+    }
+
+    #[test]
+    fn year_picker_scrolls_pages_and_filters() {
+        let mut app = App::new(TuiRegistry::builtin(), 2);
+        app.set_tree(many_sets(300));
+        app.set_year(2026);
+        update(&mut app, key(KeyCode::Char('y')));
+        assert_eq!((picker(&app).items.len(), picker(&app).cursor), (300, 0));
+        // Global keys are filter text or moves inside the picker.
+        update(&mut app, key(KeyCode::Char('<')));
+        assert_eq!(picker(&app).cursor, 1, "< moves to the older set");
+        update(&mut app, key(KeyCode::Char('>')));
+        assert_eq!(picker(&app).cursor, 0);
+        if let Some(Modal::Years(p)) = &mut app.modal {
+            p.page = 8;
+        }
+        update(&mut app, key(KeyCode::PageDown));
+        assert_eq!(picker(&app).cursor, 8);
+        update(&mut app, key(KeyCode::End));
+        assert_eq!(picker(&app).cursor, 299);
+        update(&mut app, key(KeyCode::PageUp));
+        assert_eq!(picker(&app).cursor, 291);
+        update(&mut app, key(KeyCode::Home));
+        assert_eq!(picker(&app).cursor, 0);
+        // Type to filter: "19" keeps labels containing it; `y`/`q` are filter text too.
+        update(&mut app, key(KeyCode::Char('1')));
+        update(&mut app, key(KeyCode::Char('9')));
+        let vis: Vec<String> = picker(&app).visible().iter().map(|&i| picker(&app).items[i].label.clone()).collect();
+        assert!(!vis.is_empty() && vis.len() < 300 && vis.iter().all(|l| l.contains("19")), "{vis:?}");
+        assert_eq!(picker(&app).selected().unwrap().label, "2019");
+        update(&mut app, key(KeyCode::Char('9')));
+        assert_eq!(picker(&app).selected().unwrap().label, "1999", "199 → 1999 first (newest)");
+        update(&mut app, key(KeyCode::Char('q')));
+        assert!(app.modal.is_some() && !app.quit && picker(&app).visible().is_empty());
+        update(&mut app, key(KeyCode::Enter));
+        assert!(app.modal.is_some(), "Enter with no match stays");
+        update(&mut app, key(KeyCode::Backspace));
+        update(&mut app, key(KeyCode::Down));
+        assert_eq!(picker(&app).selected().unwrap().label, "1998");
+        // Esc clears the filter first (the cursor stays on the set), then closes.
+        update(&mut app, key(KeyCode::Esc));
+        assert_eq!((picker(&app).filter.as_str(), picker(&app).selected().unwrap().set), ("", 1998));
+        update(&mut app, key(KeyCode::Enter));
+        assert_eq!((app.modal.is_none(), app.list.set), (true, Some(1998)));
+        update(&mut app, key(KeyCode::Char('y')));
+        update(&mut app, key(KeyCode::Esc));
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn year_picker_mouse_wheel_and_click() {
+        let mut app = App::new(TuiRegistry::builtin(), 2);
+        app.set_tree(many_sets(50));
+        app.set_year(2026);
+        update(&mut app, Action::YearPicker);
+        let wheel = |kind| Action::Mouse(MouseEvent { kind, column: 0, row: 0, modifiers: KeyModifiers::NONE });
+        update(&mut app, wheel(MouseEventKind::ScrollDown));
+        update(&mut app, wheel(MouseEventKind::ScrollDown));
+        assert_eq!(picker(&app).cursor, 6);
+        update(&mut app, wheel(MouseEventKind::ScrollUp));
+        assert_eq!(picker(&app).cursor, 3);
+        // Click a row: select; click it again: show that year.
+        app.hits.year_rows = vec![(Rect { x: 5, y: 5, width: 20, height: 1 }, 4)];
+        let click = Action::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 6,
+            row: 5,
+            modifiers: KeyModifiers::NONE,
+        });
+        update(&mut app, click.clone());
+        assert_eq!(picker(&app).cursor, 4);
+        update(&mut app, click);
+        assert_eq!((app.modal.is_none(), app.list.set), (true, Some(2022)));
+    }
+
+    #[test]
+    fn year_picker_follows_tree_changes() {
+        let mut app = app();
+        update(&mut app, Action::YearPicker);
+        update(&mut app, key(KeyCode::Down));
+        let mut tree = sample_tree();
+        tree.sets[1].progress = ProgressStatus::Loading;
+        app.set_tree(tree);
+        let p = picker(&app);
+        assert_eq!((p.selected().unwrap().set, &p.items[1].progress), (2024, &ProgressStatus::Loading));
     }
 
     #[test]
