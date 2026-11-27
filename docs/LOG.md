@@ -950,3 +950,66 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 
 ## 2026-11-27 · main
 - Merged `wp/3b` (adv-gui): 18 unit + 3 headless smoke tests pass, clippy clean, egui_dock 0.22 compatible as pinned. Regenerated Cargo.lock. No window was opened; the manual GUI checks listed in the WP report are pending the user's OK.
+
+# WP 3a (tui): action log
+
+## 2026-11-27 · wp/3a
+**Created or changed (owned paths only):**
+- `crates/adv-tui/Cargo.toml`:
+  - added the crate-local workspace deps `adv-auth` (login instructions), `adv-protocol` (`LogLevel`) and `chrono`;
+  - added the `[[bin]] adv-tui-fake-solution` test helper;
+  - added the dev-deps `tempfile`, `async-trait` and `serde_json`.
+- `crates/adv-tui/src/{lib,app,ui,tree,modal,doc,editor}.rs`: the full TUI (see GUIDE.md).
+- `crates/adv-tui/tests/{render.rs,core.rs,bin/fake.rs}`, `crates/adv-tui/GUIDE.md` and this log.
+
+**Decisions:**
+- **Pure core.** `update(&mut App, Action)` queues `Effect`s (`Send`, `SelectSet`, `EditExternal`), and `action_for_key` maps keys according to the modal, focus and view.
+  - Engine data reaches the UI as `TabSnapshot`s. `App::sync` refreshes only the sessions that events named.
+  - Scenes and logs are borrowed at draw time through the `CoreView` trait, which is implemented for `AppCore` and faked in the render tests.
+- **`draw` takes `&mut App`** (the brief said `&App`), because the renderers clamp scroll and maintain the `TuiCtx`s, view ids and mouse hit areas.
+- **Focus keys.** Tab focuses the pane when pressed in the tree, and cycles sub-views when pressed in the pane (the brief's "1–4 or Tab"). Esc goes back to the tree. Ctrl-←/→ switch tabs.
+- **Run selector.** An explicit part or input overrides the automatic choice:
+  - the automatic part is that of the newest run;
+  - the automatic input is the real input if its run is the newest, else a running sample, else a failing one.
+
+  `r` resets the input to automatic, and `R` selects the real input.
+- **Timeline.**
+  - `scrub = None` means follow live, any scrub pins a frame, and `End` follows again.
+  - The scrubber resets when a run is new or restarted.
+  - Playback defaults to 10 fps and ranges from 1 to 60 fps.
+- **Sample editing.**
+  - With `$VISUAL`/`$EDITOR` set, the TUI is suspended and the editor opens a temp file: an `expected:` line, a `---` line, then the input.
+  - Without them, an in-app text area modal opens.
+- **Tab bookkeeping.** Tabs opened or closed locally are kept or hidden (pending sets) until `open_sessions()` catches up, so tabs don't flicker.
+- **Doc rendering** is reimplemented in `doc.rs`, a port of the CLI renderer to ratatui styles.
+
+**Commands:**
+- `cargo build -p adv-tui`: ok, with one unused-import warning, which was fixed.
+- `cargo test -p adv-tui --lib`: the first run passed 15 of 16.
+  - `tree_navigation_expand_collapse_and_open` failed because `End` already landed on the 2024 set, so `SelectSet` was emitted earlier than the test expected.
+  - The test was corrected; 16 of 16 now pass.
+- `cargo test -p adv-tui --test render`: the first run failed because the Runs table columns were too wide for a 78-column pane, which clipped "not fetched" and the time. The columns were narrowed; 6 of 6 now pass.
+- `cargo test -p adv-tui --test core`: 1 of 1 passes, in about 2.6 s.
+- `cargo clippy -p adv-tui --all-targets`: 2 warnings, a large enum variant on `Action` (allowed) and a collapsible `if` (fixed). Now clean.
+- `cargo fmt -p adv-tui` and `cargo build -p adv`: ok.
+- On the user's instruction, relayed mid-task, the TUI was **not** launched interactively. Only TestBackend tests and state-machine tests were used.
+
+**Deviations:**
+- `draw` takes `&mut App`.
+- No wave-0 contract signature changed (`run` and `TuiOptions` are as before).
+- Public items added:
+  - the modules `app`, `ui`, `tree`, `modal`, `doc` and `editor`;
+  - the functions `new_app`, `apply_effects` and `run_with_core`.
+
+**Requests for integration:** none. `Cargo.lock` changed locally because of the new crate deps. It is not committed, since it is regenerated at merge.
+
+**Not verified manually (would like to):**
+- real terminal rendering and colors in Windows Terminal and Unix terminals;
+- mouse capture and the wheel;
+- delivery of Ctrl-←/→;
+- `$EDITOR` suspend and resume;
+- the terminal restore by the panic hook;
+- pasting the token into the login modal.
+
+## 2026-11-27 · main
+- Merged `wp/3a` (adv-tui): 23 tests pass (TestBackend + real AppCore integration), clippy clean, Cargo.lock regenerated. The terminal-facing paths (raw mode, mouse, $EDITOR suspend, panic restore) were not run interactively (user instruction). **Wave 3 complete** → tagged `wave-3`; all WPs merged.

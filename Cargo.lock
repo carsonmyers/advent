@@ -283,13 +283,19 @@ name = "adv-tui"
 version = "0.1.0"
 dependencies = [
  "adv-app",
+ "adv-auth",
  "adv-core",
+ "adv-protocol",
  "adv-viz",
  "adv-viz-custom",
  "adv-viz-tui",
  "anyhow",
+ "async-trait",
+ "chrono",
  "crossterm",
  "ratatui",
+ "serde_json",
+ "tempfile",
  "tokio",
 ]
 
