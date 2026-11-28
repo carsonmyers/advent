@@ -1,0 +1,5 @@
+# MISE_ENV=fsharp: toolchain for the F# SDK (see sdk/fsharp/lang.toml).
+# F# is a guest of the C# SDK: the .NET 10 SDK (10.0.403) ships the F# 10 compiler and FSharp.Core,
+# and is pinned to the same version as mise.csharp.toml.
+[tools]
+dotnet = "10.0.403"

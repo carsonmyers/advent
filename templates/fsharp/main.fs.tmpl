@@ -1,0 +1,28 @@
+// {{name}}: {{event}} {{year}} day {{day}}.
+//
+// Run by the companion, or by hand: dotnet run -- --part 1 < input.txt
+// (solution.fsproj wires in the adv SDK and your own lib/fsharp.)
+
+open Adv
+// open User  // your own helpers in lib/fsharp (Helpers.sum, ...)
+
+// The companion sniffed this input as: `{{parse_hint}}`. What the SDK offers so far (the full
+// kit of sdk/spec/KIT.md comes later; `input` is an Adv.Input):
+//   lines        let ls = lines input                  // string[]: no terminators, trailing blanks dropped
+//   raw text     let s = text input                    // exactly stdin (UTF-8, BOM removed)
+//
+// Visualize (sent at verbosity >= 1, free otherwise): ctx.Logf "x=%d" x, ctx.Debugf ...,
+// ctx.Value("name", v), ctx.Progress(done, total). printfn also shows up as a log.
+//
+// A part returns any value (int, int64, bigint, string, Some v, Ok v). failwith / exceptions,
+// Error e and None are reported as errors; notImplemented () marks a part as not written yet.
+
+let part1 (input: Input) (ctx: Ctx) =
+    let ls = lines input
+    ctx.Logf "%d lines" ls.Length
+    ls.Length
+
+let part2 (input: Input) (ctx: Ctx) : int =
+    notImplemented ()
+
+run part1 part2

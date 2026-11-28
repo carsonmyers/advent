@@ -1,0 +1,11 @@
+<Project>
+  <!--
+    Build output of the F# SDK goes to the repo's gitignored .adv/fsharp/artifacts instead of
+    sdk/fsharp/bin and obj. ArtifactsPath must be set here, before Microsoft.NET.Sdk is imported,
+    which is why it is not in Adv.FSharp.fsproj itself. (The referenced C# SDK builds into
+    .adv/csharp/artifacts through its own Directory.Build.props.)
+  -->
+  <PropertyGroup>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/fsharp/artifacts</ArtifactsPath>
+  </PropertyGroup>
+</Project>
