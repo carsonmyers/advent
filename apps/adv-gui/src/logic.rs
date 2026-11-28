@@ -53,6 +53,8 @@ pub struct RunSummary {
     pub verdict: Option<Verdict>,
     /// `RunRecord::started_at` in milliseconds since the epoch.
     pub started_at: i64,
+    /// The sample's input was edited after this run (`RunRecord::stale`).
+    pub stale: bool,
 }
 
 impl RunSummary {
@@ -385,6 +387,7 @@ mod tests {
             }),
             verdict,
             started_at: t,
+            stale: false,
         }
     }
 

@@ -15,6 +15,7 @@ pub mod list;
 pub mod logic;
 pub mod modals;
 pub mod os;
+pub mod sample_rows;
 pub mod tab;
 pub mod toasts;
 

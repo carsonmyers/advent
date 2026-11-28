@@ -76,10 +76,25 @@ in the library so the headless smoke test can drive it.
     session's `last_error` and the accepted answer.
   - **Description:** a resizable left panel. The `Doc` is rendered with `LayoutJob`s: headings, em (yellow/amber),
     code and code-em on the code background, code blocks in a frame, and links via `hyperlink_to`.
-  - **Samples:** a collapsible list showing each sample's expected answer and the latest run badge and
-    answer for the selected solution, with ▶ to run one sample. Clicking a sample opens the editor (a multiline input
-    plus the expected answer) with Save → `SetSample`, Remove → `RemoveSample` and Cancel. **Add** opens a
-    blank editor (`index: None`). **▶ Run samples** runs all samples.
+  - **Samples** ([src/sample_rows.rs](src/sample_rows.rs)): a collapsible list of the current part's samples,
+    edited inline. Each row is `#n │ input │ expected │ ✎ │ ▶ │ badge + answer │ 🗑`:
+    - The input is a single-line field; a multiline input shows its first line + `(+N lines)` read-only and
+      clicking it opens ✎. The expected field edits this part's answer (the other parts' answers are kept).
+    - **Tab / Shift+Tab** move only between the text fields (input → expected → next row's input): Tab is
+      consumed before egui's focus navigation and the row buttons use `Sense::CLICK` (not focusable).
+      **Enter** commits and moves on the same way; Enter in the last row's expected lands on the **ghost row**
+      (an empty row at the bottom), and Enter in the ghost row's answer adds the sample and returns to its input
+      (`input Tab answer Enter …`). Escape reverts a field (discards the ghost row).
+    - Changes are sent as `SetSample` on Enter or focus loss, never per keystroke; the ghost row is added
+      (`index: None`, current part only) when focus leaves it. Buffers follow the stored sample when it changes.
+      Nothing runs on edit.
+    - 🗑 → `RemoveSample` from the current part, no confirmation. A stale run (input edited after it) is dimmed
+      with "edited – not re-run" (also in the status line).
+    - **✎** expands an editor under the row: multiline input, one checkbox + answer per part (the description's
+      parts, at least 2), Save / Remove from part N / Cancel. **+ Add** opens it for a new sample with the
+      current part checked. Part checkboxes exist only in this editor.
+    - Header: **▶ Run samples**, **+ Add**, **Reset to fetched samples** (`ResetSamples`). The list scrolls
+      beyond 60 % of the available height.
   - **Output:**
     - A run selector ("latest (auto)" or any run record of the part), **Run real input**,
       **Submit…** and Cancel.
@@ -112,7 +127,8 @@ in the library so the headless smoke test can drive it.
 | [src/config_window.rs](src/config_window.rs) | `ConfigWindow` (`new`, `refresh`, `ui` → `ConfigOutput { reload, forget, closed }`, `forgotten`), `add_solution_dir`, `file_buttons` |
 | [src/os.rs](src/os.rs) | `Platform`, `Launch`, pure `open_with_commands`/`reveal_commands`/`terminal_commands`/`open_with_label`, `run_first`, `open_default`/`open_with`/`reveal`/`open_terminal` |
 | [src/list.rs](src/list.rs) | pure `year_entries(tree, now)`/`neighbours` → `YearEntry` (`short`/`long`, `loading`, `failed`, `refresh_hint`), `total_stars_text`, `relative_time`; `year_picker_ui` → `Vec<Action>` (`SelectSet`, `Send(RefreshSet)`); pure `list_view` → `RowView` (`stars: StarsView::{Glyphs, Unknown, Loading}`, `unread`) + `RowBody::{None, Single, Many}`, `stars_view`, `stars_text`; `list_ui` |
-| [src/tab.rs](src/tab.rs) | `TabState` ([:43](src/tab.rs:43), `list_part`), `SampleEditor`, `tab_ui` ([:154](src/tab.rs:154)), `samples_ui`, `output_ui` ([:404](src/tab.rs:404)), `log_ui`, `tab_title` |
+| [src/tab.rs](src/tab.rs) | `TabState` (`list_part`), `tab_ui`, `samples_ui` (maps row/editor events to commands), `output_ui`, `log_ui`, `tab_title` |
+| [src/sample_rows.rs](src/sample_rows.rs) | pure `FieldBuf`/`RowBuf`/`RowsState::sync`, `row_commit`, `ghost_sample`, `tab_order`/`step`/`enter_target`, `single_line`/`preview`, `SampleEditor` (`new`, `from_sample`, `sample`, `modified`, `follow`), `editor_parts`; `rows_ui` → `Vec<RowEvent>`, `editor_ui` → `EditorEvent` |
 | [src/doc.rs](src/doc.rs) | `segments` (pure grouping of inlines), `doc_ui` ([:99](src/doc.rs:99)), `em_color` |
 | [src/modals.rs](src/modals.rs) | `SubmitDialog`, `ScaffoldDialog` (IDE-style: template, name, location + **Browse…** (`rfd`), folder name that follows the name until edited, year/day/parts; starts from `AppCore::new_solution_defaults`; `request()` validation sends `dest = location/folder`), `LoginDialog`, `DialogResult` |
 | [src/toasts.rs](src/toasts.rs) | `Toasts` (`push`, `prune` → time until the next expiry, `ui`) |
@@ -170,7 +186,7 @@ in the library so the headless smoke test can drive it.
 
 ## Testing
 `cargo test -p adv-gui` (about 1 s after the build) and `cargo clippy -p adv-gui --all-targets` (clean).
-- **Unit tests (31):**
+- **Unit tests (45):**
   - badges and durations
   - submit enablement for every verdict, running, no answer and solved
   - submit outcome texts
@@ -187,7 +203,11 @@ in the library so the headless smoke test can drive it.
   - doc segment grouping, plus a headless doc render
   - scaffold dialog defaults and validation, the submit and login commands
   - toast expiry, cap and dismiss
-  - the sample editor
+  - the samples list (`sample_rows.rs`): buffers following the stored sample, row commits keeping other parts,
+    ghost samples, Tab order skipping multiline inputs, editor parts / save / follow; headless `run_ui` with key
+    events: Tab and Shift+Tab move between fields only, a non-focusable button takes no Tab stop, Enter commits and
+    moves on (last row → ghost row), Tab commits the field it leaves, Escape reverts, ghost-row quick entry, stale
+    runs show "edited – not re-run"
   - the setup form adding a folder to the user level
   - `os.rs` command builders for Windows, macOS and Unix (quoting, raw args, fallbacks, `$TERMINAL`, file URIs)
 - **`tests/smoke.rs` (5):** a real `AppCore::start_with_services` over a temp project, with a fake provider,
@@ -216,7 +236,8 @@ in the library so the headless smoke test can drive it.
 - The dock layout is not persisted. Tabs come back from the engine's `open_tabs` in one leaf.
 - The auth status at startup only says whether a token is stored; the token is not validated until the engine uses it.
 - The login service id is hardcoded to `aoc` (the only provider).
-- The sample editor is not refreshed if the samples change underneath it while it is open (Cancel and reopen).
+- An open ✎ editor with unsaved changes keeps them if its sample changes underneath (an unchanged one reloads).
+- Row buffers are keyed by merged index: a field that has focus while a removal shifts the rows keeps its text.
 - The list highlights the selected solution only for open puzzles. Picking a solution for a puzzle that isn't open opens it.
 - Long titles are clipped by the panel width (resize it); rows don't wrap.
 - `default_set` is called without `today`, so a new year in December is not preferred over the persisted one.

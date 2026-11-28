@@ -6,43 +6,14 @@
 
 use crate::logic::{self, FramePick, LineKind, Playback, RunSummary, SubmitState, Tone};
 use crate::modals::SubmitDialog;
+use crate::sample_rows::{self, EditorEvent, RowEvent, RowRun, RowView, RowsState, SampleEditor};
 use crate::{Action, badge_ui, tone_color};
 use adv_app::{AppCore, Command, InputKindKey, PuzzleSession, RunKey, TreeModel, TreePuzzle};
-use adv_core::samples::{PartSample, Sample, SampleSource};
+use adv_core::samples::{PartSample, Sample};
 use adv_core::{PuzzleId, SolutionId};
 use adv_viz_egui::{EguiCtx, EguiRegistry, timeline_ui};
 use egui::{RichText, Ui};
 use std::collections::BTreeMap;
-
-/// The sample being edited (for the tab's current part).
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SampleEditor {
-    /// Merged-list index; `None` = a new sample (Save adds it).
-    pub index: Option<usize>,
-    pub input: String,
-    /// This part's expected answer.
-    pub expected: String,
-    /// The sample's whole part → answer map (other parts are kept as they are).
-    pub parts: BTreeMap<u8, String>,
-}
-
-impl SampleEditor {
-    pub fn from_sample(index: usize, s: &Sample, part: u8) -> Self {
-        Self {
-            index: Some(index),
-            input: s.input.clone(),
-            expected: s.expected.get(&part).cloned().unwrap_or_default(),
-            parts: s.expected.clone(),
-        }
-    }
-
-    /// The sample to store with `SetSample`: this part's answer (`""` = unknown) plus the others.
-    pub fn sample(&self, part: u8) -> Sample {
-        let mut expected = self.parts.clone();
-        expected.insert(part, self.expected.trim().to_string());
-        Sample { input: self.input.clone(), expected, source: SampleSource::User, replaces: None }
-    }
-}
 
 /// Per-tab UI state.
 pub struct TabState {
@@ -61,7 +32,10 @@ pub struct TabState {
     pub playback: Playback,
     /// One `EguiCtx` per view id (salt `"<session>/<view>"`).
     pub ctxs: BTreeMap<String, EguiCtx>,
+    /// The open ✎ editor (one at a time).
     pub editor: Option<SampleEditor>,
+    /// Inline edit buffers of the sample rows.
+    pub rows: RowsState,
 }
 
 impl TabState {
@@ -78,6 +52,7 @@ impl TabState {
             playback: Playback::default(),
             ctxs: BTreeMap::new(),
             editor: None,
+            rows: RowsState::default(),
         }
     }
 
@@ -92,6 +67,7 @@ impl TabState {
             self.run_sel = None;
             self.run_auto = true;
             self.editor = None;
+            self.rows = RowsState::default();
         }
     }
 }
@@ -109,6 +85,8 @@ struct Snap {
     last_error: Option<String>,
     accepted: Option<String>,
     has_description: bool,
+    /// Parts in the description (the ✎ editor offers at least 2).
+    described_parts: usize,
 }
 
 fn summarize(s: &PuzzleSession, part: u8) -> Snap {
@@ -120,6 +98,7 @@ fn summarize(s: &PuzzleSession, part: u8) -> Snap {
             outcome: r.outcome.clone(),
             verdict: r.verdict.clone(),
             started_at: r.started_at.timestamp_millis(),
+            stale: r.stale,
         })
         .collect();
     Snap {
@@ -141,6 +120,7 @@ fn summarize(s: &PuzzleSession, part: u8) -> Snap {
             .and_then(|d| d.parts.iter().find(|p| p.part == part))
             .and_then(|p| p.answer.clone()),
         has_description: s.description.is_some(),
+        described_parts: s.description.as_ref().map_or(0, |d| d.parts.len()),
     }
 }
 
@@ -307,6 +287,14 @@ pub fn tab_ui(ui: &mut Ui, tab: &mut TabState, cx: &mut TabCtx<'_>) {
 
 fn samples_ui(ui: &mut Ui, tab: &mut TabState, snap: &Snap, sol: Option<&SolutionId>, cx: &mut TabCtx<'_>) {
     let part = tab.id.part(tab.part);
+    let editor_parts = |s: Option<&Sample>| sample_rows::editor_parts(snap.described_parts, tab.part, s);
+    // An open editor follows its sample (closes when it is gone).
+    if let Some(ed) = &mut tab.editor {
+        let current = ed.index.and_then(|i| snap.samples.iter().find(|(s, _)| s.index == i)).map(|(_, full)| full);
+        if !ed.follow(current, &editor_parts(current)) {
+            tab.editor = None;
+        }
+    }
     egui::CollapsingHeader::new(format!("Samples ({})", snap.samples.len()))
         .id_salt(("samples", tab.id.set, tab.id.puzzle))
         .default_open(true)
@@ -320,94 +308,116 @@ fn samples_ui(ui: &mut Ui, tab: &mut TabState, snap: &Snap, sol: Option<&Solutio
                     }));
                     tab.run_auto = true;
                 }
-                if ui.button("Add").clicked() {
-                    tab.editor = Some(SampleEditor::default());
+                if ui.button("+ Add").on_hover_text("new sample: multiline input and its parts").clicked() {
+                    tab.editor = Some(SampleEditor::new(tab.part, &editor_parts(None)));
+                }
+                if ui
+                    .button("Reset to fetched samples")
+                    .on_hover_text(
+                        "bring back fetched samples you removed and drop your edits of them; samples you added are kept",
+                    )
+                    .clicked()
+                {
+                    cx.actions.push(Action::Send(Command::ResetSamples(part.puzzle.clone())));
                 }
             });
-            egui::ScrollArea::vertical().id_salt(("samples-list", tab.id.set, tab.id.puzzle)).max_height(110.0).show(
-                ui,
-                |ui| {
-                    if snap.samples.is_empty() {
-                        ui.weak("No samples. Add one, or fetch the description.");
+            let rows: Vec<RowView> = snap
+                .samples
+                .iter()
+                .map(|(s, full)| RowView {
+                    index: s.index,
+                    sample: full.clone(),
+                    run: sol
+                        .and_then(|sol| {
+                            snap.runs.iter().find(|r| &r.key.solution == sol && r.key.input == InputKindKey::Sample(s.index))
+                        })
+                        .map(|r| RowRun {
+                            badge: logic::run_badge(r),
+                            answer: r.answer().map(str::to_string),
+                            stale: r.stale,
+                        }),
+                })
+                .collect();
+            let mut editor_events = Vec::new();
+            // Most of the space, but the output area below keeps some.
+            let max_h = (ui.available_height() * 0.6).max(120.0);
+            let events = egui::ScrollArea::vertical()
+                .id_salt(("samples-list", tab.id.set, tab.id.puzzle))
+                .max_height(max_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    if rows.is_empty() {
+                        ui.weak("No samples yet: type one in the row below, use + Add, or fetch the description.");
                     }
-                    for (n, (s, full)) in snap.samples.iter().enumerate() {
-                        let i = s.index;
-                        ui.horizontal(|ui| {
-                            let editing = tab.editor.as_ref().is_some_and(|e| e.index == Some(i));
-                            let first = s.input.lines().next().unwrap_or("").chars().take(24).collect::<String>();
-                            let label = format!(
-                                "#{}  expected {}  ({first}…){}",
-                                n + 1,
-                                s.expected.as_deref().unwrap_or("?"),
-                                if s.source == SampleSource::Extracted { "" } else { "  [user]" }
-                            );
-                            if ui.selectable_label(editing, label).clicked() {
-                                tab.editor =
-                                    if editing { None } else { Some(SampleEditor::from_sample(i, full, tab.part)) };
+                    let editor = &mut tab.editor;
+                    let mut below = |ui: &mut Ui, i: usize| {
+                        if let Some(ed) = editor.as_mut().filter(|e| e.index == Some(i)) {
+                            let n = rows.iter().position(|r| r.index == i).map_or(0, |n| n + 1);
+                            if let Some(ev) = sample_rows::editor_ui(ui, ed, &format!("Edit sample #{n}"), part.part) {
+                                editor_events.push(ev);
                             }
-                            let rec = sol.and_then(|sol| {
-                                snap.runs
-                                    .iter()
-                                    .find(|r| &r.key.solution == sol && r.key.input == InputKindKey::Sample(i))
-                            });
-                            if let Some(r) = rec {
-                                badge_ui(ui, &logic::run_badge(r));
-                                if let Some(a) = r.answer() {
-                                    ui.monospace(a);
-                                }
-                            }
-                            if ui.small_button("▶").on_hover_text("run this sample").clicked() {
-                                cx.actions.push(Action::Send(Command::RunSample {
-                                    part: part.clone(),
-                                    solution: None,
-                                    sample: Some(i),
-                                }));
-                                tab.run_auto = false;
-                                tab.run_sel =
-                                    sol.map(|s| RunKey { solution: s.clone(), input: InputKindKey::Sample(i) });
-                            }
-                        });
+                        }
+                    };
+                    let salt = egui::Id::unique(("sample-rows", tab.id.set, tab.id.puzzle, tab.part));
+                    let events = sample_rows::rows_ui(ui, &mut tab.rows, salt, part.part, &rows, &mut below);
+                    if let Some(ed) = tab.editor.as_mut().filter(|e| e.index.is_none())
+                        && let Some(ev) = sample_rows::editor_ui(ui, ed, "New sample", part.part)
+                    {
+                        editor_events.push(ev);
                     }
-                },
-            );
-            let mut close = false;
-            if let Some(ed) = &mut tab.editor {
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(match ed.index.and_then(|i| snap.samples.iter().position(|(s, _)| s.index == i)) {
-                        Some(n) => format!("Edit sample #{}", n + 1),
-                        None => "New sample".into(),
-                    });
-                    ui.add(
-                        egui::TextEdit::multiline(&mut ed.input)
-                            .font(egui::TextStyle::Monospace)
-                            .desired_rows(4)
-                            .desired_width(f32::INFINITY)
-                            .hint_text("sample input"),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.label("Expected");
-                        ui.add(egui::TextEdit::singleline(&mut ed.expected).desired_width(160.0).hint_text("answer"));
-                        if ui.button("Save").clicked() {
-                            cx.actions.push(Action::Send(Command::SetSample {
-                                puzzle: part.puzzle.clone(),
-                                index: ed.index,
-                                sample: ed.sample(part.part),
-                            }));
-                            close = true;
+                    events
+                })
+                .inner;
+            for ev in events {
+                match ev {
+                    RowEvent::Commit { index, sample } => cx.actions.push(Action::Send(Command::SetSample {
+                        puzzle: part.puzzle.clone(),
+                        index: Some(index),
+                        sample,
+                    })),
+                    RowEvent::Add(sample) => cx.actions.push(Action::Send(Command::SetSample {
+                        puzzle: part.puzzle.clone(),
+                        index: None,
+                        sample,
+                    })),
+                    RowEvent::Run(i) => {
+                        cx.actions.push(Action::Send(Command::RunSample {
+                            part: part.clone(),
+                            solution: None,
+                            sample: Some(i),
+                        }));
+                        tab.run_auto = false;
+                        tab.run_sel = sol.map(|s| RunKey { solution: s.clone(), input: InputKindKey::Sample(i) });
+                    }
+                    RowEvent::Edit(i) => {
+                        let open = tab.editor.as_ref().is_some_and(|e| e.index == Some(i));
+                        tab.editor = if open {
+                            None
+                        } else {
+                            snap.samples
+                                .iter()
+                                .find(|(s, _)| s.index == i)
+                                .map(|(_, full)| SampleEditor::from_sample(i, full, &editor_parts(Some(full))))
+                        };
+                    }
+                    RowEvent::Remove(i) => {
+                        cx.actions.push(Action::Send(Command::RemoveSample { part: part.clone(), index: i }));
+                        if tab.editor.as_ref().is_some_and(|e| e.index == Some(i)) {
+                            tab.editor = None;
                         }
-                        if let Some(i) = ed.index
-                            && ui.button("Remove").clicked()
-                        {
-                            cx.actions.push(Action::Send(Command::RemoveSample { part: part.clone(), index: i }));
-                            close = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            close = true;
-                        }
-                    });
-                });
+                    }
+                }
             }
-            if close {
+            for ev in editor_events {
+                match ev {
+                    EditorEvent::Save { index, sample } => {
+                        cx.actions.push(Action::Send(Command::SetSample { puzzle: part.puzzle.clone(), index, sample }));
+                    }
+                    EditorEvent::Remove(i) => {
+                        cx.actions.push(Action::Send(Command::RemoveSample { part: part.clone(), index: i }));
+                    }
+                    EditorEvent::Cancel => {}
+                }
                 tab.editor = None;
             }
         });
@@ -499,6 +509,9 @@ fn output_ui(
             }
             if let Some(adv_core::verdict::Verdict::Fail { expected }) = &r.verdict {
                 ui.weak(format!("(expected {expected})"));
+            }
+            if r.stale {
+                ui.weak("edited – not re-run");
             }
         }
     });
@@ -635,22 +648,6 @@ fn log_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn editor_sample() {
-        let s = Sample::new("1\n2\n", SampleSource::Extracted).with(1, "3").with(2, "9");
-        let mut e = SampleEditor::from_sample(2, &s, 1);
-        assert_eq!(e.index, Some(2));
-        assert_eq!(e.expected, "3");
-        assert_eq!(e.sample(1), Sample { source: SampleSource::User, ..s.clone() });
-        e.expected = "  ".into();
-        assert_eq!(e.sample(1).expected_for(1), None);
-        assert!(e.sample(1).applies(1), "blank = unknown answer, still a part 1 sample");
-        assert_eq!(e.sample(1).expected_for(2), Some("9"), "other parts are kept");
-        // A new sample applies to the current part only.
-        let n = SampleEditor { input: "x".into(), expected: "5".into(), ..Default::default() };
-        assert_eq!(n.sample(2).expected.keys().copied().collect::<Vec<_>>(), vec![2]);
-    }
 
     #[test]
     fn titles() {
