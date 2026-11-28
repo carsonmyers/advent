@@ -16,10 +16,7 @@ name), in the order to add them. Anything after the id (` — …`) is a note. L
 (→) need it at the same tier first. The skill adds the host to a run automatically, and the host
 counts toward the limit of 3. Every language here should have a row in the catalog below.
 
-* dart
 * ruby
-* erlang — host for elixir, gleam
-* elixir — → erlang
 * haskell
 * ocaml
 * java — host for kotlin, scala, groovy, clojure
