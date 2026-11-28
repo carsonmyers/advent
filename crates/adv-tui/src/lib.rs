@@ -140,8 +140,8 @@ fn edit_external(
 ) {
     let Some(editor) = app.editor.clone() else { return };
     let path = std::env::temp_dir().join(format!("adv-sample-{}-{}.txt", std::process::id(), part.part));
-    let result = (|| -> anyhow::Result<Option<adv_core::samples::Sample>> {
-        std::fs::write(&path, editor::format_sample(&part, &sample))?;
+    let result = (|| -> anyhow::Result<Result<adv_core::samples::Sample, String>> {
+        std::fs::write(&path, editor::format_sample(&part.puzzle, &sample))?;
         term.suspend()?;
         let status = editor::spawn_editor(&editor, &path);
         term.resume()?;
@@ -150,15 +150,15 @@ fn edit_external(
             anyhow::bail!("{editor} exited with {status}");
         }
         let text = std::fs::read_to_string(&path)?;
-        Ok(editor::parse_sample(&text, &sample, part.part))
+        Ok(editor::parse_sample(&text))
     })();
     let _ = std::fs::remove_file(&path);
     match result {
-        Ok(Some(s)) => {
+        Ok(Ok(s)) => {
             core.send(Command::SetSample { puzzle: part.puzzle.clone(), index, sample: s });
             app.notice("sample saved");
         }
-        Ok(None) => app.error("the \"---\" separator line is missing; sample not saved"),
+        Ok(Err(e)) => app.error(e),
         Err(e) => app.error(format!("editor: {e}")),
     }
     let _ = term.terminal.clear();

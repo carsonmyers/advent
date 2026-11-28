@@ -68,7 +68,10 @@ pub const HELP: &[(&str, &str)] = &[
     ("c / v", "compact grids / focus next view"),
     ("↑↓ PgUp/PgDn Shift-←→", "scroll the focused view (wheel too)"),
     ("Runs view", ""),
-    ("e / a / x", "edit / add / remove sample"),
+    ("e / a", "edit / add sample (parts: Space toggles, Tab next field)"),
+    ("x / Delete", "remove the sample from this part (yours: confirm)"),
+    ("X", "reset to the fetched samples (confirm; yours are kept)"),
+    ("~", "result from before the input was edited (not re-run)"),
     ("Enter", "run the selected sample (or real)"),
     ("", ""),
     ("?", "help    q quit"),
@@ -788,9 +791,10 @@ fn draw_runs(
         format!("{t:<w$}")
     };
     let row_line = |cursor: bool, label: String, source: &str, expected: String, r: Option<&RunSummary>| {
-        let (answer, verdict, time, vstyle) = match r {
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let (answer, verdict, time, vstyle, astyle) = match r {
             Some(r) if r.running => {
-                ("…".to_string(), "running".to_string(), String::new(), Style::new().fg(Color::Yellow))
+                ("…".to_string(), "running".to_string(), String::new(), Style::new().fg(Color::Yellow), bold)
             }
             Some(r) => {
                 let a = r.outcome.as_ref().and_then(|o| o.answer.clone()).unwrap_or_else(|| "-".into());
@@ -804,9 +808,14 @@ fn draw_runs(
                     _ => "-".into(),
                 };
                 let t = r.outcome.as_ref().map(|o| fmt_duration(o.duration)).unwrap_or_default();
-                (a, v, t, st)
+                if r.stale {
+                    // The input was edited since: an old result, not re-run (`~`, dimmed).
+                    (format!("~{a}"), format!("~ {v}"), t, dim(), dim())
+                } else {
+                    (a, v, t, st, bold)
+                }
             }
-            None => ("-".into(), "not run".into(), String::new(), dim()),
+            None => ("-".into(), "not run".into(), String::new(), dim(), bold),
         };
         let marker = if cursor { "▶ " } else { "  " };
         let mut l = Line::from(vec![
@@ -815,7 +824,7 @@ fn draw_runs(
             Span::raw(cell(&label, 8)),
             Span::styled(cell(source, 12), dim()),
             Span::raw(cell(&expected, 14)),
-            Span::styled(cell(&answer, 14), Style::new().add_modifier(Modifier::BOLD)),
+            Span::styled(cell(&answer, 14), astyle),
             Span::styled(cell(&verdict, 22), vstyle),
             Span::styled(time, dim()),
         ]);
@@ -899,7 +908,7 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
         (None, Focus::Pane, Some(View::Output)) => {
             "←→ scrub · space play · End live · r run · R real · S submit · c compact · ? help"
         }
-        (None, Focus::Pane, Some(View::Runs)) => "↑↓ select · Enter run · e edit · a add · x remove · ? help",
+        (None, Focus::Pane, Some(View::Runs)) => "↑↓ select · Enter run · e edit · a add · x remove · X reset · ? help",
         (None, Focus::Pane, _) => "↑↓ PgUp/PgDn scroll · Tab view · Esc list · ? help",
     };
     let mut spans = Vec::new();
@@ -1032,16 +1041,11 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &mut App) {
         }
         Modal::Sample(f) => {
             let mut l = vec![Line::styled(
-                format!(
-                    "{} sample for {} part {}",
-                    if f.index.is_some() { "Edit" } else { "New" },
-                    f.part.puzzle,
-                    f.part.part
-                ),
+                format!("{} sample for {}", if f.index.is_some() { "Edit" } else { "New" }, f.part.puzzle),
                 dim(),
             )];
             l.push(Line::styled("Input:", Style::new().add_modifier(Modifier::BOLD)));
-            let max_rows = (area.height as usize).saturating_sub(12).max(3);
+            let max_rows = (area.height as usize).saturating_sub(10 + f.parts.len()).max(3);
             let start = f.input.row.saturating_sub(max_rows - 1);
             for (r, text) in f.input.lines.iter().enumerate().skip(start).take(max_rows) {
                 let mut spans = vec![Span::styled("│ ", dim())];
@@ -1059,9 +1063,32 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &mut App) {
                 l.push(Line::from(spans));
             }
             l.push(Line::from(""));
-            l.push(field_line("expected", f.expected.clone(), f.field == 1));
+            let focus = f.focused_part();
+            for (i, p) in f.parts.iter().enumerate() {
+                let on_box = focus == Some((i, false));
+                let on_answer = focus == Some((i, true));
+                let hl = |on: bool| {
+                    if on { Style::new().fg(FOCUS_COLOR).add_modifier(Modifier::BOLD) } else { Style::new() }
+                };
+                let mut spans = vec![
+                    Span::styled(if on_box || on_answer { "▶ " } else { "  " }, Style::new().fg(FOCUS_COLOR)),
+                    Span::styled(format!("[{}] part {}", if p.on { "x" } else { " " }, p.part), hl(on_box)),
+                    Span::styled("   expected: ", if p.on { Style::new() } else { dim() }),
+                    Span::styled(p.answer.clone(), if p.on { hl(on_answer) } else { dim() }),
+                ];
+                if on_answer {
+                    spans.push(Span::styled(" ", Style::new().add_modifier(Modifier::REVERSED)));
+                }
+                l.push(Line::from(spans));
+            }
+            if let Some(e) = &f.error {
+                l.push(Line::styled(e.clone(), Style::new().fg(Color::Red)));
+            }
             l.push(Line::from(""));
-            l.push(Line::styled("Tab switch field · Ctrl-S save · Enter on expected saves · Esc cancel", dim()));
+            l.push(Line::styled(
+                "Tab next field · Space toggle part · Ctrl-S save (Enter on a part saves) · Esc cancel",
+                dim(),
+            ));
             let h = l.len() as u16 + 2;
             ("Sample", l, 80, h)
         }

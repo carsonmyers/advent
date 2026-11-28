@@ -5,7 +5,7 @@
 //! [`Effect`]s that the event loop executes.
 
 use crate::list::{self, ListUi, RowKey};
-use crate::modal::{Modal, ModalResult, SampleForm, ScaffoldForm, TextArea, YearPicker};
+use crate::modal::{Modal, ModalResult, SampleForm, ScaffoldForm, YearPicker};
 use adv_app::{AppCore, Command, Event, InputKindKey, ProgressStatus, PuzzleSession, RunKey, RunRecord, TreeModel};
 use adv_core::provider::{Hint, PuzzleDescription, SubmitOutcome};
 use adv_core::run::RunOutcome;
@@ -145,6 +145,8 @@ pub enum Action {
     EditSample,
     AddSample,
     RemoveSample,
+    /// Back to the fetched samples (confirm first: it drops your edits of them).
+    ResetSamples,
 }
 
 /// The bottom-line message.
@@ -197,6 +199,8 @@ pub struct RunSummary {
     pub labels: Vec<(usize, String)>,
     pub log_len: usize,
     pub build_len: usize,
+    /// The sample's input changed since this run ([`RunRecord::stale`]).
+    pub stale: bool,
 }
 
 impl RunSummary {
@@ -212,6 +216,7 @@ impl RunSummary {
             labels: Vec::new(),
             log_len: 0,
             build_len: 0,
+            stale: false,
         };
         s.update(r);
         s
@@ -220,6 +225,7 @@ impl RunSummary {
     /// Refresh from the record; frame labels are read incrementally.
     pub fn update(&mut self, r: &RunRecord) {
         self.running = r.running;
+        self.stale = r.stale;
         self.verdict = r.verdict.clone();
         self.outcome = r.outcome.clone();
         let len = r.timeline.len();
@@ -886,6 +892,7 @@ pub fn action_for_key(app: &App, k: KeyEvent) -> Option<Action> {
             KeyCode::Char('e') => Some(Action::EditSample),
             KeyCode::Char('a') => Some(Action::AddSample),
             KeyCode::Char('x') | KeyCode::Delete => Some(Action::RemoveSample),
+            KeyCode::Char('X') => Some(Action::ResetSamples),
             _ => common,
         },
     }
@@ -1193,13 +1200,40 @@ fn update_inner(app: &mut App, action: Action) {
             let Some(index) = t.sample_index(part.part, pos) else {
                 return app.notice("select a sample to remove");
             };
+            // Fetched samples (and your edited copies of them) come back with a reset (X), so
+            // they go at once; a sample you added is gone for good, so that one asks first.
+            let restorable = t
+                .snap
+                .samples
+                .samples
+                .get(index)
+                .is_some_and(|s| s.source == SampleSource::Extracted || s.replaces.is_some());
+            let cmd = Command::RemoveSample { part: part.clone(), index };
+            if restorable {
+                app.send(cmd);
+                app.notice(format!("removed sample {} from part {} (X restores fetched samples)", pos + 1, part.part));
+            } else {
+                app.modal = Some(Modal::Confirm {
+                    title: "Remove sample".into(),
+                    lines: vec![
+                        format!("Remove sample {} of {} part {}?", pos + 1, part.puzzle, part.part),
+                        "You added this sample; a reset does not bring it back.".into(),
+                    ],
+                    on_yes: vec![Effect::Send(cmd)],
+                });
+            }
+        }
+        Action::ResetSamples => {
+            let Some(t) = app.tab() else { return };
+            let puzzle = t.part_ref().puzzle;
             app.modal = Some(Modal::Confirm {
-                title: "Remove sample".into(),
+                title: "Reset samples".into(),
                 lines: vec![
-                    format!("Remove sample {} of {} part {}?", pos + 1, part.puzzle, part.part),
-                    "A removed fetched sample comes back with a reset to the fetched samples.".into(),
+                    format!("Reset the samples of {puzzle} to the fetched ones?"),
+                    "Removed fetched samples come back and your edits of them are dropped;".into(),
+                    "samples you added are kept.".into(),
                 ],
-                on_yes: vec![Effect::Send(Command::RemoveSample { part, index })],
+                on_yes: vec![Effect::Send(Command::ResetSamples(puzzle))],
             });
         }
     }
@@ -1432,24 +1466,18 @@ fn edit_sample(app: &mut App, add: bool) {
     let Some(t) = app.tab() else { return app.notice("open a puzzle first") };
     let part = t.part_ref();
     let (index, sample) = if add {
-        (None, Sample::new("", SampleSource::User))
+        (None, Sample::new("", SampleSource::User).with(part.part, ""))
     } else {
         match t.sample_index(part.part, t.runs_cursor) {
             Some(i) => (Some(i), t.snap.samples.samples[i].clone()),
             None => return app.notice("select a sample to edit (or press a to add one)"),
         }
     };
+    let n_parts = t.snap.description.as_ref().map_or(0, |d| d.parts.len()).min(u8::MAX as usize) as u8;
     if let Some(_editor) = &app.editor {
         app.effects.push(Effect::EditExternal { part, index, sample });
     } else {
-        app.modal = Some(Modal::Sample(SampleForm {
-            index,
-            input: if sample.input.is_empty() { TextArea::default() } else { TextArea::from_text(&sample.input) },
-            expected: sample.expected.get(&part.part).cloned().unwrap_or_default(),
-            parts: sample.expected,
-            part,
-            field: 0,
-        }));
+        app.modal = Some(Modal::Sample(SampleForm::new(part, index, &sample, n_parts.max(app.parts_per_puzzle))));
     }
 }
 
@@ -1644,6 +1672,7 @@ mod tests {
             labels: vec![],
             log_len: 0,
             build_len: 0,
+            stale: false,
         }
     }
 
@@ -2193,24 +2222,48 @@ mod tests {
         update(&mut app, key(KeyCode::Char('4')));
         update(&mut app, key(KeyCode::Char('e')));
         let Some(Modal::Sample(f)) = &app.modal else { panic!() };
-        assert_eq!((f.input.text().as_str(), f.expected.as_str()), ("1\n2\n", "3"));
+        assert_eq!(f.input.text(), "1\n2\n");
+        assert_eq!(f.parts.len(), 2, "at least two parts");
+        assert_eq!((f.parts[0].on, f.parts[0].answer.as_str(), f.parts[1].on), (true, "3", false));
         update(&mut app, key(KeyCode::Char('9')));
+        // Tab: part 1's checkbox, its answer.
+        update(&mut app, key(KeyCode::Tab));
         update(&mut app, key(KeyCode::Tab));
         update(&mut app, key(KeyCode::Backspace));
         update(&mut app, key(KeyCode::Char('4')));
+        // Part 2's checkbox: Space checks it; then its answer.
+        update(&mut app, key(KeyCode::Tab));
+        update(&mut app, key(KeyCode::Char(' ')));
+        update(&mut app, key(KeyCode::Tab));
+        update(&mut app, key(KeyCode::Char('8')));
         update(&mut app, key(KeyCode::Enter));
         let cmds = sends(&mut app);
         let [Command::SetSample { index: Some(0), sample, .. }] = cmds.as_slice() else { panic!("{cmds:?}") };
-        assert_eq!((sample.input.as_str(), sample.expected_for(1)), ("1\n29\n", Some("4")));
-        // External editor.
+        assert_eq!(
+            (sample.input.as_str(), sample.expected_for(1), sample.expected_for(2)),
+            ("1\n29\n", Some("4"), Some("8"))
+        );
+        // External editor: a new sample starts with the current part.
         app.editor = Some("vi".into());
         update(&mut app, key(KeyCode::Char('a')));
-        assert!(matches!(app.take_effects().as_slice(), [Effect::EditExternal { index: None, .. }]));
-        // Remove asks first.
+        let effects = app.take_effects();
+        let [Effect::EditExternal { index: None, sample, .. }] = effects.as_slice() else { panic!("{effects:?}") };
+        assert!(sample.applies(1) && !sample.applies(2));
+        // A fetched sample is removed at once (a reset brings it back).
         update(&mut app, key(KeyCode::Char('x')));
+        assert!(app.modal.is_none());
+        assert!(matches!(sends(&mut app).as_slice(), [Command::RemoveSample { index: 0, .. }]));
+        // One you added asks first.
+        app.tab_mut().unwrap().snap.samples.samples[0].source = SampleSource::User;
+        update(&mut app, key(KeyCode::Delete));
         assert!(matches!(app.modal, Some(Modal::Confirm { .. })));
         update(&mut app, key(KeyCode::Char('y')));
         assert!(matches!(sends(&mut app).as_slice(), [Command::RemoveSample { index: 0, .. }]));
+        // X resets to the fetched samples after a confirm.
+        update(&mut app, key(KeyCode::Char('X')));
+        assert!(matches!(app.modal, Some(Modal::Confirm { .. })));
+        update(&mut app, key(KeyCode::Char('y')));
+        assert!(matches!(sends(&mut app).as_slice(), [Command::ResetSamples(_)]));
         // The real row runs the real input.
         update(&mut app, key(KeyCode::Down));
         update(&mut app, key(KeyCode::Enter));

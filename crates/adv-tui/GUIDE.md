@@ -80,12 +80,19 @@ front end over the [`adv-app`](../adv-app/GUIDE.md) engine (`AppCore`). Scenes a
   another modal is open, the login waits until that one closes.
 * **Sample editing.** In the Runs view, `e` edits the selected sample and `a` adds one. If `$VISUAL`
   or `$EDITOR` is set, the TUI is suspended (raw mode and alternate screen restored) and the editor
-  opens a temp file in the [`editor.rs`](src/editor.rs) format: an `expected:` line, a `---` line,
-  then the input. On Windows it runs through `cmd /C`. On a clean exit the TUI resumes and sends
-  `SetSample`. If neither variable is set, an in-app editor opens: a multi-line input area plus an
-  `expected` field, where Tab switches fields, Ctrl-S saves (or Enter on `expected`) and Esc cancels.
-  `x` removes a sample after a confirm. Edited samples are saved with `source = user`; the engine
-  seeds the overrides file from the merged samples.
+  opens a temp file in the [`editor.rs`](src/editor.rs) format: one `# part N: <answer>` header per
+  part the sample applies to (deleting a header removes that part, adding one adds it), a `---`
+  line, then the input. On Windows it runs through `cmd /C`. On a clean exit the TUI resumes and
+  sends `SetSample` (no header left or no `---`: an error, nothing saved). If neither variable is
+  set, an in-app editor (`SampleForm`) opens: a multi-line input area, then per part (the
+  description's parts, at least 2) a checkbox and an expected-answer field. Tab / Shift-Tab cycle
+  the fields, Space toggles a focused checkbox, typing an answer checks its part, Ctrl-S saves (or
+  Enter on a part row) and Esc cancels; saving with no part checked shows an error. A new sample
+  starts with the tab's part checked. Saving never re-runs: an edited input marks the old result
+  stale, shown as `~answer` / `~ verdict`, dimmed (`RunSummary::stale`).
+  `x` / Delete sends `RemoveSample` for the tab's part at once for a fetched sample (or your edited
+  copy of one), since `X` (`ResetSamples`, after a confirm) brings those back; a sample you added
+  asks first.
 * **Terminal safety.** `TermGuard` restores the terminal on drop, and a panic hook restores it
   before the previous hook prints the panic.
 
@@ -187,6 +194,7 @@ puzzle list" there), held in `App::list` ([`ListUi`](src/list.rs)):
 | `↑`/`↓` PgUp/PgDn, Shift-←/→, wheel | Output | scroll the focused view |
 | `↑`/`↓` PgUp/PgDn Home/End, wheel | Description/Log | scroll (Log follows the tail until you scroll up; End resumes) |
 | `↑`/`↓`, Enter, `e`/`a`/`x` | Runs | select a row, run that sample (or real), edit/add/remove a sample |
+| `X` | Runs | reset to the fetched samples (confirm; samples you added are kept) |
 | `?` | any | help overlay |
 | `q`, Ctrl-C | any | quit |
 
@@ -237,7 +245,7 @@ While a modal is open it receives every key, so `q` cancels instead of quitting.
     real run auto-selected, submit with no answer → hint, submit confirm cancel/`q`/accept → the exact
     `Submit` command; picker → `PickSolution`; scaffold defaults from the selection → `Scaffold`;
     `AuthRequired` deferred behind Help → Login → `Login { token }`; the in-app sample editor →
-    `SetSample`, `$EDITOR` → `EditExternal`, remove confirm, the real row → `RunReal`; compact
+    `SetSample`, `$EDITOR` → `EditExternal`, remove (at once / confirm), `X` reset, the real row → `RunReal`; compact
     toggle, per-view scroll and focus cycling, log follow; help and quit.
   * Other modules: textarea and scaffold validation (`modal.rs`), the editor file round trip
     (`editor.rs`), doc wrapping and styles (`doc.rs`).

@@ -173,45 +173,94 @@ pub fn edit_line(s: &mut String, k: KeyEvent) -> bool {
     true
 }
 
+/// One part's row in the sample form: does the sample apply to it, and its expected answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartField {
+    pub part: u8,
+    pub on: bool,
+    /// Empty = unknown.
+    pub answer: String,
+}
+
+/// The in-app sample editor. Fields, in Tab order: the input, then per part its checkbox and its
+/// answer (`field` 0 = input, `1 + 2i` = part `i`'s checkbox, `2 + 2i` = its answer).
 #[derive(Debug)]
 pub struct SampleForm {
+    /// The tab's part (checked by default for a new sample).
     pub part: PartRef,
     /// `None` = add a new sample.
     pub index: Option<usize>,
     pub input: TextArea,
-    /// This part's expected answer.
-    pub expected: String,
-    /// The sample's whole part → answer map (other parts are kept as they are).
-    pub parts: std::collections::BTreeMap<u8, String>,
-    /// 0 = input, 1 = expected.
+    pub parts: Vec<PartField>,
     pub field: usize,
+    pub error: Option<String>,
 }
 
 impl SampleForm {
+    /// A form for `sample` (`index: None` = a new one, with `part` checked) with a row for each
+    /// of parts `1..=n_parts` (at least 2) and any further part the sample already has.
+    pub fn new(part: PartRef, index: Option<usize>, sample: &Sample, n_parts: u8) -> Self {
+        let mut expected = sample.expected.clone();
+        if index.is_none() && expected.is_empty() {
+            expected.insert(part.part, String::new());
+        }
+        let last = expected.keys().copied().max().unwrap_or(0).max(n_parts).max(2);
+        let parts = (1..=last)
+            .map(|p| PartField {
+                part: p,
+                on: expected.contains_key(&p),
+                answer: expected.get(&p).cloned().unwrap_or_default(),
+            })
+            .collect();
+        let input = if sample.input.is_empty() { TextArea::default() } else { TextArea::from_text(&sample.input) };
+        Self { part, index, input, parts, field: 0, error: None }
+    }
+
+    fn fields(&self) -> usize {
+        1 + 2 * self.parts.len()
+    }
+
+    /// The part row and whether the answer (vs the checkbox) of the focused field.
+    pub fn focused_part(&self) -> Option<(usize, bool)> {
+        (self.field > 0).then(|| ((self.field - 1) / 2, (self.field - 1) % 2 == 1))
+    }
+
     pub fn key(&mut self, k: KeyEvent) -> ModalResult {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        match k.code {
-            KeyCode::Esc => return ModalResult::Close(vec![]),
-            KeyCode::Char('s') if ctrl => return ModalResult::Close(vec![self.save()]),
-            KeyCode::Tab | KeyCode::BackTab => self.field = 1 - self.field,
-            KeyCode::Enter if self.field == 1 => return ModalResult::Close(vec![self.save()]),
-            _ if self.field == 0 => {
+        match (k.code, self.focused_part()) {
+            (KeyCode::Esc, _) => return ModalResult::Close(vec![]),
+            (KeyCode::Char('s'), _) if ctrl => return self.save(),
+            (KeyCode::Tab, _) => self.field = (self.field + 1) % self.fields(),
+            (KeyCode::BackTab, _) => self.field = (self.field + self.fields() - 1) % self.fields(),
+            (_, None) => {
                 self.input.key(k);
             }
-            _ => {
-                edit_line(&mut self.expected, k);
+            (KeyCode::Char(' '), Some((i, false))) => self.parts[i].on = !self.parts[i].on,
+            (KeyCode::Enter, Some(_)) => return self.save(),
+            (_, Some((i, true))) => {
+                // Typing an answer checks its part.
+                let typed = matches!(k.code, KeyCode::Char(_));
+                self.parts[i].on |= edit_line(&mut self.parts[i].answer, k) && typed;
             }
+            _ => {}
         }
         ModalResult::Stay
     }
-    fn save(&self) -> Effect {
-        let mut expected = self.parts.clone();
-        expected.insert(self.part.part, self.expected.trim().to_string());
-        Effect::Send(Command::SetSample {
+
+    /// The `SetSample` for the form (its parts are exactly the checked ones), or an error
+    /// (kept open) when no part is checked.
+    fn save(&mut self) -> ModalResult {
+        let expected: std::collections::BTreeMap<u8, String> =
+            self.parts.iter().filter(|p| p.on).map(|p| (p.part, p.answer.trim().to_string())).collect();
+        if expected.is_empty() {
+            self.error = Some("check at least one part (Space), or remove the sample with x".into());
+            return ModalResult::Stay;
+        }
+        ModalResult::Close(vec![Effect::Send(Command::SetSample {
             puzzle: self.part.puzzle.clone(),
             index: self.index,
             sample: Sample { input: self.input.text(), expected, source: SampleSource::User, replaces: None },
-        })
+        })])
     }
 }
 
@@ -520,6 +569,39 @@ mod tests {
         let t = TextArea::from_text("1\r\n2\n");
         assert_eq!(t.lines, vec!["1", "2"]);
         assert_eq!(t.text(), "1\n2\n");
+    }
+
+    #[test]
+    fn sample_form_parts() {
+        let part = adv_core::PuzzleId::aoc(2025, 1).part(2);
+        let mut f = SampleForm::new(part, None, &Sample::new("", SampleSource::User), 3);
+        // A new sample: the current part (2) is checked; one row per part.
+        let on: Vec<bool> = f.parts.iter().map(|p| p.on).collect();
+        assert_eq!(on, vec![false, true, false]);
+        for c in "ab".chars() {
+            f.key(key(KeyCode::Char(c)));
+        }
+        // Shift-Tab wraps to part 3's answer; typing checks it.
+        f.key(key(KeyCode::BackTab));
+        assert_eq!(f.focused_part(), Some((2, true)));
+        f.key(key(KeyCode::Char('7')));
+        // Part 2's checkbox: Space unchecks it.
+        f.field = 3;
+        f.key(key(KeyCode::Char(' ')));
+        let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
+        let ModalResult::Close(effects) = f.key(ctrl_s) else { panic!() };
+        let [Effect::Send(Command::SetSample { index: None, sample, .. })] = effects.as_slice() else { panic!() };
+        assert_eq!(sample.input, "ab\n");
+        assert_eq!(sample.expected.clone().into_iter().collect::<Vec<_>>(), vec![(3, "7".to_string())]);
+        // No part checked: not saved, an error is shown.
+        f.parts[2].on = false;
+        assert!(matches!(f.key(ctrl_s), ModalResult::Stay));
+        assert!(f.error.is_some());
+        // An existing sample keeps parts beyond the description's count.
+        let s = Sample::new("x\n", SampleSource::Extracted).with(1, "1").with(4, "");
+        let f = SampleForm::new(adv_core::PuzzleId::aoc(2025, 1).part(1), Some(0), &s, 0);
+        let rows: Vec<(u8, bool)> = f.parts.iter().map(|p| (p.part, p.on)).collect();
+        assert_eq!(rows, vec![(1, true), (2, false), (3, false), (4, true)]);
     }
 
     #[test]

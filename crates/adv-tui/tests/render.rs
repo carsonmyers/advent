@@ -255,6 +255,34 @@ fn description_log_and_runs_views() {
 }
 
 #[test]
+fn stale_runs_and_the_sample_form() {
+    let (mut app, mut core) = setup();
+    core.session.runs.get_mut(&(1, key())).unwrap().stale = true;
+    app.tab_mut().unwrap().snap = TabSnapshot::from_session(&core.session);
+    app.focus = Focus::Pane;
+    update(&mut app, Action::SetView(View::Runs));
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("~6"), "stale answer: {screen}");
+    assert!(screen.contains("~ ✓ PASS"), "stale verdict: {screen}");
+    assert!(screen.contains("X reset"), "key hint: {screen}");
+    // `e` opens the form: one checkbox + answer per part (at least two).
+    update(&mut app, Action::EditSample);
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("Edit sample for aoc/2025/01"), "{screen}");
+    assert!(screen.contains("[x] part 1   expected: 6"), "{screen}");
+    assert!(screen.contains("[ ] part 2   expected:"), "{screen}");
+    assert!(screen.contains("Space toggle part"), "{screen}");
+    // Unchecking the only part and saving shows an error instead.
+    let k = |c| Action::Key(crossterm::event::KeyEvent::from(c));
+    update(&mut app, k(crossterm::event::KeyCode::Tab));
+    update(&mut app, k(crossterm::event::KeyCode::Char(' ')));
+    update(&mut app, k(crossterm::event::KeyCode::Enter));
+    let screen = render(&mut app, &core, 120, 30);
+    assert!(screen.contains("[ ] part 1"), "{screen}");
+    assert!(screen.contains("check at least one part"), "{screen}");
+}
+
+#[test]
 fn modals_render() {
     let (mut app, core) = setup();
     let mut real =
