@@ -19,6 +19,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="src/Adv.fs" />
+    <Compile Include="src/Views.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../csharp/Adv.csproj" />

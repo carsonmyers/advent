@@ -26,9 +26,13 @@ type NoAnswerException(message: string, inner: exn) =
 [<AutoOpen>]
 module FSharp =
 
-    /// The SDK name sent in `hello` is the C# host's (`csharp/0.1.0`); this is the F# layer's version.
+    /// The F# layer's version; `run` / `execute` name the SDK `fsharp/<Version>` in `hello`.
     [<Literal>]
     let Version = "0.1.0"
+
+    /// The SDK name sent in `hello` (set on the host's `Emitter.SdkName` by `run`, `run1`, `execute`).
+    [<Literal>]
+    let SdkName = "fsharp/" + Version
 
     /// Marks a part as not written yet: the SDK reports "part N is not implemented yet" and exits 3.
     /// Its result type is generic, so it fits any part: `let part2 _ _ : int = notImplemented ()`.
@@ -86,13 +90,17 @@ module FSharp =
     /// An exception (`failwith`, `invalidArg`, F# `exception` types, ...), `Error e`, `None` or
     /// `()` is reported as an `error` (exit 1); `notImplemented ()` exits 3; a bad flag exits 2.
     let run (part1: Input -> Ctx -> 'a) (part2: Input -> Ctx -> 'b) : unit =
+        Emitter.SdkName <- SdkName
         Solution.Run(toPart part1, toPart part2)
 
     /// `run` for a solution whose part 2 does not exist yet (part 2 exits 3).
-    let run1 (part1: Input -> Ctx -> 'a) : unit = Solution.Run(toPart part1, null)
+    let run1 (part1: Input -> Ctx -> 'a) : unit =
+        Emitter.SdkName <- SdkName
+        Solution.Run(toPart part1, null)
 
     /// `run` without the final exit: takes the arguments, returns the exit code.
     let execute (args: string[]) (part1: Input -> Ctx -> 'a) (part2: Input -> Ctx -> 'b) : int =
+        Emitter.SdkName <- SdkName
         Solution.Execute(args, toPart part1, toPart part2)
 
     /// The testable core (no argv, stdin or thread): runs one invocation against `text`, writing

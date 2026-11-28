@@ -13,6 +13,9 @@ open Adv
 //
 // Visualize (sent at verbosity >= 1, free otherwise): ctx.Logf "x=%d" x, ctx.Debugf ...,
 // ctx.Value("name", v), ctx.Progress(done, total). printfn also shows up as a log.
+// Views (verbosity >= 2, inert handles otherwise): let g = ctx.Grid("map", lines input).Title("Map")
+//   g.Set(x, y, "@"); g.Highlight([ (x, y) ], Style.Path); frame ctx $"step {i}"
+//   also ctx.Array / Map / Tree / Graph / Code / Memory / Series / Text; layout ctx (Layout.Row("map", "regs"))
 //
 // A part returns any value (int, int64, bigint, string, Some v, Ok v). failwith / exceptions,
 // Error e and None are reported as errors; notImplemented () marks a part as not written yet.

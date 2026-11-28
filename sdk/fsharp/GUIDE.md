@@ -4,10 +4,11 @@
 10.0.14), pinned in [`mise.fsharp.toml`](../../mise.fsharp.toml) to the same version as the host's
 `mise.csharp.toml`. The .NET 10 SDK is also the minimum, because the host C# SDK targets `net10.0`.
 
-**Purpose / where it fits:** the F# SDK for adv puzzle solutions, tier 1 (protocol only). F# is a
+**Purpose / where it fits:** the F# SDK for adv puzzle solutions, tier 2 (`t2 = "full"`: the
+protocol and every view kind, with the host's verbosity-2 shadows). F# is a
 *guest* of the C# SDK ([`sdk/csharp/GUIDE.md`](../csharp/GUIDE.md)): the C# library
 `sdk/csharp/Adv.csproj` speaks the protocol (invocation, NDJSON, gating, errors, big-stack thread,
-UTF-8 console, invariant culture), and this directory adds a thin idiomatic F# layer,
+UTF-8 console, invariant culture, views, frames, layout), and this directory adds a thin idiomatic F# layer,
 [`Adv.FSharp.fsproj`](Adv.FSharp.fsproj). It is an `[<AutoOpen>]` module in namespace `Adv`, so
 `open Adv` brings in the C# types (`Input`, `Ctx`, `Solution`) and the F# functions together.
 Standard library only (FSharp.Core ships with the .NET SDK, in its offline `library-packs`).
@@ -67,10 +68,11 @@ files go into `solution.fsproj` *above* `main.fs` (F# compiles in order).
 ## Module map
 | file | key items |
 |---|---|
-| [`src/Adv.fs`](src/Adv.fs) | `[<AutoOpen>] module Adv.FSharp`: `run part1 part2` (exits), `run1 part1`, `execute args part1 part2` (returns the exit code), `runWith inv text part1 part2 out err` (testable core), `lines`, `text`, `notImplemented ()`, `todo msg`, `toPart`; `Ctx` extensions `Logf`/`Debugf`/`Warnf`; `NoAnswerException` |
+| [`src/Adv.fs`](src/Adv.fs) | `[<AutoOpen>] module Adv.FSharp`: `run part1 part2` (exits), `run1 part1`, `execute args part1 part2` (returns the exit code), `runWith inv text part1 part2 out err` (testable core), `lines`, `text`, `notImplemented ()`, `todo msg`, `toPart`; `Ctx` extensions `Logf`/`Debugf`/`Warnf`; `NoAnswerException`; `Version`, `SdkName` (`fsharp/0.1.0`, set on the host's `Emitter.SdkName` by `run`/`run1`/`execute`) |
+| [`src/Views.fs`](src/Views.fs) | `[<AutoOpen>] module Adv.FSharpViews`: `frame ctx label`, `frameWith ctx (fun () -> label)`, `layout ctx root`, `jsonObj fields`; F#-tuple overloads (extension members) `ctx.Grid(id, 'T[] seq / 'T list seq)`, `ctx.Map(id, (k * v) seq)`, `ctx.Tree(id, (id * label * parent option) seq)`, `ctx.Custom(kind, id, (string * obj) seq, ?data, ?title)`, `GridView.Set((x, y), v)/SetMany/Highlight/Palette/Snapshot`, `MapView.Update/Snapshot`, `TreeView.Snapshot`, `GraphView.Highlight/HighlightEdges/Snapshot`, `SeriesView.Snapshot`, `CustomView.Op` |
 | [`Adv.FSharp.fsproj`](Adv.FSharp.fsproj) | the library project (references `../csharp/Adv.csproj`) |
 | [`probe/main.fs.tmpl`](probe/main.fs.tmpl) | the protocol probe (`sdk/spec/PROBE.md`) |
-| C# host: `Input`, `Ctx`, `Solution`, `Invocation`, `Json` | see [`sdk/csharp/GUIDE.md`](../csharp/GUIDE.md) |
+| C# host: `Input`, `Ctx`, `Solution`, `Invocation`, `Json`, the view handles (`GridView`, ...), `Style`, `Layout`, `Emitter` | see [`sdk/csharp/GUIDE.md`](../csharp/GUIDE.md) |
 
 ## Behavior (on top of the C# SDK's)
 - **Parts** are curried F# functions `Input -> Ctx -> 'a`, with any result type (the two parts may
@@ -84,30 +86,72 @@ files go into `solution.fsproj` *above* `main.fs` (F# compiles in order).
   Foo of string * int` → `part 1 threw Foo: Foo ("bad", 7) (at main.fs:10)`; `invalidArg` etc.
   likewise, with the full stack on stderr. `notImplemented ()` / `todo "msg"` raise
   `NotImplementedException` (exit 3); they are `inline`, and the wrapper is built without a PDB, so
-  the reported location is the solution's line, not the wrapper's (but see the limitations).
+  the reported location is the solution's line, not the wrapper's. When no solution frame has
+  source info (a `NoAnswerException`, or a one-line `notImplemented ()` part folded into its
+  closure) the message simply has no location: the host's locator skips its own frames.
 - **Logging:** `ctx.Logf "x=%d" x` (printf-style, F#-checked format strings), `Debugf`, `Warnf`, plus
   the C# `ctx.Log`, `ctx.Value(name, v)`, `ctx.Progress(done, total)`. `printfn` output becomes a
   plain log line.
 - **Deep recursion:** the C# host runs the part on a 1 GiB-stack thread (a 1,000,000-deep non-tail
   recursion works), and the template builds with `Tailcalls` on.
+- **`hello`** names the SDK `fsharp/0.1.0` (`run` sets the host's `Emitter.SdkName`).
+
+## Views from F#
+The F# SDK has no emitter of its own: views are the C# host's (`t2 = "full"`, with its per-kind
+shadows, coalescing, lazy declaration, 50 ms flush; see the host GUIDE's *Views* section). Below
+verbosity 2 (and in plain format) every view constructor returns an inert handle, so view code can
+stay in a solution for free. The host API works from F# as it is: C# optional parameters become
+F# optional arguments (`title = "Map"`, `pc = 0`, `fill = " "`), builders chain with `.`, and the
+point type `(int X, int Y)` is an F# struct tuple `struct (x, y)`. [`src/Views.fs`](src/Views.fs)
+adds only what is awkward from F#:
+
+```fsharp
+let g = ctx.Grid("map", lines input).Title("Map").Palette([ "#", "#666666"; "@", Style.Current ])
+g.Set(x, y, "@")                                   // or g.Set((x, y), '@')
+g.SetMany [ (0, 0, "a"); (1, 0, "b") ]
+g.Highlight([ (1, 0); (2, 0) ], Style.Path)        // the host's [ struct (1, 0) ] works too
+g.Marker(1, 1, "S", Style.Good)
+frame ctx $"step {i}"                              // = ctx.Frame $"step {i}"
+frameWith ctx (fun () -> expensiveLabel ())        // label built only at verbosity >= 2
+
+let cells = ctx.Grid("heights", [| [| 1; 2 |]; [| 3; 4 |] |])   // 'T[][] or 'T list list
+let regs = ctx.Map("regs", [ "a", 1; "b", 2 ]).Sorted()          // or an F# Map
+regs.Update [ "c", 3 ]
+let tree = ctx.Tree("t", [ "r", "root", None; "c", "child", Some "r" ])
+let gr = ctx.Graph("g").Directed()
+gr.AddNode("a"); gr.AddNode("b", x = 1.0, y = 2.0); gr.AddEdge("a", "b")
+gr.HighlightEdges([ "a", "b" ], Style.Path)
+let code = ctx.Code("prog", program, pc = 0)
+let mem = ctx.Memory("ram", [ 0L; 1L ]).Radix(16)
+let cv = ctx.Custom("board", "b", [ "zoom", box 2 ], data = box (jsonObj [ "n", box 1 ]))
+cv.Op [ "op", box "move"; "x", box 3 ]
+layout ctx (Layout.Row("map", Layout.Column("regs", "prog"), gr))  // ids, handles or nodes
+```
+
+Why the overloads: F# applies no variance or tuple conversion in method calls, so an F# list of
+`(x, y)` reference tuples is not the host's `IEnumerable<(int X, int Y)>`, a `char[][]` is not an
+`IEnumerable<IEnumerable<char>>`, and a `(string * float list) list` is not a sequence of
+`KeyValuePair`s. The extension members convert and forward; the host overloads remain available.
+`jsonObj` exists because the host's JSON encoder recognises the non-generic `IDictionary`, which
+an F# `Map` or `dict` is not (`ctx.Value("m", Map [ "a", 1 ])` sends `["[a, 1]"]`): use `jsonObj` (a
+`Dictionary<string, obj>`) for custom view data, ops and `ctx.Value` objects.
 
 ## Testing
 - `MISE_ENV=fsharp mise exec -- cargo xtask lang-check fsharp`: the protocol probe through adv's
   real runner, plus the template stub.
 - The C# host's unit tests (`sdk/csharp/tests/selftest.cs`) cover invocation parsing, JSON and
   `RunWith`. The F# layer is exercised by the probe; scratch checks of the Option/Result/exception
-  mapping are recorded in `docs/log/lang-fsharp-A.md`.
+  mapping are recorded in `docs/log/lang-fsharp-A.md`, and of every view kind and facade overload
+  (NDJSON at verbosity 1/2/3) in `docs/log/lang-fsharp-B.md`.
 
 ## Known limitations
-- `hello` reports `"sdk":"csharp/0.1.0"`: the host's `Emitter.SdkName` is a `const`, and the guest
-  may not edit the host. (Requested: a settable SDK name.)
-- An error's location can read `(at Solution.cs:154)`: the host names the innermost frame with
-  source info, which is its own `RunWith` when no user frame has one. That happens for
-  `NoAnswerException` (raised after the part returned) and for a one-line part like
-  `let part2 _ _ : int = notImplemented ()` that the optimizer folds into its closure. (Requested:
-  skip the SDK's own frames.)
 - `ctx.Logf` formats its string even at verbosity 0; guard hot loops with `if ctx.LogsOn then`.
 - Stack overflow kills the process without an `error` message (.NET cannot catch it); concurrent
   *first* builds of several solutions share `.adv/fsharp/artifacts` (the SDK/lib output); `Ctx` is
   not thread-safe. All inherited from the host.
-- Tier 1: no views and only `lines` from the kit.
+- An F# `Map`, `dict`, record or union passed as a JSON value (`ctx.Value`, array items, custom
+  data) is not encoded as an object: the host knows only `IDictionary`, tuples and sequences.
+  Use `jsonObj`, or plain numbers/strings/lists.
+- `runWith` does not set `Emitter.SdkName` (it is the testable core; set it yourself if needed).
+- View limitations are the host's (values kept by reference in shadows, grid cells per rune).
+- Tier 2: only `lines` from the kit.

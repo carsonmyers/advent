@@ -12,6 +12,9 @@ let part1 (input: Input) (ctx: Ctx) =
     ctx.Logf "lines=%d" ls.Length
     ctx.Value("lines", ls.Length)
     ctx.Logf "lib=%d" (Helpers.sum [ 1; 2; 3 ])
+    let grid = ctx.Grid("probe", [ "#.."; "..#" ]).Title("Probe")
+    grid.Set(1, 0, "@")
+    frame ctx "f1"
     ls.Length
 
 let part2 (_: Input) (ctx: Ctx) =
