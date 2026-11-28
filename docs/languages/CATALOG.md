@@ -6,12 +6,15 @@ Run **`/add-language`** to see what's next and pick up to 3 languages to work on
 
 **This file is yours to edit.** Reorder the priority list, delete lines, and add languages. A
 language's *status* is never written here. It comes from `sdk/<id>/lang.toml` (`tier`), so
-partly finished languages stay in the list, in their position, until they reach T3.
+partly finished languages stay in the list, in their position, until they reach T3. The skill
+removes a language once its run brings it to T3. It asks before removing any other T3 language
+it finds, and offers to write a catalog row for any language that lacks one.
 
 ## Priority
-One language id per line (= its `templates/<id>` / `sdk/<id>` directory name), in the order to add
-them. Everything after the id is a note. Languages with a host (→) need it at the same tier first.
-The skill adds the host to a run automatically, and the host counts toward the limit of 3.
+An unordered list, one item per language: `* <id>` (= its `templates/<id>` / `sdk/<id>` directory
+name), in the order to add them. Anything after the id (` — …`) is a note. Languages with a host
+(→) need it at the same tier first. The skill adds the host to a run automatically, and the host
+counts toward the limit of 3. Every language here should have a row in the catalog below.
 
 * javascript — → typescript (template-only guest)
 * csharp — .NET 10 file-based apps; host for fsharp
@@ -254,4 +257,6 @@ Agents report their real effort, gotchas and versions here, one line per finding
 - javascript (A, 2026-11-28): the TS host has no way to override the `hello` SDK name, so guests report `typescript/0.1`. Harmless (nothing checks it); an optional `sdk` field in `RunOptions` would fix it.
 - javascript (B, 2026-11-28): effort S (catalog "—"): the host's view API works unchanged from JS; T2 is just the probe step + lang.toml. Same for any TS-hosted guest.
 - javascript (C, 2026-11-28): effort S (catalog "—"): no facade; a plain-JS conformance runner over `kit.ts` (92/92). A `.js` runner under `sdk/<id>/` needs its own `package.json` with `"type": "module"`.
+- javascript (follow-up, 2026-11-28): the TS host now takes `run(p1, p2, { sdk })` and names a `.js` main `javascript/0.1.0`; lang-check enforces `<id>/` in `hello`.
+- csharp/fsharp (follow-up, 2026-11-28): templates build with `dotnet build` under manifest `lock = "dotnet"` and run `--no-build --`: no more shared-output collisions, ~3 s faster runs.
 - javascript (A, 2026-11-28): a `jsconfig.json` with `allowImportingTsExtensions` gives editor completions from the `.ts` SDK.

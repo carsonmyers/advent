@@ -1171,3 +1171,18 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Merged lang/fsharp-B: `Views.fs` F# overloads over the host views, `hello` now `fsharp/0.1.0`, tier 2 (full via host); lang-check 16/16. Its request (generic IDictionary → JSON object in the C# encoder) was forwarded to the running csharp-C agent.
 - Merged lang/csharp-C: full KIT.md kit (Kit/Grid/Geom/Collections/Search/MathKit/Viz), `conformance.cs` 92/92, generic-dictionary JSON, per-project ArtifactsPath; selftest 93/93, lang-check 16/16, sdk-test ok; fsharp lang-check still 16/16.
 - Merged lang/fsharp-C: curried F# kit facade (`Kit.fs`, options/F# functions/lists, `Viz` module), F# conformance runner 92/92 via the facade, per-project ArtifactsPath; lang-check 16/16, sdk-test ok. Run complete: javascript, csharp, fsharp all at T3.
+
+## 2026-11-28 · main (language follow-ups)
+- add-language skill: the priority list is an unordered `* id — note` list. New pre-steps ask to remove T3 languages
+  still listed and to write missing catalog rows; a run writes rows for selected languages that lack one before
+  launching; the last step removes languages the run brought to T3. `cargo xtask langs` prints `no catalog entry:` and
+  `implemented (T3), still in the priority list:` lines for this (`parse_catalog_ids`, `catalog_issues`, tested).
+- javascript `hello` now says `javascript/0.1.0`: the TS SDK's `run` takes `RunOptions` (new `sdk` field) and picks the
+  JS name for a `.js`/`.mjs`/`.cjs` main. `lang-check` now requires `hello.sdk` to start with `<id>/` (all 7 SDKs pass).
+- Manifests: `[build]`/`[run]` take `lock = "<name>"`. The runner holds `.adv/locks/<name>.lock` (std file lock,
+  cross-process) for that step, reports "waiting for the `<name>` lock", and can be cancelled while waiting
+  (runner test). csharp/fsharp templates now `dotnet build` under `lock = "dotnet"` and run with `--no-build --`, so
+  concurrent .NET builds no longer collide in the shared SDK output, and runs are ~3 s faster.
+- Manifest validation rejects launcher run commands without `--` (`cargo run`, `dotnet run`, `npm run`, `pnpm run`,
+  `cabal run`, `stack run`, `dune exec`, `zig build`). Every shipped template already passes; documented in README and
+  the agent brief.

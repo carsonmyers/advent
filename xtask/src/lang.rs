@@ -142,6 +142,46 @@ pub fn parse_priority(catalog: &str) -> Vec<PriorityEntry> {
     out
 }
 
+/// The language ids that have a row in the `## Catalog` tables (first cell of each table row,
+/// minus header and separator rows). Stops at the next `## ` heading after `## Catalog`.
+pub fn parse_catalog_ids(catalog: &str) -> std::collections::BTreeSet<String> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut inside = false;
+    for line in catalog.lines() {
+        let t = line.trim();
+        if let Some(h) = t.strip_prefix("## ") {
+            inside = h.trim().eq_ignore_ascii_case("catalog");
+            continue;
+        }
+        if !inside {
+            continue;
+        }
+        let Some(rest) = t.strip_prefix('|') else { continue };
+        let cell = rest.split('|').next().unwrap_or("").trim().trim_matches('`').to_ascii_lowercase();
+        if cell.is_empty() || cell == "id" || cell.chars().all(|c| c == '-' || c == ':') {
+            continue;
+        }
+        out.insert(cell);
+    }
+    out
+}
+
+/// What `langs` reports below the table, for the add-language skill's pre-steps.
+#[derive(Debug, Default, PartialEq)]
+pub struct CatalogIssues {
+    /// In the priority list, but no row in the catalog tables.
+    pub missing_entries: Vec<String>,
+    /// In the priority list, but already at T3.
+    pub implemented: Vec<String>,
+}
+
+pub fn catalog_issues(prio: &[PriorityEntry], catalog_ids: &std::collections::BTreeSet<String>, tier: impl Fn(&str) -> u8) -> CatalogIssues {
+    CatalogIssues {
+        missing_entries: prio.iter().filter(|e| !catalog_ids.contains(&e.id)).map(|e| e.id.clone()).collect(),
+        implemented: prio.iter().filter(|e| tier(&e.id) >= 3).map(|e| e.id.clone()).collect(),
+    }
+}
+
 /// `cargo xtask langs [--all]`: the priority list with each language's implemented tier.
 pub fn langs(root: &Path, all: bool) -> anyhow::Result<()> {
     let catalog_path = root.join("docs/languages/CATALOG.md");
@@ -188,6 +228,14 @@ pub fn langs(root: &Path, all: bool) -> anyhow::Result<()> {
     // Implemented languages missing from the priority list (e.g. the original four).
     for id in metas.keys().filter(|k| !seen.contains(*k)) {
         row("-".into(), id, "(not in the priority list)");
+    }
+    let issues = catalog_issues(&prio, &parse_catalog_ids(&catalog), |id| metas.get(id).map(|m| m.tier).unwrap_or(0));
+    println!();
+    if !issues.missing_entries.is_empty() {
+        println!("no catalog entry: {}", issues.missing_entries.join(", "));
+    }
+    if !issues.implemented.is_empty() {
+        println!("implemented (T3), still in the priority list: {}", issues.implemented.join(", "));
     }
     Ok(())
 }
@@ -285,7 +333,7 @@ fn observe(events: Vec<RunEvent>, outcome: RunOutcome) -> Observed {
 }
 
 /// The failures of `o` against `e` (empty = pass).
-fn check(e: &Expect, o: &Observed) -> Vec<String> {
+fn check(lang: &str, e: &Expect, o: &Observed) -> Vec<String> {
     let mut f = vec![];
     if let Some(want) = &e.answer
         && o.answer.as_deref() != Some(want.as_str())
@@ -300,6 +348,17 @@ fn check(e: &Expect, o: &Observed) -> Vec<String> {
     let kinds: Vec<String> = o.messages.iter().map(kind_of).collect();
     if e.hello && !o.messages.iter().any(|m| matches!(m, Message::Hello { protocol: 1, .. })) {
         f.push("no `hello` message with protocol 1".into());
+    }
+    // The SDK id names the language (`<id>/<version>`), also for guests built on a host SDK.
+    if e.hello {
+        let prefix = format!("{lang}/");
+        for m in &o.messages {
+            if let Message::Hello { sdk, .. } = m
+                && !sdk.as_deref().is_some_and(|s| s.starts_with(&prefix))
+            {
+                f.push(format!("`hello` sdk is {sdk:?}, expected \"{prefix}<version>\""));
+            }
+        }
     }
     for want in &e.logs {
         if !o.messages.iter().any(|m| matches!(m, Message::Log { msg, .. } if msg == want)) {
@@ -570,7 +629,7 @@ pub fn lang_check(root: &Path, lang: &str, verbose: bool) -> anyhow::Result<()> 
             built = true;
             o
         };
-        let failures = check(&case.expect, &o);
+        let failures = check(lang, &case.expect, &o);
         if failures.is_empty() {
             pass += 1;
             println!("PASS {}", case.name);
@@ -603,7 +662,7 @@ pub fn lang_check(root: &Path, lang: &str, verbose: bool) -> anyhow::Result<()> 
         expect: Expect { answer: Some("3".into()), success: Some(true), ..Default::default() },
     };
     let o = rt.block_on(run_ndjson(&runner, &stub, &case, false));
-    let failures = check(&case.expect, &o);
+    let failures = check(lang, &case.expect, &o);
     if failures.is_empty() {
         pass += 1;
         println!("PASS template stub");
@@ -636,6 +695,15 @@ mod tests {
         assert_eq!(ids, ["csharp", "ruby", "cpp", "javascript"]);
         assert_eq!(p[0].note, ".NET 10");
         assert_eq!(p[2].note, "header-only");
+    }
+
+    #[test]
+    fn catalog_entries_and_issues() {
+        let md = "## Priority\n* ruby\n* dart\n* go\n\n## Catalog\n### Scripting\n| id | language |\n|---|---|\n| ruby | Ruby |\n| `go` | Go |\n\n## Corrections log\n| dart | not a row |\n";
+        let ids = parse_catalog_ids(md);
+        assert_eq!(ids.iter().map(String::as_str).collect::<Vec<_>>(), ["go", "ruby"]);
+        let issues = catalog_issues(&parse_priority(md), &ids, |id| if id == "go" { 3 } else { 0 });
+        assert_eq!(issues, CatalogIssues { missing_entries: vec!["dart".into()], implemented: vec!["go".into()] });
     }
 
     #[test]

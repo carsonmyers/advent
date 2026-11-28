@@ -116,6 +116,7 @@ language = "{{ID}}"
 [build]                        # optional; runs before every run (keep it incremental/cached)
 command = ["..."]
 env = { ... }
+lock = "..."                   # optional: a lock name; steps sharing it never run concurrently
 [run]
 command = ["..."]              # adv appends --event --year --day --part --verbosity --format --input
 env = { ... }                  # values expand ${ADV_ROOT}, ${ADV_SOLUTION_DIR}, ${ENV:NAME}
@@ -131,6 +132,14 @@ parts = {{parts}}
 - `command[0]` is resolved through PATH (`PATHEXT` on Windows) or relative to the solution dir.
   There is **no shell**: no globs, no `&&`, no `$VAR` other than the `${...}` above. Commands run
   in the solution directory.
+- adv appends its flags directly to `[run] command`. If the command is a launcher that parses
+  flags after its subcommand itself (`dotnet run`, `cargo run`, `npm run`, `stack run`, ...), end
+  it with `"--"`. adv rejects the known ones without it; for others, check that
+  `--verbosity`/`--part` reach your program.
+- Build cache paths must be unique per solution when several solutions compile at once. If a
+  shared part (the SDK, `lib/{{ID}}`) must be compiled into one shared output folder, split the
+  build into `[build]` with a `lock` name (guests share their host's: the .NET languages use
+  `"dotnet"`) and a `[run]` that doesn't rebuild. See `templates/csharp/adv.toml.tmpl`.
 - Solutions can live at **any depth** below the repo root, so reach the SDK and `lib/{{ID}}`
   through `${ADV_ROOT}` (manifest) or `{{sdk_rel}}` (source files). Both work; `lang-check`
   scaffolds at depth to test this.
@@ -140,8 +149,7 @@ parts = {{parts}}
 - Build output goes outside the solution dir when the toolchain allows it (e.g.
   `${ADV_ROOT}/.adv/{{ID}}/...`, which is gitignored and shared between solutions). Otherwise
   exclude it in `[watch]` so rebuilds don't retrigger the watcher.
-- Build cache paths must be unique per solution when several solutions compile at once.
-  `{{event}}_{{year}}_{{day2}}_{{name_snake}}` is a good key.
+- Per-solution build cache paths: `{{event}}_{{year}}_{{day2}}_{{name_snake}}` is a good key.
 - The main file: copy the shape of `templates/python/main.py.tmpl` (a header comment, the kit
   cheat-sheet matching `{{parse_hint}}`, the visualization hints, `part1` that logs and returns
   the line count, `part2` as a not-implemented stub). Until the kit exists (T3), the cheat-sheet
@@ -239,6 +247,9 @@ The host's SDK already speaks the protocol. Reuse it rather than reimplementing 
 - **Phase C**: an idiomatic facade over the host kit (extension functions, pipelines, options),
   plus the guest's own conformance runner, which goes through the facade so the guest is tested
   as users see it.
+- `hello` must name the guest (`{{ID}}/<version>`), not the host; `lang-check` checks this. The
+  .NET host has a settable `Emitter.SdkName`, and the TypeScript host takes a `sdk` run option. A
+  host without such a hook needs one: request it.
 - Set `host` and `host_version` in `lang.toml`. Never modify the host's files: if the host needs
   a change (a missing hook, a visibility problem), request it.
 
