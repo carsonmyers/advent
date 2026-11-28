@@ -48,6 +48,7 @@ extension recipes; links are at the end.
 | | `sdk/csharp` | .NET 10 class library `Adv.csproj`, wired into file-based apps by `#:project`; host for fsharp; static `Kit` + file-based conformance runner (tier 3) |
 | | `sdk/fsharp` | guest of csharp: `Adv.FSharp.fsproj` F# wrapper over `Adv.csproj`, per-solution `.fsproj`; curried kit facade + F# conformance runner (tier 3) |
 | | `sdk/dart` | Dart 3.14 library `adv.dart` imported by relative path (no pubspec); invocation, emitter (UTF-8 bytes), Ctx, Input (tier 1) |
+| | `sdk/erlang` | OTP 27+ modules `adv`, `adv_*` compiled by `build.escript` into the shared beam cache `.adv/erlang/lib`; escript solutions; host for elixir, gleam (tier 1) |
 | | `sdk/javascript` | guest of typescript: template + probe only, solutions import the TS SDK and kit; own plain-JS conformance runner (tier 3) |
 
 ## The run lifecycle
@@ -195,6 +196,7 @@ Then the solution:
   - [Python](sdk/python/GUIDE.md)
   - [TypeScript](sdk/typescript/GUIDE.md)
   - [Dart](sdk/dart/GUIDE.md)
+  - [Erlang](sdk/erlang/GUIDE.md)
   - [kit spec](sdk/spec/GUIDE.md), [kit API](sdk/spec/KIT.md)
 - History:
   - [docs/PLAN.md](docs/PLAN.md) (design and status)

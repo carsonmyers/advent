@@ -1212,3 +1212,4 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 ## 2026-11-28 · main (language run: erlang, dart, elixir → T3)
 - mise 2026.11.14 installed via Homebrew (macOS arm64); local `commit.gpgsign`/`tag.gpgsign` off (pinentry blocked agent commits).
 - Merged lang/dart-A: `sdk/dart` (run/runWith, Invocation, Emitter with UTF-8 bytes, Ctx, Input), template with relative imports, lib/dart, probe, 32-check selftest; Dart 3.14.1 (http:dart); lang-check 13/13 (tier 1). Log: docs/log/lang-dart-A.md.
+- Merged lang/erlang-A: `sdk/erlang` (adv, adv_invocation, adv_emit; OTP `json`; raw-byte UTF-8 stdio; `sdk` opt for guests), incremental `build.escript` into `.adv/erlang/lib`, escript template, lib/erlang (`user_lib`), probe; OTP 29.1.3; lang-check 13/13 (tier 1). Log: docs/log/lang-erlang-A.md.

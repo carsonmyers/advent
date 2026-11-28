@@ -142,7 +142,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 ### BEAM
 | id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
 |---|---|---|---|---|---|---|---|---|
-| erlang | Erlang | OTP; **host** | ●● | core:erlang | `escript` with `-pa .adv/beam` (SDK compiled with `erlc` by a build step) | yes (OTP 27 `json`) | M / M / M | Build the SDK `.beam` files once into a shared cache. |
+| erlang | Erlang | OTP; **host** | ●● | core:erlang (macOS ✓; Windows unverified) | `[build]` `escript <sdk_rel>/sdk/erlang/build.escript` (lock `erlang`) compiles SDK + `lib/erlang` into `.adv/erlang/lib/{adv,user}/ebin` (an OTP lib dir); `escript main.erl` with `%%! -pa ...` on line 2 | yes (OTP 27 `json`) | S–M / M / M | OTP 29.1.3 pinned, min 27. Guests load `-pa <root>/.adv/erlang/lib/adv/ebin` (or `ERL_LIBS`) and pass `%{sdk: "<guest>/0.1.0"}` to `adv:run/4`. User lib module can't be named `user` (OTP). |
 | elixir | Elixir | OTP → erlang | ●●● | core:elixir | `elixir -pa <beam cache> main.exs` | yes (1.18 `JSON`) | S / S / S | Same terms as Erlang, so the Erlang kit works directly; add a pipe-friendly `Adv.Kit` wrapper. |
 | gleam | Gleam | OTP → erlang | ●● | aqua:gleam-lang/gleam | `gleam.toml` path dependency; `@external` declarations to the Erlang SDK | — | M / M / L | `gleam_stdlib` comes from hex (network once). Typed externals for every kit function. |
 
@@ -232,6 +232,9 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- erlang (A, 2026-11-28): effort S–M vs. M; OTP 29.1.3 via core:erlang is a precompiled tarball (~5 s, macOS arm64; Windows not yet verified). Also works on OTP 27.3.
+- erlang (A, 2026-11-28): escript reads `%%!` flags only from line 2 (3 after a shebang); `-pa` silently drops missing dirs, so running before the first build fails with `undefined function adv:run/3`.
+- erlang (A, 2026-11-28): set stdio to latin1 + binary and write pre-encoded UTF-8 (else double encoding); non-ASCII binary literals need `/utf8`, format with `~ts`. `user` is an OTP module name. OTP 29 deprecates `catch Expr`. No big stack needed (BEAM stacks grow on the heap).
 - dart (A, 2026-11-28): effort S as estimated; Dart 3.14.1 via `http:dart` installs in ~13 s (macOS arm64; Windows not yet verified). vfox isn't needed.
 - dart (A, 2026-11-28): `dart compile exe -o` doesn't create missing directories, so an AOT build can't target `.adv/dart/<key>`; the template comment builds `main.exe` in the solution dir.
 - dart (A, 2026-11-28): no stack-size flag; recursion overflows at ~13–15k frames on the JIT, ~50–100k AOT (reported cleanly). JIT startup ~0.2 s. Pipe writes are synchronous, so buffered output streams during a long part.
