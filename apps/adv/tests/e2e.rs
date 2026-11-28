@@ -97,19 +97,19 @@ fn write_samples(root: &Path, toml: &str) {
 }
 
 const SAMPLES: &str = r#"
-[[part1]]
+[[sample]]
 input = "1 2 3\n"
-expected = "6"
+expected = { "1" = "6" }
 source = "user"
 
-[[part1]]
+[[sample]]
 input = "10\n-4\n"
-expected = "6"
+expected = { "1" = "6" }
 source = "user"
 
-[[part2]]
+[[sample]]
 input = "a\nb\n\nc\n"
-expected = "3"
+expected = { "2" = "3" }
 source = "user"
 "#;
 
@@ -364,7 +364,7 @@ fn check_echo_pass_fail_and_state() {
     assert!(text(&o).0.contains("PASS  3"));
 
     // A wrong expectation fails with a non-zero exit code.
-    write_samples(p.path(), &SAMPLES.replacen("expected = \"6\"", "expected = \"7\"", 1));
+    write_samples(p.path(), &SAMPLES.replacen("expected = { \"1\" = \"6\" }", "expected = { \"1\" = \"7\" }", 1));
     let o = adv(p.path(), &["check", "-y", "2015", "-d", "1", "-p", "1"]);
     assert_code(&o, 1);
     let (out, _) = text(&o);
@@ -394,7 +394,7 @@ fn check_without_samples_explains() {
     assert_code(&o, 2);
     let (out, _) = text(&o);
     assert!(
-        out.contains("No samples for 2015 day 1 part 1") && out.contains("samples.toml") && out.contains("[[part1]]")
+        out.contains("No samples for 2015 day 1 part 1") && out.contains("samples.toml") && out.contains("[[sample]]")
     );
 }
 

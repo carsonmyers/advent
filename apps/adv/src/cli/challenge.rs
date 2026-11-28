@@ -50,6 +50,7 @@ pub fn render_samples(set: &SampleSet, color: bool) -> String {
             let src = match sample.source {
                 SampleSource::Extracted => "extracted",
                 SampleSource::User => "user",
+                SampleSource::Ai => "ai",
             };
             let exp =
                 sample.expected.as_deref().map(|e| paint_with(color, Tone::CodeEm, e)).unwrap_or_else(|| "?".into());
@@ -81,7 +82,7 @@ pub fn run(ctx: &mut Ctx, sample: bool) -> anyhow::Result<()> {
             }
         };
         let set = merged_samples(&ctx.project, &id, extracted)?;
-        if set.part1.is_empty() && set.part2.is_empty() {
+        if set.samples.is_empty() {
             println!(
                 "No samples for {}. Add your own in {}.",
                 puzzle_label(&id),
@@ -135,10 +136,7 @@ mod tests {
 
     #[test]
     fn samples_text() {
-        let set = SampleSet {
-            part1: vec![Sample { input: "1\n2\n".into(), expected: Some("3".into()), source: SampleSource::User }],
-            part2: vec![],
-        };
+        let set = SampleSet { samples: vec![Sample::new("1\n2\n", SampleSource::User).with(1, "3")], hidden: vec![] };
         assert_eq!(render_samples(&set, false), "Part 1 · sample 1 (user)  expected: 3\n  │ 1\n  │ 2\n\n");
     }
 }

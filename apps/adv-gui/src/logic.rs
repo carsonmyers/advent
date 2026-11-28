@@ -93,10 +93,14 @@ pub fn format_duration(d: Duration) -> String {
     }
 }
 
-/// Human label of a run key: `sample 1` / `real input`.
-pub fn input_label(k: &InputKindKey) -> String {
+/// Human label of a run key: `sample 1` / `real input`. `part_indices` are the merged indices of
+/// the part's samples in order (`PartSample::index`): the number is the position within the part.
+pub fn input_label(k: &InputKindKey, part_indices: &[usize]) -> String {
     match k {
-        InputKindKey::Sample(i) => format!("sample {}", i + 1),
+        InputKindKey::Sample(i) => match part_indices.iter().position(|x| x == i) {
+            Some(n) => format!("sample {}", n + 1),
+            None => format!("sample #{i}"),
+        },
         InputKindKey::Real => "real input".into(),
     }
 }
@@ -403,8 +407,9 @@ mod tests {
         assert_eq!(format_duration(Duration::from_micros(789)), "789 µs");
         assert_eq!(format_duration(Duration::from_millis(56)), "56 ms");
         assert_eq!(format_duration(Duration::from_millis(1234)), "1.234 s");
-        assert_eq!(input_label(&InputKindKey::Sample(0)), "sample 1");
-        assert_eq!(input_label(&InputKindKey::Real), "real input");
+        assert_eq!(input_label(&InputKindKey::Sample(0), &[0]), "sample 1");
+        assert_eq!(input_label(&InputKindKey::Sample(3), &[1, 3]), "sample 2");
+        assert_eq!(input_label(&InputKindKey::Real, &[]), "real input");
         assert_eq!(short_solution("solutions/2025/day01/rust"), "rust");
         assert_eq!(short_solution("x\\y\\"), "y");
         assert_eq!(short_solution("plain"), "plain");

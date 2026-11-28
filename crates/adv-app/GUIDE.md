@@ -71,13 +71,13 @@ events each tick; the waker is optional.
 |---|---|
 | `Open(id)` | creates the session immediately (user samples, selection from `state.last_solution` else the first candidate, `has_real_input`), persists `open_tabs`, then in the background sniffs the cached input, loads the description (cache or fetch; skipped when locked or offline), merges extracted + user samples, and **runs the samples** of the first unsolved, visible part that has a selection (else the highest selected part). Accepted answers shown on the page are copied into `state.solved` |
 | `Close(id)` | cancels its runs, removes it, persists `open_tabs` |
-| `RunSample { part, solution, sample }` | runs the samples (all, or one index) with `sample_verbosity`. Inputs run **in order in one task**, building only for the first. Records of sample indices that no longer exist are dropped |
+| `RunSample { part, solution, sample }` | runs the part's samples (all, or one merged index) with `sample_verbosity`. Inputs run **in order in one task**, building only for the first. Records of sample indices that no longer apply to the part are dropped |
 | `RunReal { part, solution }` | fetches the input if needed (offline: cache only), then runs it with `real_verbosity`. **Only ever started by this command** |
 | `Cancel { part }` | cancels every in-flight run of that part |
 | `Submit { part, answer }` | judged locally first: KnownWrong (rejected before / outside bounds) and Fail (differs from the accepted answer) are refused with `Error`; an already accepted answer gives a `Notice` and is not sent. Otherwise `provider.submit` → `state.record_submission` (+ `cursor`) → `Submitted`. On Correct/WrongLevel: description refresh (part 2 appears), progress re-fetch, tree rebuild |
 | `Fetch(id)` | force-refreshes the description and fetches the input |
 | `PickSolution { part, solution }` | updates the selection and `state.last_solution`, re-runs the samples |
-| `SetSample` / `RemoveSample` | edits `.adv/puzzles/<event>/<set>/<dd>/samples.toml`. When that part has no user samples yet, it is first seeded from the session's merged samples, so extracted ones are kept. Set samples get `source = user`. Then the session samples are re-merged and re-run. Removing the last user sample of a part falls back to the extracted ones (`SampleSet::merged` rules) |
+| `SetSample { puzzle, index, sample }` / `RemoveSample { part, index }` / `ResetSamples(puzzle)` | edit `.adv/puzzles/<event>/<set>/<dd>/samples.toml` through `SampleSet::{set_sample, remove_sample, reset}` (indices are merged-list indices; editing a fetched sample hides it and stores a copy with `replaces`; removing hides a fetched sample for that part or takes the part off a user sample; reset un-hides and drops the copies). The session samples are re-merged and **nothing runs**: results follow their sample to its new index (`Merged::index_map`); a changed answer re-judges the stored answer (and the tree badge), a changed input sets `RunRecord::stale`, a sample gone from the part drops its results. In-flight runs whose index moves are cancelled. A description re-fetch remaps results the same way |
 | `Scaffold(req)` | `adv_core::scaffold::scaffold`, `Scaffolded`; the dir is remembered (`State::record_scaffold`: `known_solutions`, `last_template`, `last_solution_parent`), `new_solution_defaults` refreshed, watcher restarted, rediscovery |
 | `AddSolutions(dir)` | `adv_core::registry::scan` (the dir itself if it is a solution, else every solution below it); each is remembered in `known_solutions`; a `Notice` (or `NoSolutionsFound(dir)` when none, which the GUI turns into a dialog and the TUI into an error), watcher restart, rediscovery |
 | `ForgetSolution(dir)` | drops the remembered solutions at or below `dir` from `known_solutions`; a `Notice` (or `Error` when none), watcher restart, rediscovery |
@@ -186,7 +186,10 @@ solved twice elsewhere) and break "unknown ≠ 0". Once data exists, local solve
   * a real run only on `RunReal`
   * Submit: Correct (state, tree, part 2 appears; re-submit not sent), KnownWrong refused (too low,
     already rejected), RateLimited recorded
-  * SetSample/RemoveSample persisting overrides (seeded) and re-running, with a Fail badge
+  * SetSample/RemoveSample/ResetSamples: adding runs nothing and keeps the fetched samples; an
+    answer edit re-judges (Fail badge) and an input edit marks the result stale, both without a
+    run; removals drop results and shift later indices; reset restores hidden fetched samples;
+    a re-fetch keeps user additions and moves their results
   * Scaffold from a fixture template
   * AddSolutions (one folder, many, none → `NoSolutionsFound`) remembered across restarts;
     `ReloadConfig` picking up a solution root added through `Project::add_solution_root`, a broken file

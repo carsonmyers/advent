@@ -135,12 +135,8 @@ fn session() -> PuzzleSession {
             fetched_at: chrono::Utc::now(),
         }),
         samples: SampleSet {
-            part1: vec![Sample {
-                input: "1\n2\n3\n".into(),
-                expected: Some("6".into()),
-                source: SampleSource::Extracted,
-            }],
-            part2: vec![],
+            samples: vec![Sample::new("1\n2\n3\n", SampleSource::Extracted).with(1, "6")],
+            hidden: vec![],
         },
         input_shape: None,
         has_real_input: false,

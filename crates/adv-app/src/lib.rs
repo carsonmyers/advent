@@ -63,8 +63,9 @@ pub enum Command {
     ForgetSolution(PathBuf),
     Open(PuzzleId),
     Close(PuzzleId),
-    /// Run samples for a part (all samples if `sample` is `None`). `solution = None` → the
-    /// session's selected solution for that part.
+    /// Run samples for a part (all of the part's samples if `sample` is `None`; otherwise the
+    /// merged-list index, as in [`InputKindKey::Sample`]). `solution = None` → the session's
+    /// selected solution for that part.
     RunSample {
         part: PartRef,
         solution: Option<SolutionId>,
@@ -89,16 +90,26 @@ pub enum Command {
         part: PartRef,
         solution: SolutionId,
     },
-    /// Replace/add (`index = None`) a user sample for a part; persisted to the overrides file.
+    /// Replace the sample at `index` of the session's merged list (`session.samples`), or add one
+    /// (`index = None`). `sample.expected` lists every part it applies to (keep the entries of
+    /// parts you are not editing). Editing a fetched sample hides it and stores your copy in its
+    /// place. Persisted to the user samples file; nothing is re-run: results are re-judged
+    /// (answer changed) or marked [`RunRecord::stale`] (input changed).
     SetSample {
-        part: PartRef,
+        puzzle: PuzzleId,
         index: Option<usize>,
         sample: Sample,
     },
+    /// Take merged sample `index` away from `part.part`: a user sample with no parts left is
+    /// deleted, a fetched one is hidden for that part. Its results are dropped and later sample
+    /// indices shift down.
     RemoveSample {
         part: PartRef,
         index: usize,
     },
+    /// "Reset to fetched samples": un-hide every fetched sample and drop your edited copies of
+    /// them; samples you added are kept.
+    ResetSamples(PuzzleId),
     /// Create a solution from a template. On success it is remembered, and its template and
     /// parent folder become the next [`AppCore::new_solution_defaults`].
     Scaffold(ScaffoldRequest),
@@ -152,6 +163,9 @@ pub struct RunKey {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum InputKindKey {
+    /// Index in the session's merged sample list (`session.samples.samples`), shared by all
+    /// parts. Show it to users as the position within the part
+    /// ([`SampleSet::position_in_part`]).
     Sample(usize),
     Real,
 }
@@ -176,6 +190,9 @@ pub struct RunRecord {
     pub log: Vec<LogLine>,
     pub timeline: adv_viz::Timeline,
     pub started_at: chrono::DateTime<chrono::Utc>,
+    /// The sample's input was edited after this run (the result is kept but outdated). A new
+    /// run starts a fresh record, which clears it.
+    pub stale: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -531,6 +548,7 @@ impl RunRecord {
             log: Vec::new(),
             timeline: adv_viz::Timeline::new(kinds, adv_viz::TimelineConfig::default()),
             started_at: chrono::Utc::now(),
+            stale: false,
         }
     }
 }

@@ -6,7 +6,7 @@
 
 use super::*;
 use adv_core::doc::{Block, Doc, Inline};
-use adv_core::samples::{Sample, SampleSet, SampleSource};
+use adv_core::samples::{Sample, SampleSet, SampleSource, input_hash};
 use regex::Regex;
 use scraper::{ElementRef, Html, Node, Selector};
 use std::sync::LazyLock;
@@ -417,29 +417,34 @@ fn refers_back(p: &str) -> bool {
 /// * Part 1 falls back to the article's first `<pre><code>` when no paragraph says "example".
 /// * Part 2 gets its own input only from a `<pre><code>` whose preceding "…example…" paragraph
 ///   doesn't refer back to the earlier one ("above", "same", "previous", "earlier", "before");
-///   otherwise it reuses part 1's input with part 2's expected answer (if one was found).
+///   otherwise part 2 is added to part 1's sample with part 2's expected answer (if one was
+///   found). Nothing else is shared between the parts.
+/// * A missing answer is recorded as `""` (applies, answer unknown).
 /// * Inputs are entity-decoded (by the HTML parser) and end with a newline.
 pub fn extract_samples(article_htmls: &[String]) -> SampleSet {
     let mut set = SampleSet::default();
     let scans: Vec<ArticleSamples> = article_htmls.iter().map(|h| scan_article(h)).collect();
     let p1_input = scans.first().and_then(|s| s.after_example.first().map(|(t, _)| t.clone()).or(s.first_pre.clone()));
     if let (Some(s1), Some(input)) = (scans.first(), &p1_input) {
-        set.part1.push(Sample { input: input.clone(), expected: s1.expected.clone(), source: SampleSource::Extracted });
+        set.samples
+            .push(Sample::new(input.clone(), SampleSource::Extracted).with(1, s1.expected.clone().unwrap_or_default()));
     }
     if let Some(s2) = scans.get(1) {
         let own = s2.after_example.iter().find(|(_, p)| !refers_back(p));
-        match (own, &p1_input) {
-            (Some((input, _)), _) => set.part2.push(Sample {
-                input: input.clone(),
-                expected: s2.expected.clone(),
-                source: SampleSource::Extracted,
-            }),
-            (None, Some(input)) if s2.expected.is_some() => set.part2.push(Sample {
-                input: input.clone(),
-                expected: s2.expected.clone(),
-                source: SampleSource::Extracted,
-            }),
-            _ => {}
+        let expected = s2.expected.clone().unwrap_or_default();
+        match own {
+            Some((input, _)) => match set.samples.iter_mut().find(|s| s.hash() == input_hash(input)) {
+                Some(s) => {
+                    s.expected.insert(2, expected);
+                }
+                None => set.samples.push(Sample::new(input.clone(), SampleSource::Extracted).with(2, expected)),
+            },
+            None if s2.expected.is_some() => {
+                if let Some(s) = set.samples.first_mut() {
+                    s.expected.insert(2, expected);
+                }
+            }
+            None => {}
         }
     }
     set

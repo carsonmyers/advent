@@ -179,7 +179,10 @@ pub struct SampleForm {
     /// `None` = add a new sample.
     pub index: Option<usize>,
     pub input: TextArea,
+    /// This part's expected answer.
     pub expected: String,
+    /// The sample's whole part → answer map (other parts are kept as they are).
+    pub parts: std::collections::BTreeMap<u8, String>,
     /// 0 = input, 1 = expected.
     pub field: usize,
 }
@@ -202,15 +205,12 @@ impl SampleForm {
         ModalResult::Stay
     }
     fn save(&self) -> Effect {
-        let expected = self.expected.trim();
+        let mut expected = self.parts.clone();
+        expected.insert(self.part.part, self.expected.trim().to_string());
         Effect::Send(Command::SetSample {
-            part: self.part.clone(),
+            puzzle: self.part.puzzle.clone(),
             index: self.index,
-            sample: Sample {
-                input: self.input.text(),
-                expected: (!expected.is_empty()).then(|| expected.to_string()),
-                source: SampleSource::User,
-            },
+            sample: Sample { input: self.input.text(), expected, source: SampleSource::User, replaces: None },
         })
     }
 }

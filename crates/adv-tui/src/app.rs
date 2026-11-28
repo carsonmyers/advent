@@ -367,7 +367,18 @@ impl TabState {
 
     /// Selectable inputs for `part`: every sample, then the real input.
     pub fn inputs(&self, part: u8) -> Vec<InputKindKey> {
-        (0..self.snap.samples.for_part(part).len()).map(InputKindKey::Sample).chain([InputKindKey::Real]).collect()
+        self.snap
+            .samples
+            .for_part(part)
+            .iter()
+            .map(|s| InputKindKey::Sample(s.index))
+            .chain([InputKindKey::Real])
+            .collect()
+    }
+
+    /// Merged index of the `pos`-th sample (0-based) of `part`.
+    pub fn sample_index(&self, part: u8, pos: usize) -> Option<usize> {
+        self.snap.samples.for_part(part).get(pos).map(|s| s.index)
     }
 
     pub fn current_input(&self, part: u8, sol: &SolutionId) -> InputKindKey {
@@ -392,7 +403,7 @@ impl TabState {
         if let Some(r) = samples.iter().find(|r| !matches!(r.verdict, Some(Verdict::Pass))) {
             return r.key.input.clone();
         }
-        InputKindKey::Sample(0)
+        InputKindKey::Sample(self.sample_index(part, 0).unwrap_or(0))
     }
 
     /// `(part, key)` of the run the Output/Log views show.
@@ -1168,12 +1179,9 @@ fn update_inner(app: &mut App, action: Action) {
         }
         Action::RunSelected => {
             let Some(t) = app.tab() else { return };
-            let n = t.snap.samples.for_part(t.current_part()).len();
-            if t.runs_cursor.min(n) == n {
-                update(app, Action::RunReal);
-            } else {
-                let i = t.runs_cursor;
-                run_samples(app, Some(i));
+            match t.sample_index(t.current_part(), t.runs_cursor) {
+                None => update(app, Action::RunReal),
+                Some(i) => run_samples(app, Some(i)),
             }
         }
         Action::EditSample => edit_sample(app, false),
@@ -1181,18 +1189,17 @@ fn update_inner(app: &mut App, action: Action) {
         Action::RemoveSample => {
             let Some(t) = app.tab() else { return };
             let part = t.part_ref();
-            let samples = t.snap.samples.for_part(part.part);
-            let i = t.runs_cursor;
-            if i >= samples.len() {
+            let pos = t.runs_cursor;
+            let Some(index) = t.sample_index(part.part, pos) else {
                 return app.notice("select a sample to remove");
-            }
+            };
             app.modal = Some(Modal::Confirm {
                 title: "Remove sample".into(),
                 lines: vec![
-                    format!("Remove sample {} of {} part {}?", i + 1, part.puzzle, part.part),
-                    "Removing the last user sample falls back to the extracted ones.".into(),
+                    format!("Remove sample {} of {} part {}?", pos + 1, part.puzzle, part.part),
+                    "A removed fetched sample comes back with a reset to the fetched samples.".into(),
                 ],
-                on_yes: vec![Effect::Send(Command::RemoveSample { part, index: i })],
+                on_yes: vec![Effect::Send(Command::RemoveSample { part, index })],
             });
         }
     }
@@ -1424,12 +1431,11 @@ fn new_solution(app: &mut App) {
 fn edit_sample(app: &mut App, add: bool) {
     let Some(t) = app.tab() else { return app.notice("open a puzzle first") };
     let part = t.part_ref();
-    let samples = t.snap.samples.for_part(part.part);
     let (index, sample) = if add {
-        (None, Sample { input: String::new(), expected: None, source: SampleSource::User })
+        (None, Sample::new("", SampleSource::User))
     } else {
-        match samples.get(t.runs_cursor) {
-            Some(s) => (Some(t.runs_cursor), s.clone()),
+        match t.sample_index(part.part, t.runs_cursor) {
+            Some(i) => (Some(i), t.snap.samples.samples[i].clone()),
             None => return app.notice("select a sample to edit (or press a to add one)"),
         }
     };
@@ -1437,10 +1443,11 @@ fn edit_sample(app: &mut App, add: bool) {
         app.effects.push(Effect::EditExternal { part, index, sample });
     } else {
         app.modal = Some(Modal::Sample(SampleForm {
-            part,
             index,
             input: if sample.input.is_empty() { TextArea::default() } else { TextArea::from_text(&sample.input) },
-            expected: sample.expected.unwrap_or_default(),
+            expected: sample.expected.get(&part.part).cloned().unwrap_or_default(),
+            parts: sample.expected,
+            part,
             field: 0,
         }));
     }
@@ -1649,8 +1656,7 @@ mod tests {
         t.snap.loaded = true;
         t.snap.visible_parts = 1;
         t.snap.selected.insert(1, sol("fast"));
-        t.snap.samples.part1 =
-            vec![Sample { input: "1\n2\n".into(), expected: Some("3".into()), source: SampleSource::Extracted }];
+        t.snap.samples.samples = vec![Sample::new("1\n2\n", SampleSource::Extracted).with(1, "3")];
         let s = summary(1, sol("fast"), InputKindKey::Sample(0), frames, running);
         t.snap.runs.insert((1, s.key.clone()), s);
         t.sync_shown();
@@ -2195,7 +2201,7 @@ mod tests {
         update(&mut app, key(KeyCode::Enter));
         let cmds = sends(&mut app);
         let [Command::SetSample { index: Some(0), sample, .. }] = cmds.as_slice() else { panic!("{cmds:?}") };
-        assert_eq!((sample.input.as_str(), sample.expected.as_deref()), ("1\n29\n", Some("4")));
+        assert_eq!((sample.input.as_str(), sample.expected_for(1)), ("1\n29\n", Some("4")));
         // External editor.
         app.editor = Some("vi".into());
         update(&mut app, key(KeyCode::Char('a')));

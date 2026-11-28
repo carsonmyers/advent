@@ -91,12 +91,8 @@ impl Provider for FakeProvider {
             title: format!("Fake Day {}", id.puzzle),
             parts: vec![PartDescription { part: 1, doc, answer: None }],
             samples: SampleSet {
-                part1: vec![Sample {
-                    input: "1\n2\n3\n".into(),
-                    expected: Some("6".into()),
-                    source: SampleSource::Extracted,
-                }],
-                part2: vec![],
+                samples: vec![Sample::new("1\n2\n3\n", SampleSource::Extracted).with(1, "6")],
+                hidden: vec![],
             },
             fetched_at: Utc::now(),
         })
