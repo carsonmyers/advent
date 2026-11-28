@@ -139,6 +139,87 @@ async fn ignored_paths_produce_nothing() {
     expect_solution(&mut rx, &id("a"), "after ignored").await;
 }
 
+fn no_solution_events(seen: &[WatchEvent]) -> bool {
+    !seen.iter().any(|e| matches!(e, WatchEvent::SolutionsChanged(_)))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn identical_rewrite_is_ignored() {
+    let (_tmp, root, reg) = fixture(&["a"]);
+    let dir = root.join("a");
+    let (_w, mut rx) = start(vec![root.clone()], reg);
+    tokio::time::sleep(SETTLE).await;
+    let a = id("a");
+
+    // Same bytes as the fixture wrote (an editor saving an unmodified buffer on focus loss).
+    fs::write(dir.join("main.py"), "print(1)\n").unwrap();
+    fs::write(dir.join("main.py"), "print(1)\n").unwrap();
+    // Same bytes via temp + rename over the original (atomic save).
+    fs::write(dir.join("main.py.tmp"), "print(1)\n").unwrap();
+    fs::rename(dir.join("main.py.tmp"), dir.join("main.py")).unwrap();
+    // An identical manifest rewrite is not a manifest change either.
+    fs::write(dir.join("adv.toml"), "name = \"x\"\n").unwrap();
+    let seen = drain(&mut rx, Duration::from_millis(1500)).await;
+    assert!(no_solution_events(&seen), "identical rewrite produced events: {seen:?}");
+    assert!(!seen.contains(&WatchEvent::ManifestsChanged), "identical adv.toml rewrite: {seen:?}");
+
+    // A real content change still fires.
+    fs::write(dir.join("main.py"), "print(2)\n").unwrap();
+    expect_solution(&mut rx, &a, "content change").await;
+    // ...and writing the new content again does not.
+    drain(&mut rx, SETTLE).await;
+    fs::write(dir.join("main.py"), "print(2)\n").unwrap();
+    let seen = drain(&mut rx, Duration::from_millis(1500)).await;
+    assert!(no_solution_events(&seen), "second identical rewrite produced events: {seen:?}");
+
+    // A new file is reported even though nothing about it was cached.
+    fs::write(dir.join("new.py"), "x = 1\n").unwrap();
+    expect_solution(&mut rx, &a, "new file").await;
+    // Deleted and recreated with the same bytes: both steps count.
+    drain(&mut rx, SETTLE).await;
+    fs::remove_file(dir.join("new.py")).unwrap();
+    expect_solution(&mut rx, &a, "delete").await;
+    drain(&mut rx, SETTLE).await;
+    fs::write(dir.join("new.py"), "x = 1\n").unwrap();
+    expect_solution(&mut rx, &a, "recreate").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn metadata_only_change_is_ignored() {
+    let (_tmp, root, reg) = fixture(&["a"]);
+    let file = root.join("a").join("main.py");
+    let (_w, mut rx) = start(vec![root.clone()], reg);
+    tokio::time::sleep(SETTLE).await;
+
+    let f = fs::OpenOptions::new().write(true).open(&file).unwrap();
+    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(60)).unwrap();
+    drop(f);
+    let mut perms = fs::metadata(&file).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&file, perms.clone()).unwrap();
+    #[allow(clippy::permissions_set_readonly_false)]
+    perms.set_readonly(false);
+    fs::set_permissions(&file, perms).unwrap();
+    let seen = drain(&mut rx, Duration::from_millis(1500)).await;
+    assert!(no_solution_events(&seen), "metadata change produced events: {seen:?}");
+
+    fs::write(&file, "print(5)\n").unwrap();
+    expect_solution(&mut rx, &id("a"), "after metadata").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn set_registry_seeds_cache() {
+    let (_tmp, root, reg) = fixture(&["a"]);
+    let (w, mut rx) = start(vec![root.clone()], Registry::default());
+    tokio::time::sleep(SETTLE).await;
+    w.set_registry(reg);
+    fs::write(root.join("a").join("main.py"), "print(1)\n").unwrap();
+    let seen = drain(&mut rx, Duration::from_millis(1500)).await;
+    assert!(no_solution_events(&seen), "identical rewrite after set_registry: {seen:?}");
+    fs::write(root.join("a").join("main.py"), "print(7)\n").unwrap();
+    expect_solution(&mut rx, &id("a"), "real change after set_registry").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn new_manifest_in_new_dir() {
     let (_tmp, root, reg) = fixture(&["a"]);
