@@ -24,10 +24,16 @@ defmodule Adv do
 
       Adv.run(&Main.part1/2, &Main.part2/2)
 
+  Views (sent at verbosity >= 2, free otherwise) are created with `grid/4`, `array/4`, ...,
+  `custom/5` and changed with `Adv.Grid`, `Adv.Array`, ... (see `Adv.View`); `frame/2` ends a
+  timeline step and `layout/2` arranges them.
+
   Exit codes: 0 ok; 1 the part raised, threw or exited, or returned `nil`/`:ok` (a missing
   result); 2 bad flags or an unknown part; 3 not implemented (`Adv.not_implemented/0`, or a part
   given as `nil`).
   """
+
+  alias Adv.Internal
 
   @version "0.1.0"
   @sdk_name "elixir/" <> @version
@@ -96,7 +102,7 @@ defmodule Adv do
 
   defp emit_log(ctx, level, msg) do
     if :adv.verbosity(ctx) >= 1 do
-      apply(:adv, level, [ctx, text(msg)])
+      apply(:adv, level, [ctx, to_text(msg)])
     end
 
     :ok
@@ -110,7 +116,7 @@ defmodule Adv do
   @spec value(ctx(), atom() | String.t(), term()) :: :ok
   def value(ctx, name, value) do
     if :adv.verbosity(ctx) >= 1 do
-      :adv.value(ctx, text(name), json(value))
+      :adv.value(ctx, to_text(name), json(value))
     end
 
     :ok
@@ -122,7 +128,7 @@ defmodule Adv do
   """
   @spec progress(ctx(), number(), number() | nil, String.t() | nil) :: :ok
   def progress(ctx, done, total \\ nil, label \\ nil) do
-    :adv.progress(ctx, done, undef(total), if(label == nil, do: :undefined, else: text(label)))
+    :adv.progress(ctx, done, undef(total), if(label == nil, do: :undefined, else: to_text(label)))
   end
 
   @doc """
@@ -153,13 +159,155 @@ defmodule Adv do
   @spec invocation(ctx()) :: map()
   def invocation(ctx), do: :adv.invocation(ctx)
 
+  # ------------------------------------------------------------------------- views
+
+  @typedoc """
+  Constructor options: a title (string or atom), or a keyword list with `:title`, `:props` (a
+  map or keyword list of extra `view` props) and the kind's builders (`grid: :palette,
+  :cell_width, :rulers`; `map: :sorted`; `graph: :directed`; `code: :pc`; `memory: :base,
+  :radix, :width`).
+  """
+  @type view_opts :: String.t() | atom() | keyword()
+
+  @doc """
+  True when views are emitted (ndjson and verbosity >= 2). View calls are free otherwise, so use
+  this only to skip expensive preparation.
+  """
+  @spec viz?(ctx()) :: boolean()
+  def viz?(ctx), do: :adv.viz(ctx)
+
+  @doc """
+  A grid view (see `Adv.Grid`). `rows`: a string with newlines, or a list of rows (strings, one
+  cell per character, or lists of cell values). Options: `:title`, `:props`, `:palette`,
+  `:cell_width`, `:rulers`.
+
+      Adv.grid(ctx, :map, lines(input), title: "Map", palette: %{"#" => "#666666"})
+  """
+  @spec grid(ctx(), term(), String.t() | list(), view_opts()) :: Adv.View.t()
+  def grid(ctx, id, rows \\ [], opts \\ []) do
+    {host, builders} = Internal.view_opts(opts, [], [:palette, :cell_width, :rulers])
+    ctx |> :adv.grid(id, rows, host) |> Internal.build(Adv.Grid, builders)
+  end
+
+  @doc "An array view (see `Adv.Array`). Items are JSON values. Options: `:title`, `:props`."
+  @spec array(ctx(), term(), Enumerable.t(), view_opts()) :: Adv.View.t()
+  def array(ctx, id, items \\ [], opts \\ []) do
+    {host, _} = Internal.view_opts(opts, [], [])
+    :adv.array(ctx, id, Adv.Array.items(items), host)
+  end
+
+  @doc """
+  A map view (see `Adv.Map`): a map or a list of `{key, value}`. Options: `:title`, `:props`,
+  `:sorted`.
+  """
+  @spec map(ctx(), term(), map() | list(), view_opts()) :: Adv.View.t()
+  def map(ctx, id, entries \\ [], opts \\ []) do
+    {host, builders} = Internal.view_opts(opts, [], [:sorted])
+    ctx |> :adv.map(id, Internal.entries(entries), host) |> Internal.build(Adv.Map, builders)
+  end
+
+  @doc "A tree view (see `Adv.Tree`). Options: `:title`, `:props`."
+  @spec tree(ctx(), term(), list(), view_opts()) :: Adv.View.t()
+  def tree(ctx, id, nodes \\ [], opts \\ []) do
+    {host, _} = Internal.view_opts(opts, [], [])
+    :adv.tree(ctx, id, nodes, host)
+  end
+
+  @doc """
+  A graph view (see `Adv.Graph`): `{nodes, edges}` or `%{nodes: .., edges: ..}`. Options:
+  `:title`, `:props`, `:directed`.
+  """
+  @spec graph(ctx(), term(), {list(), list()} | map(), view_opts()) :: Adv.View.t()
+  def graph(ctx, id, graph \\ {[], []}, opts \\ []) do
+    {host, builders} = Internal.view_opts(opts, [], [:directed])
+    ctx |> :adv.graph(id, graph, host) |> Internal.build(Adv.Graph, builders)
+  end
+
+  @doc """
+  A code view (see `Adv.Code`): a list of lines, or a string with newlines. Options: `:title`,
+  `:props`, `:pc` (the initial program counter).
+  """
+  @spec code(ctx(), term(), [String.t()] | String.t(), view_opts()) :: Adv.View.t()
+  def code(ctx, id, lines \\ [], opts \\ []) do
+    {host, _} = Internal.view_opts(opts, [:pc], [])
+    :adv.code(ctx, id, lines, host)
+  end
+
+  @doc """
+  A memory view (see `Adv.Memory`): a list of integers. Options: `:title`, `:props`, `:base`
+  (the first cell's address), `:radix`, `:width`.
+  """
+  @spec memory(ctx(), term(), Enumerable.t(), view_opts()) :: Adv.View.t()
+  def memory(ctx, id, cells \\ [], opts \\ []) do
+    {host, builders} = Internal.view_opts(opts, [:base], [:radix, :width])
+    ctx |> :adv.memory(id, Enum.to_list(cells), host) |> Internal.build(Adv.Memory, builders)
+  end
+
+  @doc """
+  A series view (see `Adv.Series`): a map from a name to a list of numbers. Options: `:title`,
+  `:props`.
+  """
+  @spec series(ctx(), term(), map() | list(), view_opts()) :: Adv.View.t()
+  def series(ctx, id, series \\ %{}, opts \\ []) do
+    {host, _} = Internal.view_opts(opts, [], [])
+    :adv.series(ctx, id, series, host)
+  end
+
+  @doc "A text view (see `Adv.Text`). Options: `:title`, `:props`."
+  @spec text(ctx(), term(), String.t(), view_opts()) :: Adv.View.t()
+  def text(ctx, id, text \\ "", opts \\ []) do
+    {host, _} = Internal.view_opts(opts, [], [])
+    :adv.text(ctx, id, text, host)
+  end
+
+  @doc """
+  A view of a custom `kind`, rendered by a viewer plugin (see `Adv.Custom`). `data`, unless
+  `nil`, is the first snapshot (JSON). Options: `:title`, `:props`.
+  """
+  @spec custom(ctx(), String.t() | atom(), term(), term(), view_opts()) :: Adv.View.t()
+  def custom(ctx, kind, id, data \\ nil, opts \\ []) do
+    {host, _} = Internal.view_opts(opts, [], [])
+    data = if data == nil, do: nil, else: json(data)
+    :adv.custom(ctx, kind, id, data, host)
+  end
+
+  @doc """
+  End a timeline step, with an optional label: text, or a 0-arity function returning text (only
+  called when views are on).
+  """
+  @spec frame(ctx(), term()) :: :ok
+  def frame(ctx, label \\ nil), do: :adv.frame(ctx, label)
+
+  @doc """
+  Arrange the views: a view handle or id, or a node from `Adv.Layout`
+  (`Adv.Layout.row([grid, :regs], [3, 1])`).
+  """
+  @spec layout(ctx(), term()) :: :ok
+  def layout(ctx, root), do: :adv.layout(ctx, root)
+
+  @doc "Write buffered output now (it is otherwise written at most every 50 ms, and at the end)."
+  @spec flush(ctx()) :: :ok
+  def flush(ctx), do: :adv.flush(ctx)
+
+  @doc """
+  The handle of a view declared earlier in this run, or `nil`. When views are off this is the
+  null view, so the result can be used unconditionally.
+  """
+  @spec find_view(ctx(), term()) :: Adv.View.t() | nil
+  def find_view(ctx, id) do
+    case :adv.find_view(ctx, id) do
+      :undefined -> nil
+      view -> view
+    end
+  end
+
   # ------------------------------------------------------------------------- misc
 
   @doc "End the current part as not implemented (exit code 3), optionally with a detail."
   @spec not_implemented(term()) :: no_return()
   def not_implemented(detail \\ nil)
   def not_implemented(nil), do: :adv.not_implemented()
-  def not_implemented(detail), do: :adv.not_implemented(text(detail))
+  def not_implemented(detail), do: :adv.not_implemented(to_text(detail))
 
   @doc "The name sent in `hello` (`\"elixir/0.1.0\"`)."
   @spec sdk_name() :: String.t()
@@ -169,24 +317,7 @@ defmodule Adv do
   @spec version() :: String.t()
   def version, do: @version
 
-  # ------------------------------------------------------------------------- helpers
-
-  defp text(s) when is_binary(s), do: s
-  defp text(a) when is_atom(a), do: Atom.to_string(a)
-  defp text(t), do: inspect(t)
-
-  defp undef(nil), do: :undefined
-  defp undef(x), do: x
-
-  # Terms the host's JSON encoder writes the Elixir way: nil is null, maps with string keys.
-  defp json(nil), do: :null
-  defp json(x) when is_binary(x) or is_number(x) or is_boolean(x) or is_atom(x), do: x
-  defp json(%_{} = s), do: inspect(s)
-  defp json(m) when is_map(m), do: Map.new(m, fn {k, v} -> {text(k), json(v)} end)
-
-  defp json(l) when is_list(l) do
-    if List.improper?(l), do: inspect(l), else: Enum.map(l, &json/1)
-  end
-
-  defp json(t), do: inspect(t)
+  defp to_text(t), do: Internal.text(t)
+  defp undef(x), do: Internal.undef(x)
+  defp json(x), do: Internal.json(x)
 end

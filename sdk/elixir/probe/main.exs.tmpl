@@ -12,6 +12,10 @@ defmodule Main do
     Adv.log(ctx, "lines=#{n}")
     Adv.value(ctx, :lines, n)
     Adv.log(ctx, "lib=#{User.lcm([1, 2, 3])}")
+
+    grid = Adv.grid(ctx, :probe, ["#..", "..#"], title: "Probe")
+    Adv.Grid.set(grid, {1, 0}, ?@)
+    Adv.frame(ctx, "f1")
     n
   end
 
