@@ -172,6 +172,104 @@ fn samples_part2_new_example() {
     assert_eq!(p2[0].expected.as_deref(), Some("5"));
 }
 
+/// `(input, expected map)` of every sample, for compact assertions.
+fn rows(s: &adv_core::samples::SampleSet) -> Vec<(String, Vec<(u8, String)>)> {
+    s.samples.iter().map(|s| (s.input.clone(), s.expected.iter().map(|(p, e)| (*p, e.clone())).collect())).collect()
+}
+
+fn row(input: &str, parts: &[(u8, &str)]) -> (String, Vec<(u8, String)>) {
+    (input.to_string(), parts.iter().map(|(p, e)| (*p, e.to_string())).collect())
+}
+
+#[test]
+fn samples_inline_list_items() {
+    let d = parse::day_page(&PuzzleId::aoc(2015, 4), include_str!("fixtures/day_inline_examples.html")).unwrap();
+    assert_eq!(
+        rows(&d.samples),
+        vec![
+            // "`ab` and `ba` both ring `3`": two inputs; part 2 adds its answer to the same input.
+            row("ab\n", &[(1, "3"), (2, "4")]),
+            row("ba\n", &[(1, "3")]),
+            row("aab\n", &[(1, "4")]),
+            row("aba\n", &[(1, "4")]),
+            row("baa\n", &[(1, "4")]),
+            // The item's last emphasised code, not the intermediate one.
+            row("bbb\n", &[(1, "6")]),
+            // Nothing from the rules list (before any example), the per-line verdict (`abba` …
+            // `bb`), or the list explaining the inline example `3x4` of its paragraph.
+            row("aaaa\n", &[(2, "8")]),
+        ]
+    );
+}
+
+#[test]
+fn samples_several_pre_each_with_answer_and_part2_refers_back() {
+    let d = parse::day_page(&PuzzleId::aoc(2015, 5), include_str!("fixtures/day_multi_pre.html")).unwrap();
+    assert_eq!(
+        rows(&d.samples),
+        vec![
+            // Each block takes the answers before the next example (the last of them).
+            row("A -> B\nB -> C\n", &[(1, "2"), (2, "4")]),
+            row("A -> C\nC -> A\n", &[(1, "3"), (2, "6")]),
+        ]
+    );
+}
+
+#[test]
+fn samples_state_dumps_are_not_samples() {
+    let d = parse::day_page(&PuzzleId::aoc(2015, 6), include_str!("fixtures/day_state_dumps.html")).unwrap();
+    // The later blocks show the example's state (no new "example" paragraph): one sample, whose
+    // answer is the last one, not the intermediate `4`.
+    assert_eq!(rows(&d.samples), vec![row(".#.\n...\n", &[(1, "6")])]);
+}
+
+#[test]
+fn samples_2015_style_plain_numbers() {
+    // Old pages give answers as plain `<code>` (no emphasis) in a list after "For example:".
+    let art = "<article class=\"day-desc\"><h2>--- Day 1: X ---</h2><p>For example:</p><ul>\
+               <li><code>((</code> and <code>(()(</code> both end on step <code>2</code>.</li>\
+               <li><code>))</code> ends on step <code>-2</code> (below ground).</li>\
+               <li><code>()</code> is <em>balanced</em>.</li>\
+               <li>A crate <code>2x5</code> needs <code>2*5 = 10</code> nails plus <code>1</code> spare, for a total of <code>11</code>.</li>\
+               <li><code>(()</code> takes <code>3</code> steps but ends on <code>1</code>.</li>\
+               <li><code>1</code> becomes <code>100</code>.</li></ul></article>";
+    let s = parse::extract_samples(&[art.to_string()]);
+    assert_eq!(
+        rows(&s),
+        vec![
+            row("((\n", &[(1, "2")]),
+            row("(()(\n", &[(1, "2")]),
+            row("))\n", &[(1, "-2")]),
+            // The intermediate `2*5 = 10` is not an input; "a total of" picks the answer.
+            row("2x5\n", &[(1, "11")]),
+            // Ambiguous numbers (`3` … `1`) and transformation steps ("becomes") give nothing.
+        ]
+    );
+}
+
+#[test]
+fn samples_ordinals_intro_answers_and_line_breaks() {
+    let art = "<article class=\"day-desc\"><h2>--- Day 7: X ---</h2><p>For example:</p>\
+               <pre><code>a-b\n</code></pre>\
+               <p>Walking from <code>a</code> takes <code><em>1</em></code> step.</p><p>For example, this map takes <code><em>4</em></code> steps:</p>\
+               <pre><code>a-b-c-d-e\n</code></pre>\
+               <p>Here is a larger example:</p><pre><code>q\n</code></pre>\
+               <p>In the third example, <code>q</code> alone takes <code><em>0</em></code> steps. <em>How far is <code>e</code>?</em></p>\
+               <p>Here are more examples:</p><ul><li><code>x-y<br/>y-z</code> takes <code><em>2</em></code>.</li></ul></article>";
+    let s = parse::extract_samples(&[art.to_string()]);
+    assert_eq!(
+        rows(&s),
+        vec![
+            row("a-b\n", &[(1, "1")]),
+            // The answer in the paragraph introducing a block is that block's.
+            row("a-b-c-d-e\n", &[(1, "4")]),
+            // "In the third example" goes to the third block; a highlighted question is no answer.
+            row("q\n", &[(1, "0")]),
+            row("x-y\ny-z\n", &[(1, "2")]),
+        ]
+    );
+}
+
 #[test]
 fn samples_none_without_pre() {
     let s = parse::extract_samples(&["<article class=\"day-desc\"><p>No example here.</p></article>".to_string()]);

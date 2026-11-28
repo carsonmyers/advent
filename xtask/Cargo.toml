@@ -8,7 +8,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+adv-auth.workspace = true
 adv-core.workspace = true
+adv-provider.workspace = true
+chrono.workspace = true
 adv-protocol.workspace = true
 adv-viz.workspace = true
 anyhow.workspace = true

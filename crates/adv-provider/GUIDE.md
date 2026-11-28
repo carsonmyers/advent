@@ -79,18 +79,53 @@ Progress API:
   * Whitespace is collapsed and trimmed at block edges.
 
 ### Sample-extraction heuristics (`extract_samples`)
-Per article (index 0 = part 1, index 1 = part 2):
-1. Walk the article in document order. Remember the latest `<p>` whose text contains "example"
-   (case-insensitive). Every `<pre><code>` after such a paragraph is a candidate, tagged with that
-   paragraph's text.
-2. **Part 1 input**: the first candidate, or else the article's first `<pre><code>`.
-3. **Expected answer**: the **last** `code > em` / `em > code` in the article that is not inside a
-   `<pre>`. Highlighted bits of sample blocks are ignored.
-4. **Part 2 input**: the first candidate whose "example" paragraph doesn't refer back ("above",
-   "same", "previous", "earlier", "before"). Otherwise part 2 reuses part 1's input, with part 2's
-   expected answer; if there is no part 2 expected answer either, no part 2 sample is added.
-5. The input text comes from the HTML parser, so `&lt;`, `&gt;` and `&amp;` are decoded. A
+The result is a `SampleSet` whose samples say which parts they apply to (`expected` keys; `""` =
+applies, answer unknown). A wrong expected answer is worse than none, so the rules are
+conservative; `cargo xtask sample-survey` (below) measures them on real pages. Per article
+(index 0 = part 1, index 1 = part 2), in document order:
+1. **Answers** are emphasised codes outside `<pre>`: `<code><em>x</em></code>`, or
+   `<em><code>x</code></em>` only when the emphasis holds nothing but the code (not "*row `44`*"
+   or a highlighted question "*How many steps to reach `ZZZ`?*"). `<br>` in code is a newline.
+2. **"Example" paragraphs**: a `<p>` containing "example" (case-insensitive) tags later `<pre>`
+   blocks. It *introduces* an example unless it explains one already shown (`EXPLAINS_RE`: "this /
+   the / that / these / each … example(s)", "example above", "same example").
+3. **Inline candidates** (format B): `li` items, and `p`s, between a paragraph introducing
+   examples and the next block, when that paragraph has no inline example code of its own
+   (otherwise the list explains that example):
+   * inputs = the first non-emphasised `code` (after a lead-in of at most 60 chars) plus the
+     codes joined to it by "and", ",", "or" (`` `(())` and `()()` both … ``); later codes such as
+     `2*6 + 2*12 = 52` are intermediate values, not inputs;
+   * answer = the item's **last** emphasised code after the inputs. A numeric input with another
+     plain number before the answer is a parameter (F), and is skipped;
+   * pages without any emphasised answer (2015-style) instead take a plain integer `code` after
+     the inputs, in a list right after the introducing paragraph, only if all such integers agree
+     or the last follows "total"; not when the item says "becomes" or the inputs are followed by
+     "means" / "is" / "are" (definitions and per-item counts).
+4. **Pairing blocks** (formats A, C, D): a `<pre><code>` after an "example" paragraph starts a
+   sample and collects the answers after it. The next block starts a new sample only if an
+   introducing paragraph came since the last block **and** the current sample has an answer, or
+   that paragraph announces another one ("another", "larger", "more", …) (C); otherwise it is a
+   state dump of the current example and is dropped (D). Answers in a paragraph naming "the k-th
+   example" go to the k-th block; answers in the paragraph introducing a block are that block's
+   if nothing follows it. A sample's answer is its last ordinal answer, else its last following
+   answer, else its last introducing one. With exactly one block sample, no inline samples and no
+   answer, the answer is the article's last emphasised code (A, as before).
+5. **Part 1**: every candidate, in order; with none, the article's first `<pre><code>` (with the
+   last emphasised code as answer). Inline candidates with several inputs give one sample each;
+   identical inputs are merged (`input_hash`).
+6. **Part 2**: blocks whose "example" paragraph refers back ("above", "same", "previous",
+   "earlier", "before") are not its own; one identical to a part 1 sample gives that sample its
+   part 2 answer. Own candidates add part 2 to the sample with the same input or become
+   part-2-only samples. With neither, one answer per `li` (2+ items, no more than there are
+   samples) pairs them in order with the samples; otherwise the article's last answer goes to the
+   sample only if there is exactly one. Nothing else is copied between parts.
+7. The input text comes from the HTML parser, so `&lt;`, `&gt;` and `&amp;` are decoded. A
    trailing newline is kept, and one is added if the block lacks it.
+
+`cargo xtask sample-survey [--fetch YEARS] [--cache DIR] [--verbose]` runs the extractor over
+every cached `description.html` (the per-user cache by default) and prints each day's samples and
+totals; `--fetch 2015..2025` first fills in missing pages through `description()` (configured
+session and User-Agent, at least 2 s between requests).
 
 ### Calendar / submit parsing
 * `calendar`: each `a[class*=calendar-day]` link. The day number comes from the `calendar-dayN`
@@ -122,7 +157,10 @@ Per article (index 0 = part 1, index 1 = part 2):
   * doc conversion (headings, paragraphs, lists, code, Em/Code/CodeEm, links absolutized)
   * URL resolution
   * samples: the "example" paragraph beats an earlier decoy, part 2 reuse, part 2 new example
-    skipping a "see above" block, entity decoding, trailing newline, `<pre>` ems ignored
+    skipping a "see above" block, entity decoding, trailing newline, `<pre>` ems ignored; inline
+    `li` examples ("`a` and `b` both …", last emphasised answer, 2015-style plain numbers, rules
+    lists and verdicts skipped), several blocks each with its answer plus part 2 answers paired in
+    order, state dumps dropped
   * answers shown, title, calendar stars and user variants, logged-in detection
   * every submit variant and the unknown → `Parse` case
 * `tests/unlock.rs`: 25 vs 12 days, the Eastern midnight boundary, `current` edges (Nov 30
@@ -144,7 +182,8 @@ Per article (index 0 = part 1, index 1 = part 2):
   * throttle spacing (0.15 s, 3 requests ≥ 0.3 s; shared across instances); `validate_token`
     uses its argument
 * Fixtures (`tests/fixtures/*.html`) are **invented** puzzles ("Counting Sheep", "Woolly
-  Arithmetic", "Fence Posts") that mimic AoC's page structure. Real AoC text is copyrighted;
+  Arithmetic", "Fence Posts", "Bell Ropes", "Frog Hops", "Lantern Grid") that mimic AoC's page
+  structure. Real AoC text is copyrighted;
   never commit it.
 
 ## Known limitations / TODO
