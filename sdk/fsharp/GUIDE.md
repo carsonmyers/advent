@@ -4,13 +4,16 @@
 10.0.14), pinned in [`mise.fsharp.toml`](../../mise.fsharp.toml) to the same version as the host's
 `mise.csharp.toml`. The .NET 10 SDK is also the minimum, because the host C# SDK targets `net10.0`.
 
-**Purpose / where it fits:** the F# SDK for adv puzzle solutions, tier 2 (`t2 = "full"`: the
-protocol and every view kind, with the host's verbosity-2 shadows). F# is a
+**Purpose / where it fits:** the F# SDK for adv puzzle solutions, tier 3 (`t2 = "full"`: the
+protocol, every view kind with the host's verbosity-2 shadows, and the full kit of
+[`sdk/spec/KIT.md`](../spec/KIT.md) with its instrumentation). F# is a
 *guest* of the C# SDK ([`sdk/csharp/GUIDE.md`](../csharp/GUIDE.md)): the C# library
 `sdk/csharp/Adv.csproj` speaks the protocol (invocation, NDJSON, gating, errors, big-stack thread,
-UTF-8 console, invariant culture, views, frames, layout), and this directory adds a thin idiomatic F# layer,
-[`Adv.FSharp.fsproj`](Adv.FSharp.fsproj). It is an `[<AutoOpen>]` module in namespace `Adv`, so
-`open Adv` brings in the C# types (`Input`, `Ctx`, `Solution`) and the F# functions together.
+UTF-8 console, invariant culture, views, frames, layout) and implements the kit, and this
+directory adds an idiomatic F# layer, [`Adv.FSharp.fsproj`](Adv.FSharp.fsproj): `run`, view
+helpers and a curried, pipeline-friendly kit facade. Everything is in namespace `Adv`, so
+`open Adv` brings in the C# types (`Input`, `Ctx`, `Grid<'T>`, `Point`, `Dir`, ...) and the F#
+functions and modules together.
 Standard library only (FSharp.Core ships with the .NET SDK, in its offline `library-packs`).
 
 ```fsharp
@@ -57,7 +60,9 @@ is imported, so the template imports `Sdk.props`/`Sdk.targets` explicitly instea
 `<Project Sdk="...">`; that keeps the solution dir free of a `Directory.Build.props`. The SDK and
 lib build into the shared `.adv/fsharp/artifacts` through their own `Directory.Build.props` (and
 the C# SDK into `.adv/csharp/artifacts`). The solution dir holds only `adv.toml`, `solution.fsproj`
-and `main.fs`.
+and `main.fs`. [`Directory.Build.props`](Directory.Build.props) keys the output by project name
+(`.adv/fsharp/artifacts/Adv.FSharp`, `.adv/fsharp/artifacts/Conformance`), so the SDK and the
+conformance runner never share `bin`/`obj` (the C# SDK hit a real collision there).
 
 The manifest command is `["dotnet", "run", "--project", "solution.fsproj", "--"]`. The `--` is
 essential: without it `dotnet run` would take adv's `--verbosity` flag for its own. The env sets
@@ -68,11 +73,13 @@ files go into `solution.fsproj` *above* `main.fs` (F# compiles in order).
 ## Module map
 | file | key items |
 |---|---|
-| [`src/Adv.fs`](src/Adv.fs) | `[<AutoOpen>] module Adv.FSharp`: `run part1 part2` (exits), `run1 part1`, `execute args part1 part2` (returns the exit code), `runWith inv text part1 part2 out err` (testable core), `lines`, `text`, `notImplemented ()`, `todo msg`, `toPart`; `Ctx` extensions `Logf`/`Debugf`/`Warnf`; `NoAnswerException`; `Version`, `SdkName` (`fsharp/0.1.0`, set on the host's `Emitter.SdkName` by `run`/`run1`/`execute`) |
+| [`src/Adv.fs`](src/Adv.fs) | `[<AutoOpen>] module Adv.FSharp`: `run part1 part2` (exits), `run1 part1`, `execute args part1 part2` (returns the exit code), `runWith inv text part1 part2 out err` (testable core), `text`, `notImplemented ()`, `todo msg`, `toPart`; `Ctx` extensions `Logf`/`Debugf`/`Warnf`; `NoAnswerException`; `Version`, `SdkName` (`fsharp/0.1.0`, set on the host's `Emitter.SdkName` by `run`/`run1`/`execute`) |
 | [`src/Views.fs`](src/Views.fs) | `[<AutoOpen>] module Adv.FSharpViews`: `frame ctx label`, `frameWith ctx (fun () -> label)`, `layout ctx root`, `jsonObj fields`; F#-tuple overloads (extension members) `ctx.Grid(id, 'T[] seq / 'T list seq)`, `ctx.Map(id, (k * v) seq)`, `ctx.Tree(id, (id * label * parent option) seq)`, `ctx.Custom(kind, id, (string * obj) seq, ?data, ?title)`, `GridView.Set((x, y), v)/SetMany/Highlight/Palette/Snapshot`, `MapView.Update/Snapshot`, `TreeView.Snapshot`, `GraphView.Highlight/HighlightEdges/Snapshot`, `SeriesView.Snapshot`, `CustomView.Op` |
+| [`src/Kit.fs`](src/Kit.fs) | the kit facade. `[<AutoOpen>] module Adv.FSharpKit`: input `lines`, `blocks`/`sections`, `words`, `chars`, `ints`, `uints`, `floats`, `intRows`, `grid`, `digitGrid`, `parseGrid f`, `parse pattern`, `parseLines pattern` (each on an `Input` or a `string`), active patterns `(\|Parse\|_\|) pattern` and `(\|XY\|)`; `manhattan`, `dirs4`, `dirs8`; searches `bfs`/`bfsTo goal`/`bfsUntil pred`, `dfs`, `dijkstra`/`dijkstraTo`/`dijkstraUntil`, `astar h goal`/`astarUntil h pred`, `floodFill`/`floodFillBy same`, `regions`, `topoSort edges`; `findCycle`, `nthState`, `binarySearch`, `memoize`, `memoizeRec`, `combinations k`, `permutations`; `gcd`, `lcm`, `egcd`, `modInv`, `modulo`, `modPow`, `crt`, `shoelace`, `latticePoints`. Record `Search<'T, 'D>` (`Start`, `Dist`, `Prev`, `Goal`, `GoalDist`, `Path`) and module `Search` (`distTo`, `pathTo`). Modules `Grid` (`ofText`, `digits`, `parse`, `create`, `init`, `width`, `height`, `inBounds`, `get`, `tryGet`, `getOr`, `getWrap`, `set`, `fill`, `find`, `tryFind`, `tryFindBy`, `findAll`, `findAllBy`, `count`, `countBy`, `neighbors4`, `neighbors8`, `positions`, `items`, `row`, `col`, `rows`, `cols`, `map`, `mapi`, `transpose`, `rotateCw`, `rotateCcw`, `flipH`, `flipV`, `copy`, `toString`, `show`), `Point` (`zero`, `create`, `ofTuple`, `toTuple`, `x`, `y`, `manhattan`, `neighbors4`, `neighbors8`, `step`, `stepN`), `Dir` (`all`, `ofChar`, `tryOfChar`, `delta`, `turnLeft`, `turnRight`, `reverse`, `toChar`, `arrow`), `Counter` (`empty`, `ofSeq`, `add`, `addN`, `get`, `total`, `mostCommon`), `DefaultMap` (`create`, `createBy`), `Interval` (`create`, `ofTuple`, `toTuple`, `len`, `contains`, `intersect`, `merge`), `IntervalSet` (`empty`, `ofSeq`, `add`, `remove`, `contains`, `total`, `intervals`), `UnionFind` (`create`, `find`, `union`, `same`, `size`, `groups`, `groupSizes`, `members`), `Viz` (`create`, `every`, and the instrumented `bfs`/`bfsTo`/`bfsUntil`/`dijkstra*`/`astar*`/`floodFill*` taking the `Viz` first) |
 | [`Adv.FSharp.fsproj`](Adv.FSharp.fsproj) | the library project (references `../csharp/Adv.csproj`) |
+| [`conformance/`](conformance/Conformance.fs) | the kit conformance runner, an F# console project (`Conformance.fsproj`) that calls the kit through the facade |
 | [`probe/main.fs.tmpl`](probe/main.fs.tmpl) | the protocol probe (`sdk/spec/PROBE.md`) |
-| C# host: `Input`, `Ctx`, `Solution`, `Invocation`, `Json`, the view handles (`GridView`, ...), `Style`, `Layout`, `Emitter` | see [`sdk/csharp/GUIDE.md`](../csharp/GUIDE.md) |
+| C# host: `Input`, `Ctx`, `Solution`, `Invocation`, `Json`, the view handles (`GridView`, ...), `Style`, `Layout`, `Emitter`; kit types `Kit`, `Grid<T>`, `Point`, `Dir`, `Counter<K>`, `DefaultMap<K, V>`, `Interval`, `IntervalSet`, `UnionFind`, `Parsed`, `Pattern`, `Viz` | see [`sdk/csharp/GUIDE.md`](../csharp/GUIDE.md) |
 
 ## Behavior (on top of the C# SDK's)
 - **Parts** are curried F# functions `Input -> Ctx -> 'a`, with any result type (the two parts may
@@ -132,26 +139,89 @@ Why the overloads: F# applies no variance or tuple conversion in method calls, s
 `(x, y)` reference tuples is not the host's `IEnumerable<(int X, int Y)>`, a `char[][]` is not an
 `IEnumerable<IEnumerable<char>>`, and a `(string * float list) list` is not a sequence of
 `KeyValuePair`s. The extension members convert and forward; the host overloads remain available.
-`jsonObj` exists because the host's JSON encoder recognises the non-generic `IDictionary`, which
-an F# `Map` or `dict` is not (`ctx.Value("m", Map [ "a", 1 ])` sends `["[a, 1]"]`): use `jsonObj` (a
-`Dictionary<string, obj>`) for custom view data, ops and `ctx.Value` objects.
+JSON objects: the host encoder writes generic dictionaries as objects, so an F# `Map` or `dict`
+works directly (`ctx.Value("m", Map [ "a", 1 ])` sends `{"a":1}`; custom view data likewise).
+`jsonObj` (a `Dictionary<string, obj>`) is still there for mixed-type fields in insertion order,
+but is no longer needed for `Map`s.
+
+## The kit from F#
+[`src/Kit.fs`](src/Kit.fs) wraps the host kit (see the host GUIDE's *The kit*) in F# style:
+curried functions with the data argument last, F# functions instead of `Func`, `option` instead
+of null / `Nullable` / `TryGet`, F# tuples instead of value tuples, and F# lists for small results
+(neighbors, positions, paths); input functions keep the host's arrays. The host types are used as
+they are (`Grid<'T>` with `g[p]` / `g[p] <- v`, `Point` with `+`, `-`, `*`, row-major comparison,
+`Dir.N`/`E`/`S`/`W`, `Counter<'K>`, `Interval`, `Parsed` with `r.Long 0` / `r.Str "name"`), with
+F# modules of the same names next to them (like FSharp.Core's `String` module beside
+`System.String`).
+
+```fsharp
+let part1 (input: Input) (ctx: Ctx) =
+    let g = grid input |> Grid.show ctx "map"          // Grid<char>; shown at verbosity >= 2
+    let s, e = Grid.find 'S' g, Grid.find 'E' g
+    let nbrs p = g |> Grid.neighbors4 p |> List.filter (fun q -> g[q] <> '#')
+    let r = s |> Viz.bfsTo (Viz.create ctx "map") e nbrs   // or plain: s |> bfsTo e nbrs
+    r.GoalDist |> Option.get                           // int64; r.Path : Point list option
+
+let rows = lines input |> Array.map ints               // input functions take Input or string
+let risk = Point.zero |> dijkstraTo goal (fun p -> dg |> Grid.neighbors4 p |> List.map (fun q -> q, dg[q]))
+let st = (s, Dir.E) |> bfsUntil (fun (p, _) -> p = e) (fun (p, d) -> [ (p + d, d); (p, Dir.turnLeft d) ])
+let count = memoizeRec (fun self n -> if n = "out" then 1L else adj n |> List.sumBy self)
+match line with
+| Parse "{name:w} can fly {speed:d}" r -> r.Str "name", r.Long "speed"
+| _ -> failwith "bad line"
+let (XY (x, y)) = p                                    // Point deconstruction
+let area = shoelace [ (0L, 0L); (4L, 0L); (4L, 3L) ]  // int or int64 tuples
+```
+- **Input functions** (`lines`, `ints`, `grid`, `parse`, ...) accept an `Input` or a `string`,
+  resolved at compile time (inline, with the hidden witness type `TextOf`), so they work on the
+  whole input and on a line or block alike. Integers are `int64`, grid coordinates `int`.
+- **Searches** take `neighbors: 'T -> #seq<'T>` (a list, array or seq) and the start last, so
+  `start |> bfsTo goal nbrs` reads left to right. The goal is a node (`...To`), a predicate
+  (`...Until`) or absent (explore everything). `bfs`/`dijkstra` return the record
+  `Search<'T, 'D>` (`Dist` is the host dictionary; `Goal`, `GoalDist`, `Path` are options);
+  `astar` returns `Some (cost, path)`. Dijkstra/A* costs are any numeric type, inferred from the
+  `(node, cost)` tuples (`int`, `int64`, `float`).
+- **Instrumentation (KIT.md §4):** `Grid.show ctx id g` declares the view, links the grid (later
+  `set`s patch it) and returns `g`. The searches in module `Viz` take a `Viz` first
+  (`Viz.create ctx "map"`, `Viz.every 50 ctx "map"`, or the host `Viz(ctx, "map", every = 50)`)
+  and draw frontier/visited/path with a frame per layer or per N pops. Below verbosity 2 they
+  cost what the plain ones do.
+- **Mutable structures** (`Counter`, `IntervalSet`, `UnionFind`, `Grid`) are the host's mutable
+  objects; their module functions return `unit` (or the query result) and take the structure
+  last: `c |> Counter.add k`.
+- The host API stays available for anything the facade does not cover (`Kit.Egcd`,
+  `g.Show(ctx, id, title)` for the view handle, `Viz(..., pos = ...)` for custom node positions).
 
 ## Testing
 - `MISE_ENV=fsharp mise exec -- cargo xtask lang-check fsharp`: the protocol probe through adv's
   real runner, plus the template stub.
-- The C# host's unit tests (`sdk/csharp/tests/selftest.cs`) cover invocation parsing, JSON and
-  `RunWith`. The F# layer is exercised by the probe; scratch checks of the Option/Result/exception
-  mapping are recorded in `docs/log/lang-fsharp-A.md`, and of every view kind and facade overload
-  (NDJSON at verbosity 1/2/3) in `docs/log/lang-fsharp-B.md`.
+- `MISE_ENV=fsharp mise exec -- cargo xtask sdk-test fsharp` (or, from the repo root,
+  `dotnet run --project sdk/fsharp/conformance/Conformance.fsproj -- [-q]`): the kit conformance
+  cases of `sdk/spec/kit/*.json` (92 now), run by an F# runner that goes through the F# facade,
+  not the host API. `ADV_SPEC_DIR` overrides the case directory; `ADV_CONFORMANCE_TRACE=1` prints
+  exception stack traces.
+- The C# host's unit tests (`sdk/csharp/tests/selftest.cs`) cover invocation parsing, JSON,
+  `RunWith` and the host kit's instrumentation. The F# layer is exercised by the probe and the
+  runner; scratch checks of the Option/Result/exception mapping are recorded in
+  `docs/log/lang-fsharp-A.md`, of every view kind and facade overload (NDJSON at verbosity 1/2/3)
+  in `docs/log/lang-fsharp-B.md`, and of the kit facade from a solution (SRTP input functions,
+  `Viz` frames, `Map` values) in `docs/log/lang-fsharp-C.md`.
 
 ## Known limitations
 - `ctx.Logf` formats its string even at verbosity 0; guard hot loops with `if ctx.LogsOn then`.
 - Stack overflow kills the process without an `error` message (.NET cannot catch it); concurrent
   *first* builds of several solutions share `.adv/fsharp/artifacts` (the SDK/lib output); `Ctx` is
   not thread-safe. All inherited from the host.
-- An F# `Map`, `dict`, record or union passed as a JSON value (`ctx.Value`, array items, custom
-  data) is not encoded as an object: the host knows only `IDictionary`, tuples and sequences.
-  Use `jsonObj`, or plain numbers/strings/lists.
+- An F# record, union or `option` passed as a JSON value (`ctx.Value`, array items, custom data)
+  is not encoded structurally: the host writes its invariant string (`Some(3)`). `Map`, `dict`,
+  lists, arrays and tuples are fine.
 - `runWith` does not set `Emitter.SdkName` (it is the testable core; set it yourself if needed).
 - View limitations are the host's (values kept by reference in shadows, grid cells per rune).
-- Tier 2: only `lines` from the kit.
+- Kit deviations are the host's (`grid` cells are UTF-16 `char`s; `Grid.getOr` takes a fallback,
+  `Grid.tryGet` gives the option). The facade adds small conversions: neighbor lists and search
+  paths become F# lists, and a `(node, cost)` neighbor sequence is mapped to value tuples per
+  node, so the hottest loops pay an allocation or two per node over calling `Kit.Bfs` /
+  `Kit.Dijkstra` directly (still available).
+- `memoize`, `Counter`, `DefaultMap` and the searches are not thread-safe (the host's).
+- The input functions are `inline` (to accept `Input` or `string`); used as a first-class value
+  whose argument type cannot be inferred (`let f = ints`), F# asks for a type annotation.

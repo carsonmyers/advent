@@ -3,19 +3,30 @@
 // Run by the companion, or by hand: dotnet run -- --part 1 < input.txt
 // (solution.fsproj wires in the adv SDK and your own lib/fsharp.)
 
-open Adv
+open Adv  // the SDK and the kit (sdk/spec/KIT.md): lines, grid, bfs, dijkstra, memoize, Grid.*, ...
 // open User  // your own helpers in lib/fsharp (Helpers.sum, ...)
 
-// The companion sniffed this input as: `{{parse_hint}}`. What the SDK offers so far (the full
-// kit of sdk/spec/KIT.md comes later; `input` is an Adv.Input):
-//   lines        let ls = lines input                  // string[]: no terminators, trailing blanks dropped
-//   raw text     let s = text input                    // exactly stdin (UTF-8, BOM removed)
+// The companion sniffed this input as: `{{parse_hint}}`. Matching kit calls (`input` is an
+// Adv.Input; every input function also takes a string, e.g. `lines input |> Array.map ints`):
+//   lines        let ls = lines input                       // string[]: no terminators, trailing blanks dropped
+//   grid         let g = grid input                         // Grid<char>: g[p], Grid.find 'S' g, Grid.neighbors4 p g
+//   digit_grid   let g = digitGrid input                    // Grid<int>; non-digits are -1
+//   int_rows     let rows = intRows input                   // int64[][]: the ints of each line
+//   ints         let nums = ints input                      // int64[]; signs handled: "x=-3" -> -3
+//   sections     let secs = sections input                  // string[]: blank-line separated blocks
+//   parse_lines  let recs = parseLines "{:w} {:d}" input    // Parsed option[]: r.Str 0, r.Long 1
+//                (or per line: match l with Parse "{x:d},{y:d}" r -> r.Long "x" | _ -> ...)
+// Searches: start |> bfsTo goal (fun p -> Grid.neighbors4 p g |> List.filter (fun q -> g[q] <> '#'))
+//   gives r.GoalDist / r.Path (options); dijkstraTo goal (fun p -> [ for q in ... -> q, cost ]) start.
+// Also Point (Point(x, y), p + Dir.E), Dir, Counter, DefaultMap, Interval(Set), UnionFind, topoSort,
+// findCycle, nthState, memoizeRec, gcd, lcm, crt, shoelace, combinations, permutations.
 //
 // Visualize (sent at verbosity >= 1, free otherwise): ctx.Logf "x=%d" x, ctx.Debugf ...,
 // ctx.Value("name", v), ctx.Progress(done, total). printfn also shows up as a log.
-// Views (verbosity >= 2, inert handles otherwise): let g = ctx.Grid("map", lines input).Title("Map")
-//   g.Set(x, y, "@"); g.Highlight([ (x, y) ], Style.Path); frame ctx $"step {i}"
-//   also ctx.Array / Map / Tree / Graph / Code / Memory / Series / Text; layout ctx (Layout.Row("map", "regs"))
+// Views (verbosity >= 2, inert otherwise): let g = grid input |> Grid.show ctx "map" (then
+//   g[p] <- '#' patches it); start |> Viz.bfsTo (Viz.create ctx "map") goal nbrs draws the search;
+//   frame ctx $"step {i}". Also ctx.Grid / Array / Map / Tree / Graph / Code / Memory / Series / Text,
+//   layout ctx (Layout.Row("map", "regs")).
 //
 // A part returns any value (int, int64, bigint, string, Some v, Ok v). failwith / exceptions,
 // Error e and None are reported as errors; notImplemented () marks a part as not written yet.

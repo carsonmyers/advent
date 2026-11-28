@@ -41,9 +41,7 @@ module FSharp =
     /// `notImplemented` with a note: "part 2 is not implemented yet: <msg>" (exit 3).
     let inline todo (msg: string) : 'a = raise (NotImplementedException msg)
 
-    /// The input's lines (KIT.md `lines`): split on `\n`, one trailing `\r` stripped from each,
-    /// trailing empty lines dropped. `""` gives `[||]`.
-    let lines (input: Input) : string[] = input.Lines()
+    // `lines` and the rest of the kit are in Kit.fs (module FSharpKit).
 
     /// The raw input text (exactly stdin, UTF-8, BOM removed).
     let text (input: Input) : string = input.Text
