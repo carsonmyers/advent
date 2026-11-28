@@ -33,6 +33,8 @@ pub enum Modal {
     Sample(SampleForm),
     /// Pick the year (set) the list shows (scrollable, type-to-filter).
     Years(YearPicker),
+    /// Private leaderboards of a year (`L`).
+    Leaderboards(LbModal),
 }
 
 /// What a modal key did.
@@ -44,6 +46,79 @@ pub enum ModalResult {
     Close(Vec<Effect>),
     /// Close it and show this year in the list (year picker).
     Year(u32),
+    /// Keep the modal open and emit these effects.
+    Effects(Vec<Effect>),
+    /// Leaderboards: show the year `n` steps away (positive = newer), keeping the modal open.
+    YearStep(i32),
+}
+
+/// The leaderboard overlay: which year and board it shows, its scroll, and the join field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LbModal {
+    pub set: u32,
+    /// Index into the view's boards (clamped by the renderer).
+    pub board: usize,
+    /// First standings row shown; `None` = keep your own row in view.
+    pub scroll: Option<usize>,
+    /// `Some` while typing a join code.
+    pub join: Option<String>,
+}
+
+impl LbModal {
+    pub fn new(set: u32) -> Self {
+        Self { set, board: 0, scroll: None, join: None }
+    }
+
+    fn scroll_by(&mut self, d: i64) {
+        let cur = self.scroll.unwrap_or(0) as i64;
+        self.scroll = Some((cur + d).max(0) as usize);
+    }
+
+    pub fn key(&mut self, k: KeyEvent) -> ModalResult {
+        if let Some(code) = &mut self.join {
+            match k.code {
+                KeyCode::Esc => self.join = None,
+                KeyCode::Enter => {
+                    let code = code.trim().to_string();
+                    if code.is_empty() {
+                        return ModalResult::Stay;
+                    }
+                    self.join = None;
+                    return ModalResult::Effects(vec![Effect::Send(Command::JoinLeaderboard { code, set: self.set })]);
+                }
+                _ => {
+                    edit_line(code, k);
+                }
+            }
+            return ModalResult::Stay;
+        }
+        match k.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('L') => return ModalResult::Close(vec![]),
+            KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab => {
+                self.board = self.board.saturating_sub(1);
+                self.scroll = None;
+            }
+            KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => {
+                self.board += 1;
+                self.scroll = None;
+            }
+            KeyCode::Up => self.scroll_by(-1),
+            KeyCode::Down => self.scroll_by(1),
+            KeyCode::PageUp => self.scroll_by(-10),
+            KeyCode::PageDown => self.scroll_by(10),
+            KeyCode::Home => self.scroll = Some(0),
+            KeyCode::End => self.scroll = Some(usize::MAX / 2),
+            KeyCode::Char('m') => self.scroll = None,
+            KeyCode::Char('<') => return ModalResult::YearStep(-1),
+            KeyCode::Char('>') => return ModalResult::YearStep(1),
+            KeyCode::Char('u') | KeyCode::F(5) => {
+                return ModalResult::Effects(vec![Effect::Send(Command::RefreshLeaderboards(self.set))]);
+            }
+            KeyCode::Char('j') => self.join = Some(String::new()),
+            _ => {}
+        }
+        ModalResult::Stay
+    }
 }
 
 /// A minimal multi-line text area (char-indexed cursor).
@@ -541,6 +616,7 @@ impl Modal {
             },
             Modal::Sample(f) => f.key(k),
             Modal::Years(p) => p.key(k),
+            Modal::Leaderboards(m) => m.key(k),
         }
     }
 }
@@ -602,6 +678,40 @@ mod tests {
         let f = SampleForm::new(adv_core::PuzzleId::aoc(2025, 1).part(1), Some(0), &s, 0);
         let rows: Vec<(u8, bool)> = f.parts.iter().map(|p| (p.part, p.on)).collect();
         assert_eq!(rows, vec![(1, true), (2, false), (3, false), (4, true)]);
+    }
+
+    #[test]
+    fn leaderboard_modal_keys() {
+        let mut m = LbModal::new(2024);
+        m.key(key(KeyCode::Right));
+        m.key(key(KeyCode::Right));
+        m.key(key(KeyCode::Left));
+        assert_eq!(m.board, 1);
+        m.key(key(KeyCode::PageDown));
+        m.key(key(KeyCode::Up));
+        assert_eq!(m.scroll, Some(9));
+        m.key(key(KeyCode::Char('m')));
+        assert_eq!(m.scroll, None);
+        assert!(matches!(m.key(key(KeyCode::Char('>'))), ModalResult::YearStep(1)));
+        let ModalResult::Effects(e) = m.key(key(KeyCode::F(5))) else { panic!() };
+        assert!(matches!(e.as_slice(), [Effect::Send(Command::RefreshLeaderboards(2024))]));
+        // Join: `j`, type, Enter; `q` is text while typing.
+        m.key(key(KeyCode::Char('j')));
+        assert!(matches!(m.key(key(KeyCode::Enter)), ModalResult::Stay), "empty code");
+        for c in "12-ab".chars() {
+            m.key(key(KeyCode::Char(c)));
+        }
+        let ModalResult::Effects(e) = m.key(key(KeyCode::Enter)) else { panic!() };
+        assert!(
+            matches!(e.as_slice(), [Effect::Send(Command::JoinLeaderboard { code, set: 2024 })] if code == "12-ab")
+        );
+        assert_eq!(m.join, None);
+        m.key(key(KeyCode::Char('j')));
+        m.key(key(KeyCode::Char('q')));
+        assert_eq!(m.join.as_deref(), Some("q"));
+        m.key(key(KeyCode::Esc));
+        assert_eq!(m.join, None);
+        assert!(matches!(m.key(key(KeyCode::Esc)), ModalResult::Close(_)));
     }
 
     #[test]

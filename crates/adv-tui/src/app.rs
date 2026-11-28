@@ -5,8 +5,11 @@
 //! [`Effect`]s that the event loop executes.
 
 use crate::list::{self, ListUi, RowKey};
-use crate::modal::{Modal, ModalResult, SampleForm, ScaffoldForm, YearPicker};
-use adv_app::{AppCore, Command, Event, InputKindKey, ProgressStatus, PuzzleSession, RunKey, RunRecord, TreeModel};
+use crate::modal::{LbModal, Modal, ModalResult, SampleForm, ScaffoldForm, YearPicker};
+use adv_app::{
+    AppCore, Command, Event, InputKindKey, LeaderboardsView, ProgressStatus, PuzzleSession, RunKey, RunRecord,
+    TreeModel,
+};
 use adv_core::provider::{Hint, PuzzleDescription, SubmitOutcome};
 use adv_core::run::RunOutcome;
 use adv_core::samples::{Sample, SampleSet, SampleSource};
@@ -104,6 +107,8 @@ pub enum Action {
     SetYear(u32),
     /// Re-fetch the shown year's progress and puzzles (`u`, F5, click `⟳`): `RefreshSet`.
     RefreshYear,
+    /// Show the private leaderboards of the shown year (`L`).
+    Leaderboards,
     // focus / tabs / views
     FocusTree,
     FocusPane,
@@ -508,6 +513,9 @@ pub struct App {
     /// Spinner frame (index into [`SPINNER`]), advanced by `Tick` while a set is `Loading`.
     pub spin: usize,
     pub last_spin: Option<Instant>,
+    /// The leaderboards shown by the open [`Modal::Leaderboards`] (refreshed by `sync`).
+    pub leaderboards: Option<LeaderboardsView>,
+    pub lb_dirty: bool,
 }
 
 /// Braille spinner frames shown while a set's progress is `Loading`.
@@ -552,6 +560,8 @@ impl App {
             last_live_redraw: None,
             spin: 0,
             last_spin: None,
+            leaderboards: None,
+            lb_dirty: false,
         }
     }
 
@@ -698,6 +708,36 @@ impl App {
             self.state_dirty = false;
             self.state = State::load(&core.project().state_path()).ok();
         }
+        if self.lb_dirty {
+            self.lb_dirty = false;
+            self.leaderboards = self.lb_set().map(|set| core.leaderboards(set));
+            self.dirty = true;
+        }
+    }
+
+    /// The year of the open leaderboard overlay.
+    pub fn lb_set(&self) -> Option<u32> {
+        match &self.modal {
+            Some(Modal::Leaderboards(m)) => Some(m.set),
+            _ => None,
+        }
+    }
+
+    /// Open the leaderboard overlay on `set` (or move it there) and ask the engine to load it.
+    pub fn show_leaderboards(&mut self, set: u32) {
+        match &mut self.modal {
+            Some(Modal::Leaderboards(m)) => {
+                if m.set != set {
+                    *m = LbModal { join: m.join.take(), ..LbModal::new(set) };
+                }
+            }
+            _ => self.modal = Some(Modal::Leaderboards(LbModal::new(set))),
+        }
+        if self.leaderboards.as_ref().is_some_and(|v| v.set != set) {
+            self.leaderboards = None;
+        }
+        self.lb_dirty = true;
+        self.send(Command::ViewLeaderboards(set));
     }
 
     /// Open (or focus) a puzzle tab.
@@ -772,6 +812,7 @@ impl App {
                     None => "logged in".into(),
                 });
             }
+            Event::LeaderboardsChanged => self.lb_dirty = true,
             Event::Notice(m) => self.notice(m),
             Event::Error(m) => self.error(m),
             Event::NoSolutionsFound(dir) => self.error(format!("no solutions (adv.toml) found in {}", dir.display())),
@@ -840,6 +881,7 @@ pub fn action_for_key(app: &App, k: KeyEvent) -> Option<Action> {
         KeyCode::Char('>') => Some(Action::YearStep(1)),
         KeyCode::Char('y') => Some(Action::YearPicker),
         KeyCode::Char('u') | KeyCode::F(5) => Some(Action::RefreshYear),
+        KeyCode::Char('L') => Some(Action::Leaderboards),
         _ => None,
     };
     if global.is_some() {
@@ -929,12 +971,26 @@ fn update_inner(app: &mut App, action: Action) {
             let Some(m) = app.modal.as_mut() else { return };
             let year = match m.key(k) {
                 ModalResult::Stay => return,
+                ModalResult::Effects(effects) => return app.effects.extend(effects),
+                ModalResult::YearStep(d) => {
+                    match app.list.neighbour(&app.tree, d) {
+                        Some(set) => {
+                            app.set_year(set);
+                            app.show_leaderboards(set);
+                        }
+                        None => app.notice(if d > 0 { "no newer year" } else { "no older year" }),
+                    }
+                    return;
+                }
                 ModalResult::Close(effects) => {
                     app.effects.extend(effects);
                     None
                 }
                 ModalResult::Year(set) => Some(set),
             };
+            if matches!(app.modal, Some(Modal::Leaderboards(_))) {
+                app.leaderboards = None;
+            }
             app.modal = None;
             if let Some(set) = year {
                 app.set_year(set);
@@ -998,6 +1054,10 @@ fn update_inner(app: &mut App, action: Action) {
             }
             app.send(Command::RefreshSet(set));
             app.notice(format!("refreshing {label}…"));
+        }
+        Action::Leaderboards => {
+            let Some(set) = app.list.set else { return app.notice("no year to show leaderboards for") };
+            app.show_leaderboards(set);
         }
         Action::FocusTree => app.focus = Focus::Tree,
         Action::FocusPane => {
@@ -1314,7 +1374,9 @@ fn scrub_by(t: &mut TabState, d: i64) {
 
 fn tick(app: &mut App, now: Instant) {
     // Spinner while any set's progress is loading.
-    if app.tree.sets.iter().any(|s| s.progress == ProgressStatus::Loading) {
+    let lb_loading = app.lb_set().is_some()
+        && app.leaderboards.as_ref().is_some_and(|v| v.status == ProgressStatus::Loading || v.joining);
+    if lb_loading || app.tree.sets.iter().any(|s| s.progress == ProgressStatus::Loading) {
         match app.last_spin {
             None => app.last_spin = Some(now),
             Some(l) if now.saturating_duration_since(l) >= SPIN_INTERVAL => {

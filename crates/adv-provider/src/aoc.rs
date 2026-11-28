@@ -13,6 +13,7 @@
 //! * Logged-out pages (no "[Log Out]" link / redirects to login) → `ProviderError::SessionExpired`.
 
 use adv_core::config::AocConfig;
+use adv_core::leaderboard::{BoardRef, Leaderboard, Member, Memberships};
 use adv_core::provider::*;
 use adv_core::{EventId, PartRef, PuzzleId};
 use chrono::{DateTime, Datelike, TimeZone, Utc};
@@ -94,6 +95,44 @@ impl AocProvider {
         let text = toml::to_string(&file).map_err(std::io::Error::other)?;
         write_file_atomic(&self.progress_cache_path(set), &text).await?;
         Ok(progress)
+    }
+
+    /// `<cache_dir>/aoc/leaderboards.toml`: the boards the user belongs to (account-wide).
+    pub fn memberships_cache_path(&self) -> PathBuf {
+        self.cache_dir.join("aoc").join("leaderboards.toml")
+    }
+
+    /// `<cache_dir>/aoc/<year>/leaderboards/<id>.json`: the board's standings that year, as
+    /// fetched (its mtime is the fetch time).
+    pub fn leaderboard_cache_path(&self, year: u32, id: &str) -> PathBuf {
+        self.cache_dir.join("aoc").join(year.to_string()).join("leaderboards").join(format!("{id}.json"))
+    }
+
+    /// Fetch `/<latest>/leaderboard/private` (plus `/settings` when the page doesn't show the
+    /// user's id), then update `leaderboards.toml`. No debounce.
+    async fn fetch_memberships(&self) -> Result<(Memberships, DateTime<Utc>), ProviderError> {
+        let token = self.token()?;
+        let year = latest_year(Utc::now());
+        let html = self.request(reqwest::Method::GET, &format!("/{year}/leaderboard/private"), &token, None).await?;
+        if !parse::is_logged_in(&html) {
+            return Err(ProviderError::SessionExpired);
+        }
+        let mut m = parse::private_leaderboards(&html)?;
+        if m.me.is_none() {
+            // Who am I: the settings page offers "(anonymous user #<id>)" as a display name.
+            // Kept from the previous fetch when known, so this costs one request per account.
+            m.me = self.cached_memberships().and_then(|(c, _)| c.me);
+            if m.me.is_none()
+                && let Ok(settings) = self.request(reqwest::Method::GET, "/settings", &token, None).await
+            {
+                m.me = parse::anonymous_id(&settings);
+            }
+        }
+        let now = Utc::now();
+        let file = MembershipsFile { fetched_at: now, memberships: m.clone() };
+        let text = toml::to_string(&file).map_err(std::io::Error::other)?;
+        write_file_atomic(&self.memberships_cache_path(), &text).await?;
+        Ok((m, now))
     }
 
     fn base(&self) -> &str {
@@ -316,6 +355,19 @@ impl ProgressFile {
     }
 }
 
+/// On-disk form of `leaderboards.toml`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct MembershipsFile {
+    fetched_at: DateTime<Utc>,
+    #[serde(flatten)]
+    memberships: Memberships,
+}
+
+/// Whether data fetched at `at` is still inside the debounce window.
+fn fresh(at: DateTime<Utc>) -> bool {
+    !adv_core::leaderboard::may_refresh(Some(at), Utc::now())
+}
+
 async fn write_samples(path: &Path, samples: &adv_core::samples::SampleSet) -> Result<(), ProviderError> {
     let text = toml::to_string(samples).map_err(std::io::Error::other)?;
     write_file(path, &text).await
@@ -459,6 +511,95 @@ impl Provider for AocProvider {
             }
         }
         Ok(outcome)
+    }
+
+    async fn memberships(&self) -> Result<(Memberships, DateTime<Utc>), ProviderError> {
+        if let Some((m, at)) = self.cached_memberships()
+            && fresh(at)
+        {
+            return Ok((m, at));
+        }
+        self.fetch_memberships().await
+    }
+
+    fn cached_memberships(&self) -> Option<(Memberships, DateTime<Utc>)> {
+        let text = std::fs::read_to_string(self.memberships_cache_path()).ok()?;
+        let f: MembershipsFile = toml::from_str(&text).ok()?;
+        Some((f.memberships, f.fetched_at))
+    }
+
+    async fn leaderboard(&self, set: u32, id: &str) -> Result<(Leaderboard, DateTime<Utc>), ProviderError> {
+        if set < FIRST_YEAR || id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(ProviderError::NotFound);
+        }
+        if set > latest_year(Utc::now()) {
+            return Err(ProviderError::Locked(unlock_time(set, 1)));
+        }
+        if let Some((b, at)) = self.cached_leaderboard(set, id)
+            && fresh(at)
+        {
+            return Ok((b, at));
+        }
+        let token = self.token()?;
+        let body = self
+            .request(reqwest::Method::GET, &format!("/{set}/leaderboard/private/view/{id}.json"), &token, None)
+            .await?;
+        // Not a member (or no such board): AoC answers with an HTML page instead of JSON.
+        if body.trim_start().starts_with('<') {
+            if !parse::is_logged_in(&body) {
+                return Err(ProviderError::SessionExpired);
+            }
+            return Err(ProviderError::Rejected(format!("leaderboard {id}: not a member (or no such leaderboard)")));
+        }
+        let board = parse::leaderboard_json(set, id, &body)?;
+        write_file(&self.leaderboard_cache_path(set, id), &body).await?;
+        Ok((board, Utc::now()))
+    }
+
+    fn cached_leaderboard(&self, set: u32, id: &str) -> Option<(Leaderboard, DateTime<Utc>)> {
+        let path = self.leaderboard_cache_path(set, id);
+        let text = std::fs::read_to_string(&path).ok()?;
+        let board = parse::leaderboard_json(set, id, &text).ok()?;
+        Some((board, mtime_utc(&path)?))
+    }
+
+    async fn join_leaderboard(&self, code: &str) -> Result<BoardRef, ProviderError> {
+        let code = code.trim();
+        let Some(board) = parse::join_code_board(code) else {
+            return Err(ProviderError::Rejected(format!(
+                "`{code}` doesn't look like a join code (they look like 123456-0a1b2c3d)"
+            )));
+        };
+        let token = self.token()?;
+        let year = latest_year(Utc::now());
+        let html = self
+            .request(
+                reqwest::Method::POST,
+                &format!("/{year}/leaderboard/private/join"),
+                &token,
+                Some(format!("code={}", form_encode(code))),
+            )
+            .await?;
+        if !parse::is_logged_in(&html) {
+            return Err(ProviderError::SessionExpired);
+        }
+        // Whatever the response page says, membership is the proof.
+        let (m, _) = self.fetch_memberships().await?;
+        match m.boards.into_iter().find(|b| b.id == board) {
+            Some(b) => Ok(b),
+            None => {
+                let said = parse::main_text(&html);
+                Err(ProviderError::Rejected(if said.is_empty() {
+                    format!("joining with `{code}` didn't work (the code may be wrong or the leaderboard full)")
+                } else {
+                    format!("joining with `{code}` didn't work: {said}")
+                }))
+            }
+        }
+    }
+
+    fn leaderboard_url(&self, set: u32, id: &str) -> Option<String> {
+        Some(format!("{}/{set}/leaderboard/private/view/{id}", self.base()))
     }
 }
 

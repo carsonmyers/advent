@@ -12,6 +12,7 @@ mod config;
 mod editor;
 mod fetch;
 mod init;
+mod leaderboard;
 mod list;
 mod new;
 mod output;
@@ -135,6 +136,23 @@ pub enum Verb {
         #[arg(short = 'y', long)]
         year: Option<u32>,
     },
+    /// Your position on the private leaderboards you belong to (or `join CODE`).
+    ///
+    /// Membership spans every year; standings are per year (-y). Data younger than 15 minutes
+    /// is shown from the cache (AoC asks for at most one fetch every 15 minutes).
+    #[command(visible_alias = "lb", args_conflicts_with_subcommands = true)]
+    Leaderboard {
+        #[command(subcommand)]
+        action: Option<leaderboard::LeaderboardAction>,
+        /// Only this board: its id, or part of its name (shown in full).
+        board: Option<String>,
+        /// Year of the standings (default: the current puzzle's, else the latest).
+        #[arg(short = 'y', long)]
+        year: Option<u32>,
+        /// Show every member (default: the top 10, plus you).
+        #[arg(long)]
+        all: bool,
+    },
     /// Scaffold a new solution from a template.
     New {
         /// Template (rust, go, python, typescript, ...).
@@ -241,6 +259,9 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
         Verb::Challenge { sample, target } => challenge::run(&mut load(target)?, sample),
         Verb::List => list::run(&load(TargetArgs::default())?),
         Verb::Progress { year } => progress::run(&mut load(TargetArgs { year, ..Default::default() })?),
+        Verb::Leaderboard { action, board, year, all } => {
+            leaderboard::run(&mut load(TargetArgs { year, ..Default::default() })?, action, board, all)
+        }
         Verb::New { template, name, location, year, day } => {
             let mut ctx = load(TargetArgs { year, day, ..Default::default() })?;
             new::run(&mut ctx, template, name, location).map(|_| ())
@@ -418,5 +439,13 @@ mod tests {
         assert!(Cli::try_parse_from(["adv", "config", "set", "aoc.throttle_secs", "4", "--user"]).is_ok());
         assert!(Cli::try_parse_from(["adv", "config", "set", "k", "v", "--user", "--local"]).is_err());
         assert!(Cli::try_parse_from(["adv", "solution", "set", "description", "x", "--dir", "a"]).is_ok());
+        let c = Cli::try_parse_from(["adv", "lb", "-y", "2024", "flock", "--all"]).unwrap();
+        assert!(matches!(c.command, Some(Verb::Leaderboard { action: None, ref board, year: Some(2024), all: true })
+            if board.as_deref() == Some("flock")));
+        let c = Cli::try_parse_from(["adv", "leaderboard", "join", "123-abc"]).unwrap();
+        assert!(matches!(
+            c.command,
+            Some(Verb::Leaderboard { action: Some(leaderboard::LeaderboardAction::Join { .. }), .. })
+        ));
     }
 }

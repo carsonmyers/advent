@@ -56,6 +56,36 @@ Progress API:
 
 `PuzzleDescription::fetched_at` is the fetch time, or the cached file's mtime on a cache hit.
 
+### Private leaderboards
+Membership is per account and spans every year; standings are per year. AoC asks tools to fetch
+private leaderboards **at most once every 15 minutes**, so every leaderboard fetch is debounced in
+the provider (`adv_core::leaderboard::LEADERBOARD_MIN_AGE`): while the cached copy is younger, it is
+returned and nothing is requested, whoever asks. Callers can therefore call on every view.
+
+| file | rule |
+|---|---|
+| `aoc/leaderboards.toml` | `memberships()`: `fetched_at`, `me` (your member id), `[[boards]]` (`id`, `name`). Fetched from `/<latest year>/leaderboard/private`; re-fetched once older than 15 min, and right after a join |
+| `aoc/<year>/leaderboards/<id>.json` | `leaderboard(year, id)`: the JSON as served by `/<year>/leaderboard/private/view/<id>.json`; its mtime is the fetch time; re-fetched once older than 15 min |
+
+* `cached_memberships()` / `cached_leaderboard(year, id)`: no network, any age.
+* **Who you are:** the prefix of your own join code (`<id>-<hex>`) on the private page; when the page
+  doesn't show it, `/settings` ("(anonymous user #<id>)") once, then the id is kept across fetches.
+* **Boards list** (`parse::private_leaderboards`): every `…/leaderboard/private/view/<id>` link in
+  `<main>`; the name is the text of the link's parent with bracketed labels (`[View]`) removed, else the
+  link text, else `leaderboard #<id>`. Duplicates are dropped.
+* **Standings** (`parse::leaderboard_json`): ids and timestamps may be numbers or numeric strings,
+  `name` may be null (shown as "(anonymous user #id)"), `last_star_ts` 0 = none; stars per day are
+  counted from `completion_day_level`. HTML instead of JSON → `Rejected` (not a member) or
+  `SessionExpired` (logged out). Year < 2015 or a non-numeric id → `NotFound`, a future year → `Locked`,
+  all without a request.
+* **Join** (`join_leaderboard(code)`): the code must look like `<digits>-<alphanumerics>` (else
+  `Rejected`, no request); POST `/<latest>/leaderboard/private/join` with `code=<code>`, then the boards
+  list is re-fetched and must contain the board `<digits>` (AoC board ids are the owner's id). If not,
+  `Rejected` with the response's `<main>` text.
+* The fixtures (`private_leaderboards.html`, `leaderboard.json`) are invented. The logged-in private
+  page's markup was **not verified against the live site**; if it differs, only
+  `parse::private_leaderboards` needs to change.
+
 ### Unlock rules
 * `unlock_time(y, d)` = Dec `d` 00:00 America/New_York (always EST, UTC-5), via chrono-tz.
 * `days_in_year`: 25 up to 2024, 12 from 2025.

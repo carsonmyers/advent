@@ -3,6 +3,7 @@
 
 use crate::doc::Doc;
 use crate::ids::{EventId, PartRef, PuzzleId};
+use crate::leaderboard::{BoardRef, Leaderboard, Memberships};
 use crate::samples::SampleSet;
 use chrono::{DateTime, Utc};
 use std::collections::BTreeMap;
@@ -81,6 +82,9 @@ pub enum ProviderError {
     Network(String),
     #[error("unexpected page content: {0}")]
     Parse(String),
+    /// The site refused the request and said why (e.g. an invalid leaderboard join code).
+    #[error("{0}")]
+    Rejected(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -132,4 +136,42 @@ pub trait Provider: Send + Sync {
     }
     /// Submit an answer. Callers must have obtained explicit user approval.
     async fn submit(&self, part: &PartRef, answer: &str) -> Result<SubmitOutcome, ProviderError>;
+
+    // ---------------------------------------------------------------- private leaderboards
+    //
+    // Fetches are debounced by the provider: while the cached data is younger than
+    // [`LEADERBOARD_MIN_AGE`](crate::leaderboard::LEADERBOARD_MIN_AGE) the cache is returned
+    // and nothing is requested, so callers may call these whenever the user looks. Each returns
+    // the data with the time it was fetched. Providers without leaderboards keep the defaults
+    // (`NotFound` / `None`).
+
+    /// The boards the user belongs to (account-wide, not per set) and the user's member id.
+    async fn memberships(&self) -> Result<(Memberships, DateTime<Utc>), ProviderError> {
+        Err(ProviderError::NotFound)
+    }
+    /// Last fetched [`memberships`](Provider::memberships), any age, no network.
+    fn cached_memberships(&self) -> Option<(Memberships, DateTime<Utc>)> {
+        None
+    }
+    /// One board's standings for `set`.
+    async fn leaderboard(&self, set: u32, id: &str) -> Result<(Leaderboard, DateTime<Utc>), ProviderError> {
+        let _ = (set, id);
+        Err(ProviderError::NotFound)
+    }
+    /// Last fetched [`leaderboard`](Provider::leaderboard), any age, no network.
+    fn cached_leaderboard(&self, set: u32, id: &str) -> Option<(Leaderboard, DateTime<Utc>)> {
+        let _ = (set, id);
+        None
+    }
+    /// Join a board with its join code; returns the board joined. Membership is re-fetched
+    /// (ignoring the debounce, since it changed) so the board shows up at once.
+    async fn join_leaderboard(&self, code: &str) -> Result<BoardRef, ProviderError> {
+        let _ = code;
+        Err(ProviderError::NotFound)
+    }
+    /// The site's page for a board's standings (for an "open in browser" action).
+    fn leaderboard_url(&self, set: u32, id: &str) -> Option<String> {
+        let _ = (set, id);
+        None
+    }
 }

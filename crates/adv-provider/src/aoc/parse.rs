@@ -977,3 +977,131 @@ pub fn submit_response(html: &str) -> Result<SubmitOutcome, ProviderError> {
         Err(ProviderError::Parse(format!("unrecognized submit response: {snippet}")))
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Private leaderboards
+// ---------------------------------------------------------------------------------------------
+
+static VIEW_HREF_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/leaderboard/private/view/(\d+)(?:\.json)?(?:[?#].*)?$").unwrap());
+/// The user's own join code, `<user id>-<hex>`, shown on the private leaderboard page.
+static JOIN_CODE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d+)-[0-9a-f]{6,}\b").unwrap());
+static ANON_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"anonymous user #(\d+)").unwrap());
+static BRACKETED_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]").unwrap());
+
+/// The `/<year>/leaderboard/private` page: every `…/leaderboard/private/view/<id>` link is a
+/// board the user belongs to. Its name is the text around the link with `[View]`-style
+/// bracketed link labels removed (else the link's own text, else `leaderboard #<id>`). The
+/// user's id is the prefix of their own join code (`<id>-<hex>`) on the page, when shown.
+pub fn private_leaderboards(html: &str) -> Result<Memberships, ProviderError> {
+    let doc = Html::parse_document(html);
+    let main = doc.select(&MAIN).next().unwrap_or_else(|| doc.root_element());
+    let mut boards: Vec<BoardRef> = Vec::new();
+    for a in main.select(&LINKS) {
+        let Some(id) = a.value().attr("href").and_then(|h| VIEW_HREF_RE.captures(h)).map(|c| c[1].to_string()) else {
+            continue;
+        };
+        if boards.iter().any(|b| b.id == id) {
+            continue;
+        }
+        let own = collapse_ws(&a.text().collect::<String>()).trim().to_string();
+        let around = a
+            .parent()
+            .and_then(ElementRef::wrap)
+            .map(|p| collapse_ws(&BRACKETED_RE.replace_all(&p.text().collect::<String>(), " ")).trim().to_string())
+            .unwrap_or_default();
+        let own_plain = own.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+        let name = if !around.is_empty() {
+            around
+        } else if !own_plain.is_empty() && !own_plain.eq_ignore_ascii_case("view") {
+            own_plain
+        } else {
+            format!("leaderboard #{id}")
+        };
+        boards.push(BoardRef { id, name });
+    }
+    let text = collapse_ws(&main.text().collect::<String>());
+    let me = JOIN_CODE_RE.captures(&text).map(|c| c[1].to_string()).or_else(|| anonymous_id(html));
+    Ok(Memberships { me, boards })
+}
+
+/// The user id from a page offering "(anonymous user #<id>)" (AoC's `/settings`).
+pub fn anonymous_id(html: &str) -> Option<String> {
+    let doc = Html::parse_document(html);
+    let text = collapse_ws(&doc.root_element().text().collect::<String>());
+    ANON_RE.captures(&text).map(|c| c[1].to_string())
+}
+
+/// The text of `<main>`, collapsed, at most 200 chars (error messages from the site).
+pub fn main_text(html: &str) -> String {
+    let doc = Html::parse_document(html);
+    let text: String = match doc.select(&MAIN).next() {
+        Some(m) => m.text().collect(),
+        None => doc.root_element().text().collect(),
+    };
+    collapse_ws(&text).trim().chars().take(200).collect()
+}
+
+/// `/<year>/leaderboard/private/view/<id>.json`. Ids and timestamps may be numbers or numeric
+/// strings; `name` may be null; members without stars may lack `completion_day_level`.
+pub fn leaderboard_json(set: u32, id: &str, json: &str) -> Result<Leaderboard, ProviderError> {
+    use serde_json::Value;
+    let bad = |what: &str| ProviderError::Parse(format!("leaderboard {id}: {what}"));
+    let v: Value = serde_json::from_str(json).map_err(|e| bad(&format!("not JSON ({e})")))?;
+    let text = |v: &Value| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    };
+    let num = |v: &Value| match v {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    let ts = |v: Option<&Value>| {
+        v.and_then(num).filter(|t| *t > 0.0).and_then(|t| DateTime::<Utc>::from_timestamp(t as i64, 0))
+    };
+    let members = v.get("members").and_then(Value::as_object).ok_or_else(|| bad("no members"))?;
+    let mut out = Vec::with_capacity(members.len());
+    for (key, m) in members {
+        let days = m
+            .get("completion_day_level")
+            .and_then(Value::as_object)
+            .map(|days| {
+                days.iter()
+                    .filter_map(|(d, parts)| {
+                        let n = parts.as_object().map_or(0, |p| p.values().filter(|x| !x.is_null()).count());
+                        Some((d.parse::<u32>().ok()?, n.min(u8::MAX as usize) as u8))
+                    })
+                    .filter(|(_, n)| *n > 0)
+                    .collect()
+            })
+            .unwrap_or_default();
+        out.push(Member {
+            id: m.get("id").and_then(text).unwrap_or_else(|| key.clone()),
+            name: m.get("name").and_then(Value::as_str).map(str::to_string),
+            local_score: m.get("local_score").and_then(num).unwrap_or(0.0).max(0.0) as u64,
+            stars: m.get("stars").and_then(num).unwrap_or(0.0).max(0.0) as u32,
+            last_star: ts(m.get("last_star_ts")),
+            days,
+        });
+    }
+    Ok(Leaderboard {
+        id: id.to_string(),
+        set,
+        owner_id: v.get("owner_id").and_then(text).unwrap_or_else(|| id.to_string()),
+        members: out,
+    })
+}
+
+/// The board a join code is for: AoC codes are `<owner id>-<hex>`, and the board id is the
+/// owner's id. `None` when the code doesn't look like one.
+pub fn join_code_board(code: &str) -> Option<String> {
+    let code = code.trim();
+    let (id, rest) = code.split_once('-')?;
+    (!id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
+    .then(|| id.to_string())
+}

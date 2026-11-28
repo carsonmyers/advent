@@ -5,6 +5,7 @@
 //! an `.await`.
 
 use crate::NewSolutionDefaults;
+use crate::leaderboards::LbModel;
 use crate::runs::{self, RunItem};
 use crate::tree::{self, TreeInputs};
 use crate::{
@@ -69,6 +70,8 @@ pub(crate) struct Shared {
     pub new_solution: RwLock<NewSolutionDefaults>,
     /// The project, with the configuration as loaded last.
     pub project: RwLock<Project>,
+    /// Private leaderboards (lists and standings); filled on demand.
+    pub leaderboards: RwLock<LbModel>,
 }
 
 impl Shared {
@@ -185,6 +188,7 @@ impl Inner {
             registry: RwLock::new(Arc::new(registry)),
             new_solution: RwLock::new(new_solution),
             project: RwLock::new(project.clone()),
+            leaderboards: RwLock::new(LbModel::default()),
         });
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
@@ -451,7 +455,170 @@ impl Inner {
                 let me = self.clone();
                 tokio::spawn(async move { me.login(token).await });
             }
+            Command::ViewLeaderboards(set) => self.view_leaderboards(set, false),
+            Command::RefreshLeaderboards(set) => self.view_leaderboards(set, true),
+            Command::JoinLeaderboard { code, set } => self.join_leaderboard(code, set),
         }
+    }
+
+    // ---------------------------------------------------------------- leaderboards
+
+    fn lb_changed(&self) {
+        self.emit(Event::LeaderboardsChanged);
+    }
+
+    /// Show the cached standings of `set` (first time only), then fetch whatever is past the
+    /// debounce window. `manual` = the refresh key/button: explain when nothing can be fetched,
+    /// and report errors as `Error`s (they always show on the board).
+    fn view_leaderboards(self: &Arc<Self>, set: u32, manual: bool) {
+        let user = {
+            let st = lock(&self.st);
+            st.progress
+                .get(&set)
+                .and_then(|p| p.user.clone())
+                .or_else(|| st.progress.values().find_map(|p| p.user.clone()))
+        };
+        {
+            let mut lb = write(&self.shared.leaderboards);
+            if user.is_some() {
+                lb.user = user;
+            }
+            if lb.memberships.is_none() {
+                lb.memberships = self.provider.cached_memberships();
+            }
+            if lb.loaded.insert(set) {
+                let ids: Vec<String> =
+                    lb.memberships.iter().flat_map(|(m, _)| m.boards.iter().map(|b| b.id.clone())).collect();
+                for id in ids {
+                    if let Some(c) = self.provider.cached_leaderboard(set, &id) {
+                        lb.boards.insert((set, id), c);
+                    }
+                }
+            }
+        }
+        self.lb_changed();
+        if self.offline {
+            if manual {
+                self.emit(Event::Notice("offline: refreshing is disabled".into()));
+            }
+            return;
+        }
+        let now = Utc::now();
+        {
+            let lb = read(&self.shared.leaderboards);
+            if lb.status.get(&set) == Some(&ProgressStatus::Loading) {
+                if manual {
+                    self.emit(Event::Notice(format!("{set} leaderboards are already being refreshed")));
+                }
+                return;
+            }
+            if !lb.due(set, now) {
+                if manual {
+                    let view = lb.view(set);
+                    let ago = view.oldest().map(|t| adv_core::leaderboard::short_duration(now - t));
+                    let wait = view.next_refresh(now).map(|t| adv_core::leaderboard::wait_duration(t - now));
+                    self.emit(Event::Notice(format!(
+                        "{set} leaderboards were updated {} ago; AoC asks for at most one refresh every 15 min (next in {})",
+                        ago.unwrap_or_else(|| "moments".into()),
+                        wait.unwrap_or_else(|| "a moment".into()),
+                    )));
+                }
+                return;
+            }
+        }
+        if !self.has_token() {
+            self.report_auth();
+            return;
+        }
+        write(&self.shared.leaderboards).status.insert(set, ProgressStatus::Loading);
+        self.lb_changed();
+        let me = self.clone();
+        tokio::spawn(async move { me.fetch_leaderboards(set, manual).await });
+    }
+
+    /// The list, then each board's standings for `set`, one at a time (the provider throttles
+    /// and debounces each).
+    async fn fetch_leaderboards(&self, set: u32, manual: bool) {
+        let boards = match self.provider.memberships().await {
+            Ok((m, at)) => {
+                self.auth_ok();
+                let boards = m.boards.clone();
+                write(&self.shared.leaderboards).memberships = Some((m, at));
+                self.lb_changed();
+                boards
+            }
+            Err(e) => {
+                write(&self.shared.leaderboards).status.insert(set, ProgressStatus::Failed(e.to_string()));
+                self.lb_changed();
+                self.lb_error(&e, manual, "leaderboards");
+                return;
+            }
+        };
+        for b in boards {
+            let key = (set, b.id.clone());
+            match self.provider.leaderboard(set, &b.id).await {
+                Ok(data) => {
+                    let mut lb = write(&self.shared.leaderboards);
+                    lb.errors.remove(&key);
+                    lb.boards.insert(key, data);
+                }
+                Err(e) => {
+                    let auth = matches!(e, ProviderError::NotAuthenticated | ProviderError::SessionExpired);
+                    write(&self.shared.leaderboards).errors.insert(key, e.to_string());
+                    self.lb_error(&e, manual, &b.name);
+                    if auth {
+                        break;
+                    }
+                }
+            }
+            self.lb_changed();
+        }
+        write(&self.shared.leaderboards).status.remove(&set);
+        self.lb_changed();
+    }
+
+    fn lb_error(&self, e: &ProviderError, manual: bool, what: &str) {
+        match e {
+            ProviderError::NotAuthenticated | ProviderError::SessionExpired => self.report_auth(),
+            _ if manual => self.emit(Event::Error(format!("{what}: {e}"))),
+            _ => {}
+        }
+    }
+
+    fn join_leaderboard(self: &Arc<Self>, code: String, set: u32) {
+        if self.offline {
+            self.emit(Event::Notice("offline: joining is disabled".into()));
+            return;
+        }
+        if !self.has_token() {
+            self.report_auth();
+            return;
+        }
+        write(&self.shared.leaderboards).joining = true;
+        self.lb_changed();
+        let me = self.clone();
+        tokio::spawn(async move {
+            let res = me.provider.join_leaderboard(&code).await;
+            {
+                let mut lb = write(&me.shared.leaderboards);
+                lb.joining = false;
+                // The provider re-fetched the list; pick it up whatever the outcome.
+                if let Some(m) = me.provider.cached_memberships() {
+                    lb.memberships = Some(m);
+                }
+            }
+            match res {
+                Ok(b) => {
+                    me.auth_ok();
+                    me.emit(Event::Notice(format!("joined {}", b.name)));
+                    // The new board has no standings yet, so this fetches them.
+                    me.view_leaderboards(set, false);
+                }
+                Err(ProviderError::NotAuthenticated | ProviderError::SessionExpired) => me.report_auth(),
+                Err(e) => me.emit(Event::Error(format!("join leaderboard: {e}"))),
+            }
+            me.lb_changed();
+        });
     }
 
     fn open(self: &Arc<Self>, id: PuzzleId, restoring: bool) {

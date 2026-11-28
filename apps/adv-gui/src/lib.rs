@@ -11,6 +11,7 @@
 pub mod app;
 pub mod config_window;
 pub mod doc;
+pub mod leaderboard_window;
 pub mod list;
 pub mod logic;
 pub mod modals;
@@ -44,6 +45,8 @@ pub enum Action {
     Login,
     /// Open the configuration window.
     OpenConfig,
+    /// Open the private leaderboards window.
+    OpenLeaderboards,
 }
 
 /// The color of a [`Tone`] in the current theme.

@@ -47,6 +47,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("< / >", "older / newer year (or click ◂ ▸)"),
     ("y", "year picker: type to filter, ↑↓ PgUp/PgDn Home/End, Enter show"),
     ("u / F5", "refresh the shown year (stars, new puzzles; or click ⟳)"),
+    ("L", "private leaderboards of the shown year: ←→ board, < > year, u refresh, j join"),
     ("Tabs & views", ""),
     ("Tab / Shift-Tab", "focus pane / next · previous view"),
     ("1 2 3 4", "Description · Output · Log · Runs"),
@@ -955,9 +956,157 @@ fn field_line(label: &str, value: String, active: bool) -> Line<'static> {
     Line::from(vec![Span::styled(format!("{label:>10}: "), dim()), Span::styled(format!("{value}{cursor}"), st)])
 }
 
+/// "#2/12" for a board tab, "–" when you aren't on it, "…" before it loads.
+fn lb_tab_position(b: &adv_app::BoardView, view: &adv_app::LeaderboardsView) -> String {
+    match (b.position(view), &b.data) {
+        (Some((rank, n)), _) => format!("#{rank}/{n}"),
+        (None, Some(_)) => "–".into(),
+        (None, None) if b.error.is_some() => "!".into(),
+        (None, None) => "…".into(),
+    }
+}
+
+/// The leaderboard overlay (`L`): board tabs with your position, freshness, the standings with
+/// your row highlighted, and the join field. Writes the clamped board index and scroll back.
+fn draw_leaderboards(frame: &mut Frame, area: Rect, app: &mut App) {
+    let spinner = app.spinner();
+    let now = chrono::Utc::now();
+    let view = app.leaderboards.clone();
+    let Some(Modal::Leaderboards(m)) = &mut app.modal else { return };
+    let rect = centered(area, area.width.saturating_sub(4).min(96), area.height.saturating_sub(2));
+    frame.render_widget(Clear, rect);
+    let block = modal_block(&format!("Leaderboards · {}", m.set));
+    let inner = block.inner(rect);
+    frame.render_widget(block, rect);
+    if inner.height < 3 || inner.width < 10 {
+        return;
+    }
+    let loading = view.as_ref().is_some_and(|v| v.status == ProgressStatus::Loading);
+    let mut head: Vec<Line<'static>> = Vec::new();
+    let mut rows: Vec<Line<'static>> = Vec::new();
+    let mut me_row = None;
+    match view.as_ref().filter(|v| v.set == m.set) {
+        None => head.push(Line::styled(format!("{spinner} loading…"), dim())),
+        Some(v) if !v.listed => head.push(match &v.status {
+            ProgressStatus::Loading => Line::styled(format!("{spinner} loading the leaderboards you are on…"), dim()),
+            ProgressStatus::Failed(e) => Line::styled(format!("! {e}"), Style::new().fg(Color::Red)),
+            _ => Line::styled("Not loaded yet: log in, then press u to refresh.", dim()),
+        }),
+        Some(v) if v.boards.is_empty() => {
+            head.push(Line::raw("You aren't on any private leaderboard yet."));
+            head.push(Line::styled("Press j and paste a join code (like 123456-0a1b2c3d) to join one.", dim()));
+        }
+        Some(v) => {
+            m.board = m.board.min(v.boards.len() - 1);
+            // Board tabs, with your position on each.
+            let mut tabs: Vec<Span<'static>> = Vec::new();
+            for (i, b) in v.boards.iter().enumerate() {
+                if i > 0 {
+                    tabs.push(Span::styled(" │ ", dim()));
+                }
+                let label = format!("{} {}", truncate(&b.board.name, 28), lb_tab_position(b, v));
+                tabs.push(if i == m.board {
+                    Span::styled(label, Style::new().fg(Color::Black).bg(FOCUS_COLOR).add_modifier(Modifier::BOLD))
+                } else {
+                    Span::raw(label)
+                });
+            }
+            head.push(Line::from(tabs));
+            let b = &v.boards[m.board];
+            // You, and how fresh this is.
+            let mut status: Vec<Span<'static>> = vec![Span::styled(
+                format!("you: {}", adv_core::leaderboard::position_text(b.position(v))),
+                Style::new().add_modifier(Modifier::BOLD),
+            )];
+            if loading || v.joining {
+                status.push(Span::styled(
+                    format!("  {spinner} {}", if v.joining { "joining…" } else { "refreshing…" }),
+                    dim(),
+                ));
+            } else if let Some(at) = b.fetched_at {
+                let mut s = format!("  updated {} ago", adv_core::leaderboard::short_duration(now - at));
+                if let Some(next) = v.next_refresh(now) {
+                    s.push_str(&format!(" · next refresh in {}", adv_core::leaderboard::wait_duration(next - now)));
+                }
+                status.push(Span::styled(s, dim()));
+            }
+            if let Some(e) = b.error.as_ref().or(match &v.status {
+                ProgressStatus::Failed(e) => Some(e),
+                _ => None,
+            }) {
+                status.push(Span::styled(format!("  ! {e}"), Style::new().fg(Color::Red)));
+            }
+            head.push(Line::from(status));
+            head.push(Line::from(""));
+            match &b.data {
+                None => rows.push(Line::styled(
+                    if b.error.is_some() { "no standings available" } else { "loading the standings…" },
+                    dim(),
+                )),
+                Some(data) => {
+                    let mine = data.find_me(v.me.as_deref(), v.user.as_deref()).map(|x| x.id.clone());
+                    let standings = data.standings();
+                    let rank_w = standings.last().map_or(1, |s| s.rank.to_string().len());
+                    let score_w = standings.iter().map(|s| s.member.local_score.to_string().len()).max().unwrap_or(1);
+                    for (i, s) in standings.iter().enumerate() {
+                        let me = mine.as_deref() == Some(s.member.id.as_str());
+                        if me {
+                            me_row = Some(i);
+                        }
+                        let text = format!(
+                            "{}{:>rank_w$}) {:>score_w$}  ★{:>3}  {}",
+                            if me { "›" } else { " " },
+                            s.rank,
+                            s.member.local_score,
+                            s.member.stars,
+                            s.member.display_name()
+                        );
+                        rows.push(if me {
+                            Line::styled(text, Style::new().add_modifier(Modifier::REVERSED | Modifier::BOLD))
+                        } else {
+                            Line::raw(text)
+                        });
+                    }
+                    if standings.is_empty() {
+                        rows.push(Line::styled("no members", dim()));
+                    }
+                }
+            }
+        }
+    }
+    let foot = match &m.join {
+        Some(code) => field_line("join code", code.clone(), true),
+        None => {
+            Line::styled("←→ board · ↑↓ PgUp/PgDn scroll · m you · < > year · u refresh · j join · Esc close", dim())
+        }
+    };
+    let body_h = (inner.height as usize).saturating_sub(head.len() + 1);
+    let max_scroll = rows.len().saturating_sub(body_h);
+    let scroll = match m.scroll {
+        Some(s) => s.min(max_scroll),
+        // Follow you: keep your row in view, a few rows from the top when possible.
+        None => me_row.map_or(0, |r| if r < body_h { 0 } else { r.saturating_sub(body_h / 3) }).min(max_scroll),
+    };
+    if m.scroll.is_some() {
+        m.scroll = Some(scroll);
+    }
+    let mut lines = head;
+    lines.extend(rows.into_iter().skip(scroll).take(body_h));
+    let used = lines.len();
+    let [body, footer] =
+        Layout::vertical([Constraint::Length(used.min(inner.height as usize - 1) as u16), Constraint::Fill(1)])
+            .areas(inner);
+    frame.render_widget(Paragraph::new(lines), body);
+    let footer = Rect { y: footer.y + footer.height.saturating_sub(1), height: 1, ..footer };
+    frame.render_widget(Paragraph::new(foot), footer);
+}
+
 fn draw_modal(frame: &mut Frame, area: Rect, app: &mut App) {
     if matches!(app.modal, Some(Modal::Years(_))) {
         return draw_year_picker(frame, area, app);
+    }
+    if matches!(app.modal, Some(Modal::Leaderboards(_))) {
+        return draw_leaderboards(frame, area, app);
     }
     let Some(modal) = &app.modal else { return };
     let (title, lines, w, h): (&str, Vec<Line<'static>>, u16, u16) = match modal {
@@ -1004,7 +1153,7 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &mut App) {
             let h = l.len() as u16 + 2;
             ("Pick solution", l, 60, h)
         }
-        Modal::Years(_) => return,
+        Modal::Years(_) | Modal::Leaderboards(_) => return,
         Modal::Scaffold(f) => {
             let template = match f.templates.get(f.template) {
                 Some(t) => format!("◂ {t} ▸  ({}/{})", f.template + 1, f.templates.len()),

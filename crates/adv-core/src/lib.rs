@@ -11,6 +11,7 @@ pub mod config;
 pub mod cursor;
 pub mod doc;
 pub mod ids;
+pub mod leaderboard;
 pub mod manifest;
 pub mod provider;
 pub mod registry;

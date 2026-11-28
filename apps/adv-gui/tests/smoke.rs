@@ -126,6 +126,28 @@ impl Provider for FakeProvider {
         self.authed()?;
         Ok(SubmitOutcome::Wrong { hint: None, wait: None })
     }
+    async fn memberships(&self) -> Result<(adv_core::leaderboard::Memberships, DateTime<Utc>), ProviderError> {
+        self.authed()?;
+        let boards = vec![adv_core::leaderboard::BoardRef { id: "1".into(), name: "Flock".into() }];
+        Ok((adv_core::leaderboard::Memberships { me: Some("7".into()), boards }, Utc::now()))
+    }
+    async fn leaderboard(
+        &self,
+        set: u32,
+        id: &str,
+    ) -> Result<(adv_core::leaderboard::Leaderboard, DateTime<Utc>), ProviderError> {
+        self.authed()?;
+        let member = |id: &str, name: &str, score: u64| adv_core::leaderboard::Member {
+            id: id.into(),
+            name: Some(name.into()),
+            local_score: score,
+            stars: 2,
+            last_star: None,
+            days: BTreeMap::new(),
+        };
+        let members = vec![member("9", "rival", 50), member("7", "tester", 30), member("8", "other", 10)];
+        Ok((adv_core::leaderboard::Leaderboard { id: id.into(), set, owner_id: id.into(), members }, Utc::now()))
+    }
 }
 
 fn write(path: &Path, text: &str) {
@@ -255,6 +277,23 @@ fn opens_puzzle_runs_samples_and_shows_pass() {
     let texts = frames_until(&ctx, &mut app, 5, |t| has(t, "Submit answer?"));
     assert!(has(&texts, "Confirm submit"), "{texts:?}");
     assert!(app.submit_dialog_open());
+}
+
+#[test]
+fn leaderboards_window_shows_your_position() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = project(tmp.path());
+    let core = start(&project, true);
+    let mut app = AdvApp::with_core(core);
+    let ctx = Context::default();
+    frames_until(&ctx, &mut app, 10, |t| has(t, "2025 · 0★"));
+    assert!(!app.leaderboards_open());
+    app.open_leaderboards();
+    let texts = frames_until(&ctx, &mut app, 10, |t| has(t, "you: #2 of 3"));
+    assert!(has(&texts, "Flock · #2/3"), "{texts:?}");
+    assert!(has(&texts, "tester (you)") && has(&texts, "rival"), "{texts:?}");
+    assert!(has(&texts, "⟳ Refresh") && has(&texts, "Join"), "{texts:?}");
+    assert!(app.leaderboards_open());
 }
 
 #[test]

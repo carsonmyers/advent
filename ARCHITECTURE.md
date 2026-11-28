@@ -109,7 +109,9 @@ adv-auth DefaultStore          adv-provider AocProvider (impl adv_core::provider
                                  │    changed, calendar 15 min
  login: paste (validated)        ├─ HTML → Doc; samples = first <pre><code> after an "example" paragraph,
         or --browser (webview,   │    expected = last <code><em>
-        reads httpOnly cookie)   └─ submit → Correct / Wrong{too high|low, wait} / RateLimited / WrongLevel
+        reads httpOnly cookie)   ├─ submit → Correct / Wrong{too high|low, wait} / RateLimited / WrongLevel
+                                 └─ private leaderboards: boards list (account-wide) + standings per year,
+                                      each fetched at most once per 15 min (AoC's limit); join by code
 ```
 
 `adv-auth` knows nothing about HTTP. Validation is injected through a `TokenValidator` that wraps
@@ -126,6 +128,7 @@ Adding another event means implementing `Provider`, plus its HTML or API parsing
 │                          (solution roots, templates dir, verbosities, AoC UA/throttle); see adv_core::config
 ├─ .adv/state.toml         State: last solution per part, CLI cursor, submissions, solved parts, open tabs
 ├─ .adv/cache/aoc/<y>/<dd>/{input.txt, description.html, samples.toml}   (never commit: AoC content)
+├─ .adv/cache/aoc/leaderboards.toml, aoc/<y>/leaderboards/<id>.json   private leaderboards (≤ 1 fetch / 15 min)
 ├─ .adv/puzzles/aoc/<y>/<dd>/samples.toml   your sample overrides / additions (take precedence)
 ├─ .adv/target/            shared CARGO_TARGET_DIR for Rust solutions
 ├─ solutions/**/adv.toml   your solutions, any folder structure

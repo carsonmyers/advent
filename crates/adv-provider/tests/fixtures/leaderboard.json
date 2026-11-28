@@ -1,0 +1,40 @@
+{
+  "owner_id": 1001,
+  "event": "2024",
+  "day1_ts": 1733029200,
+  "members": {
+    "4242": {
+      "id": 4242,
+      "name": "Test Shepherd",
+      "stars": 3,
+      "local_score": 14,
+      "global_score": 0,
+      "last_star_ts": 1733200000,
+      "completion_day_level": {
+        "1": { "1": { "get_star_ts": 1733030000, "star_index": 1 }, "2": { "get_star_ts": 1733031000, "star_index": 5 } },
+        "2": { "1": { "get_star_ts": 1733200000, "star_index": 9 } }
+      }
+    },
+    "1001": {
+      "id": "1001",
+      "name": "Owner Ewe",
+      "stars": 4,
+      "local_score": 20,
+      "global_score": 0,
+      "last_star_ts": "1733150000",
+      "completion_day_level": {
+        "1": { "1": { "get_star_ts": 1733029300 }, "2": { "get_star_ts": 1733029400 } },
+        "2": { "1": { "get_star_ts": 1733140000 }, "2": { "get_star_ts": 1733150000 } }
+      }
+    },
+    "5": {
+      "id": 5,
+      "name": null,
+      "stars": 0,
+      "local_score": 0,
+      "global_score": 0,
+      "last_star_ts": 0,
+      "completion_day_level": {}
+    }
+  }
+}

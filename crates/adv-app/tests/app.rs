@@ -74,6 +74,36 @@ struct FakeProvider {
     fail_progress: AtomicBool,
     /// The extracted samples of every description.
     samples: Mutex<SampleSet>,
+    lb: Mutex<FakeLb>,
+}
+
+/// Leaderboards of the fake: boards "1" (Flock) and, once joined with `2-abc`, "2" (Barn).
+/// Caches debounce like the real provider; `fetches` counts network-like calls.
+#[derive(Default)]
+struct FakeLb {
+    memberships: Option<(adv_core::leaderboard::Memberships, DateTime<Utc>)>,
+    boards: HashMap<(u32, String), (adv_core::leaderboard::Leaderboard, DateTime<Utc>)>,
+    joined: bool,
+    /// ("list" | board id) per network-like call.
+    fetches: Vec<String>,
+}
+
+fn fake_board(set: u32, id: &str) -> adv_core::leaderboard::Leaderboard {
+    use adv_core::leaderboard::{Leaderboard, Member};
+    let member = |id: &str, name: &str, score: u64| Member {
+        id: id.into(),
+        name: Some(name.into()),
+        local_score: score,
+        stars: (score / 10) as u32,
+        last_star: None,
+        days: BTreeMap::new(),
+    };
+    Leaderboard {
+        id: id.into(),
+        set,
+        owner_id: id.into(),
+        members: vec![member("9", "rival", 50), member("7", "tester", 30), member("8", "other", 10)],
+    }
 }
 
 /// The fake's extracted samples: one sample for both parts (sum 6, max 3).
@@ -188,6 +218,65 @@ impl Provider for FakeProvider {
         }
         Ok(outcome)
     }
+    async fn memberships(&self) -> Result<(adv_core::leaderboard::Memberships, DateTime<Utc>), ProviderError> {
+        use adv_core::leaderboard::{BoardRef, Memberships, may_refresh};
+        let now = Utc::now();
+        let mut lb = self.lb.lock().unwrap();
+        if let Some((m, at)) = &lb.memberships
+            && !may_refresh(Some(*at), now)
+        {
+            return Ok((m.clone(), *at));
+        }
+        self.authed()?;
+        lb.fetches.push("list".into());
+        let mut boards = vec![BoardRef { id: "1".into(), name: "Flock".into() }];
+        if lb.joined {
+            boards.push(BoardRef { id: "2".into(), name: "Barn".into() });
+        }
+        let m = Memberships { me: Some("7".into()), boards };
+        lb.memberships = Some((m.clone(), now));
+        Ok((m, now))
+    }
+    fn cached_memberships(&self) -> Option<(adv_core::leaderboard::Memberships, DateTime<Utc>)> {
+        self.lb.lock().unwrap().memberships.clone()
+    }
+    async fn leaderboard(
+        &self,
+        set: u32,
+        id: &str,
+    ) -> Result<(adv_core::leaderboard::Leaderboard, DateTime<Utc>), ProviderError> {
+        let now = Utc::now();
+        let mut lb = self.lb.lock().unwrap();
+        if let Some((b, at)) = lb.boards.get(&(set, id.to_string()))
+            && !adv_core::leaderboard::may_refresh(Some(*at), now)
+        {
+            return Ok((b.clone(), *at));
+        }
+        self.authed()?;
+        lb.fetches.push(id.to_string());
+        if self.fail_progress.load(Ordering::SeqCst) {
+            return Err(ProviderError::Network("boom".into()));
+        }
+        let b = fake_board(set, id);
+        lb.boards.insert((set, id.to_string()), (b.clone(), now));
+        Ok((b, now))
+    }
+    fn cached_leaderboard(&self, set: u32, id: &str) -> Option<(adv_core::leaderboard::Leaderboard, DateTime<Utc>)> {
+        self.lb.lock().unwrap().boards.get(&(set, id.to_string())).cloned()
+    }
+    async fn join_leaderboard(&self, code: &str) -> Result<adv_core::leaderboard::BoardRef, ProviderError> {
+        self.authed()?;
+        if code != "2-abc" {
+            return Err(ProviderError::Rejected("That code doesn't seem to be valid.".into()));
+        }
+        {
+            let mut lb = self.lb.lock().unwrap();
+            lb.joined = true;
+            lb.memberships = None; // re-fetched, as the real provider does
+        }
+        self.memberships().await?;
+        Ok(adv_core::leaderboard::BoardRef { id: "2".into(), name: "Barn".into() })
+    }
 }
 
 // ------------------------------------------------------------------ fixture
@@ -242,6 +331,7 @@ impl Fixture {
             progress_delay: Mutex::new(Duration::ZERO),
             fail_progress: AtomicBool::new(false),
             samples: Mutex::new(fetched_samples()),
+            lb: Mutex::new(FakeLb::default()),
         });
         Fixture { _tmp: tmp, root, project, store, provider, wakes: Arc::new(AtomicUsize::new(0)) }
     }
@@ -1165,4 +1255,135 @@ fn downloaded_flips_after_open_fetches_the_description() {
     let app = fx.start();
     assert!(app.tree().sets[0].puzzles[1].downloaded);
     assert!(!app.tree().sets[0].puzzles[2].downloaded);
+}
+
+// ------------------------------------------------------------------ leaderboards
+
+fn lb_fetches(fx: &Fixture) -> Vec<String> {
+    fx.provider.lb.lock().unwrap().fetches.clone()
+}
+
+fn lb_settled(app: &AppCore, set: u32) -> bool {
+    let v = app.leaderboards(set);
+    v.status == ProgressStatus::Known && !v.joining
+}
+
+#[test]
+fn leaderboards_load_on_view_and_are_debounced() {
+    let fx = Fixture::new(true);
+    fx.checked_on(Some(today()));
+    let app = fx.start();
+    // Nothing is fetched until someone looks.
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(lb_fetches(&fx).is_empty());
+    assert_eq!(app.leaderboards(YEAR).status, ProgressStatus::Unknown);
+    assert!(!app.leaderboards(YEAR).listed);
+
+    app.send(Command::ViewLeaderboards(YEAR));
+    let evs =
+        wait(&app, 10, |a, _| lb_settled(a, YEAR) && a.leaderboards(YEAR).boards.iter().all(|b| b.data.is_some()));
+    assert!(evs.iter().any(|e| matches!(e, Event::LeaderboardsChanged)));
+    let v = app.leaderboards(YEAR);
+    assert_eq!((v.me.as_deref(), v.boards.len()), (Some("7"), 1));
+    assert_eq!(v.boards[0].position(&v), Some((2, 3)));
+    assert_eq!(v.best_position().map(|(b, p)| (b.board.name.clone(), p)), Some(("Flock".into(), (2, 3))));
+    assert!(v.next_refresh(Utc::now()).is_some(), "just fetched: inside the window");
+    assert_eq!(lb_fetches(&fx), vec!["list", "1"]);
+
+    // Looking again inside the window fetches nothing; an explicit refresh explains why.
+    app.send(Command::ViewLeaderboards(YEAR));
+    app.send(Command::RefreshLeaderboards(YEAR));
+    let evs = wait(&app, 10, |_, e| e.iter().any(|e| matches!(e, Event::Notice(_))));
+    let notice = evs.iter().find_map(|e| if let Event::Notice(m) = e { Some(m.clone()) } else { None }).unwrap();
+    assert!(notice.contains("15 min"), "{notice}");
+    assert_eq!(lb_fetches(&fx), vec!["list", "1"]);
+
+    // Another year: the list is account-wide (not fetched again), the standings are per year.
+    app.send(Command::ViewLeaderboards(YEAR - 1));
+    wait(&app, 10, |a, _| lb_settled(a, YEAR - 1) && a.leaderboards(YEAR - 1).boards[0].data.is_some());
+    assert_eq!(lb_fetches(&fx), vec!["list", "1", "1"]);
+    assert_eq!(app.leaderboards(YEAR - 1).boards[0].data.as_ref().unwrap().set, YEAR - 1);
+
+    // Past the window the next view fetches again.
+    {
+        let mut lb = fx.provider.lb.lock().unwrap();
+        let old = Utc::now() - chrono::Duration::minutes(20);
+        lb.memberships.as_mut().unwrap().1 = old;
+        lb.boards.get_mut(&(YEAR, "1".to_string())).unwrap().1 = old;
+    }
+    drop(app);
+    let app = fx.start();
+    app.send(Command::ViewLeaderboards(YEAR));
+    // Cached standings show at once (before the fetch lands) …
+    wait(&app, 10, |a, _| a.leaderboards(YEAR).boards.first().is_some_and(|b| b.data.is_some()));
+    wait(&app, 10, |a, _| lb_settled(a, YEAR) && lb_fetches(&fx).len() == 5);
+    assert_eq!(lb_fetches(&fx), vec!["list", "1", "1", "list", "1"]);
+}
+
+#[test]
+fn leaderboards_without_token_ask_for_login_and_offline_fetches_nothing() {
+    let fx = Fixture::new(false);
+    fx.checked_on(Some(today()));
+    let app = fx.start();
+    wait(&app, 10, |_, e| e.iter().any(|e| matches!(e, Event::AuthRequired)));
+    app.send(Command::Login { token: "good".into() });
+    wait(&app, 10, |_, e| e.iter().any(|e| matches!(e, Event::LoggedIn { .. })));
+    *fx.store.token.lock().unwrap() = None;
+    app.send(Command::ViewLeaderboards(YEAR));
+    wait(&app, 10, |_, e| e.iter().any(|e| matches!(e, Event::AuthRequired)));
+    assert!(lb_fetches(&fx).is_empty());
+    drop(app);
+
+    *fx.store.token.lock().unwrap() = Some("good".into());
+    let app = fx.start_opts(true);
+    app.send(Command::RefreshLeaderboards(YEAR));
+    let evs = wait(&app, 10, |_, e| e.iter().any(|e| matches!(e, Event::Notice(_))));
+    assert!(evs.iter().any(|e| matches!(e, Event::Notice(m) if m.contains("offline"))));
+    app.send(Command::JoinLeaderboard { code: "2-abc".into(), set: YEAR });
+    wait(&app, 10, |_, e| e.iter().filter(|e| matches!(e, Event::Notice(_))).count() >= 1);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(lb_fetches(&fx).is_empty());
+}
+
+#[test]
+fn joining_a_leaderboard_lists_and_loads_it() {
+    let fx = Fixture::new(true);
+    fx.checked_on(Some(today()));
+    let app = fx.start();
+    app.send(Command::ViewLeaderboards(YEAR));
+    wait(&app, 10, |a, _| lb_settled(a, YEAR) && a.leaderboards(YEAR).listed);
+
+    app.send(Command::JoinLeaderboard { code: "nope".into(), set: YEAR });
+    let evs = wait(&app, 10, |_, e| e.iter().any(|e| matches!(e, Event::Error(_))));
+    assert!(evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("doesn't seem to be valid"))));
+    assert_eq!(app.leaderboards(YEAR).boards.len(), 1);
+
+    app.send(Command::JoinLeaderboard { code: "2-abc".into(), set: YEAR });
+    let evs = wait(&app, 10, |a, _| {
+        let v = a.leaderboards(YEAR);
+        lb_settled(a, YEAR) && v.boards.len() == 2 && v.boards.iter().all(|b| b.data.is_some())
+    });
+    assert!(evs.iter().any(|e| matches!(e, Event::Notice(m) if m == "joined Barn")));
+    // The new board was fetched; the old one was still inside the window.
+    assert_eq!(lb_fetches(&fx), vec!["list", "1", "list", "2"]);
+}
+
+#[test]
+fn leaderboard_failures_stay_on_the_board() {
+    let fx = Fixture::new(true);
+    fx.checked_on(Some(today()));
+    let app = fx.start();
+    fx.provider.fail_progress.store(true, Ordering::SeqCst);
+    app.send(Command::ViewLeaderboards(YEAR));
+    let evs = wait(&app, 10, |a, _| {
+        lb_settled(a, YEAR) && a.leaderboards(YEAR).boards.first().is_some_and(|b| b.error.is_some())
+    });
+    // A view (not a manual refresh) doesn't raise errors; the board carries it.
+    // (The switch also fails the startup progress fetch, which reports its own error.)
+    assert!(!evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("Flock"))));
+    assert!(app.leaderboards(YEAR).boards[0].data.is_none());
+    // A refresh does report it.
+    app.send(Command::RefreshLeaderboards(YEAR));
+    let evs = wait(&app, 10, |_, e| e.iter().any(|e| matches!(e, Event::Error(_))));
+    assert!(evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("Flock") && m.contains("boom"))));
 }

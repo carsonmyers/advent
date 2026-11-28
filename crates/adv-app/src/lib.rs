@@ -130,6 +130,19 @@ pub enum Command {
     },
     /// Re-fetch a set's progress / available puzzles now (manual refresh), ignoring the cache.
     RefreshSet(u32),
+    /// The user is looking at the private leaderboards of a set: show the cached standings at
+    /// once, and fetch the boards list and each board's standings that are older than
+    /// [`adv_core::leaderboard::LEADERBOARD_MIN_AGE`] (15 min, AoC's limit). Cheap to send
+    /// whenever the view opens or its set changes.
+    ViewLeaderboards(u32),
+    /// The refresh button/key: like [`Command::ViewLeaderboards`], but says so (a `Notice`)
+    /// when everything is too recent to fetch again, and reports fetch errors as `Error`s.
+    RefreshLeaderboards(u32),
+    /// Join a private leaderboard with its join code, then load its standings for `set`.
+    JoinLeaderboard {
+        code: String,
+        set: u32,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +166,8 @@ pub enum Event {
     /// [`Command::AddSolutions`] found no `adv.toml` in or below this folder (a UI may offer to
     /// add it as a solution directory or to create a solution there).
     NoSolutionsFound(PathBuf),
+    /// [`AppCore::leaderboards`] changed (cache loaded, a fetch started or landed, a join).
+    LeaderboardsChanged,
     AuthRequired,
     LoggedIn {
         user: Option<String>,
@@ -286,6 +301,68 @@ pub struct TreeSolution {
     pub sample_verdict: Option<Verdict>,
 }
 
+/// The private leaderboards of one set, as [`AppCore::leaderboards`] shows them.
+#[derive(Debug, Clone, Default)]
+pub struct LeaderboardsView {
+    pub set: u32,
+    /// `Unknown` until the view was first requested; `Loading` while a fetch runs; `Failed`
+    /// when the boards list could not be fetched (cached data, if any, is still here).
+    pub status: ProgressStatus,
+    /// The boards list has been loaded (from the cache or the site). Until then `boards` being
+    /// empty means "don't know yet", not "no boards".
+    pub listed: bool,
+    /// The user's member id, when the site showed it.
+    pub me: Option<String>,
+    /// The user's name from the progress pages (to find them when the id is unknown).
+    pub user: Option<String>,
+    pub boards: Vec<BoardView>,
+    /// When the boards list was fetched.
+    pub listed_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// A [`Command::JoinLeaderboard`] is in flight.
+    pub joining: bool,
+}
+
+/// One board in a [`LeaderboardsView`].
+#[derive(Debug, Clone)]
+pub struct BoardView {
+    pub board: adv_core::leaderboard::BoardRef,
+    /// Standings for the view's set; `None` = not loaded yet.
+    pub data: Option<adv_core::leaderboard::Leaderboard>,
+    pub fetched_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The last fetch of this board failed.
+    pub error: Option<String>,
+}
+
+impl BoardView {
+    /// The user's `(rank, members)` on this board, when loaded and found.
+    pub fn position(&self, view: &LeaderboardsView) -> Option<(usize, usize)> {
+        self.data.as_ref()?.position(view.me.as_deref(), view.user.as_deref())
+    }
+}
+
+impl LeaderboardsView {
+    /// The oldest fetch time among the list and the boards (what the next refresh would renew),
+    /// `None` when something was never fetched.
+    pub fn oldest(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        let mut oldest = self.listed_at?;
+        for b in &self.boards {
+            oldest = oldest.min(b.fetched_at?);
+        }
+        Some(oldest)
+    }
+
+    /// When a refresh can fetch something again (`None` = now).
+    pub fn next_refresh(&self, now: chrono::DateTime<chrono::Utc>) -> Option<chrono::DateTime<chrono::Utc>> {
+        let at = adv_core::leaderboard::next_refresh(self.oldest()?);
+        (at > now).then_some(at)
+    }
+
+    /// The board the user is on, ranked best, else the first: a one-line summary for headers.
+    pub fn best_position(&self) -> Option<(&BoardView, (usize, usize))> {
+        self.boards.iter().filter_map(|b| Some((b, b.position(self)?))).min_by_key(|(_, (rank, _))| *rank)
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct AppOptions {
     /// Called from the background thread whenever new events are available (egui repaint).
@@ -300,6 +377,7 @@ pub struct AppOptions {
 pub mod ai;
 pub mod days;
 mod engine;
+mod leaderboards;
 mod runs;
 mod tree;
 
@@ -473,6 +551,17 @@ impl AppCore {
     /// The provider's web page for a puzzle (for an "open in browser" action).
     pub fn web_url(&self, id: &PuzzleId) -> String {
         self.provider.web_url(id)
+    }
+
+    /// The private leaderboards of `set` as known now (a clone; no IO). Send
+    /// [`Command::ViewLeaderboards`] when the user opens the view so they get loaded/refreshed.
+    pub fn leaderboards(&self, set: u32) -> LeaderboardsView {
+        read(&self.shared.leaderboards).view(set)
+    }
+
+    /// The site's page of a board's standings (for an "open in browser" action).
+    pub fn leaderboard_url(&self, set: u32, id: &str) -> Option<String> {
+        self.provider.leaderboard_url(set, id)
     }
 
     /// The current solution registry (cheap `Arc` clone), e.g. for a solution picker.

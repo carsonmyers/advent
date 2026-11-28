@@ -18,6 +18,7 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
 | [src/cli/challenge.rs](src/cli/challenge.rs) | `render_description`, `render_samples`, `wrap_width` |
 | [src/cli/list.rs](src/cli/list.rs) | `tree_lines` (set → day → part → solutions, ★, registry errors) |
 | [src/cli/progress.rs](src/cli/progress.rs) | `star_table` (25 or 12 days, 5 per row), `local_stars` (offline fallback) |
+| [src/cli/leaderboard.rs](src/cli/leaderboard.rs) | `adv leaderboard [BOARD] [-y YEAR] [--all]` (alias `lb`) and `adv leaderboard join CODE`: pure `board_lines` (header with your position, freshness, the top `TOP` = 10 plus your row after `…`, or everyone for `--all` / one named board), `freshness`, `pick` (id or name substring); the provider debounces fetches to one per 15 min, and on a fetch error the cached list/standings are shown with a note |
 | [src/cli/new.rs](src/cli/new.rs) | `scaffold_flow` (shared with check/solve), `parse_parts` |
 | [src/cli/fetch.rs](src/cli/fetch.rs) | `samples_summary` |
 | [src/cli/auth.rs](src/cli/auth.rs) | `AocValidator` (the `TokenValidator` adapter), `map_validation_error`, login/status/logout |

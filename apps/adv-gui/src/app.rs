@@ -5,7 +5,8 @@
 //! `open_sessions()` → dock area (tabs) → dialogs → toasts → apply the collected [`Action`]s.
 
 use crate::config_window::{ConfigWindow, add_solution_dir};
-use crate::list::{ListCtx, list_ui, list_view, year_entries, year_picker_ui};
+use crate::leaderboard_window::LeaderboardWindow;
+use crate::list::{ListCtx, list_ui, list_view, neighbours, year_entries, year_picker_ui};
 use crate::logic::{self, Tone};
 use crate::modals::{DialogResult, EmptyFolderChoice, EmptyFolderDialog, LoginDialog, ScaffoldDialog, SubmitDialog};
 use crate::tab::{TabCtx, TabState, tab_title, tab_ui};
@@ -119,6 +120,7 @@ struct Workspace {
     login: Option<LoginDialog>,
     config: Option<ConfigWindow>,
     empty_folder: Option<EmptyFolderDialog>,
+    leaderboards: Option<LeaderboardWindow>,
 }
 
 /// Renderer registry: builtin + custom (`asm`, …) kinds.
@@ -162,6 +164,7 @@ impl Workspace {
             login: None,
             config: None,
             empty_folder: None,
+            leaderboards: None,
         }
     }
 
@@ -266,7 +269,8 @@ impl Workspace {
                 Event::NoSolutionsFound(dir) => {
                     self.empty_folder = Some(EmptyFolderDialog::new(dir, &self.core.project()));
                 }
-                Event::SessionChanged(_) | Event::Run { .. } => {}
+                // The leaderboards window reads `core.leaderboards` every frame it is open.
+                Event::SessionChanged(_) | Event::Run { .. } | Event::LeaderboardsChanged => {}
             }
         }
         if tree_changed {
@@ -326,6 +330,13 @@ impl Workspace {
                     .clicked()
                 {
                     actions.push(Action::OpenConfig);
+                }
+                if ui
+                    .button("🏆 Leaderboards")
+                    .on_hover_text("your position on your private leaderboards, for the year the list shows")
+                    .clicked()
+                {
+                    actions.push(Action::OpenLeaderboards);
                 }
                 ui.separator();
                 let color = match self.auth {
@@ -451,6 +462,21 @@ impl Workspace {
                 self.config = None;
             }
         }
+        if let Some(w) = &mut self.leaderboards
+            && let Some(year) = self.year
+        {
+            if let Some(c) = w.request(year) {
+                actions.push(Action::Send(c));
+            }
+            let view = self.core.leaderboards(year);
+            let years = neighbours(&year_entries(&self.tree, chrono::Utc::now()), year);
+            let core = &self.core;
+            let out = w.ui(&ctx, &view, years, |id| core.leaderboard_url(year, id));
+            actions.extend(out.actions);
+            if out.closed {
+                self.leaderboards = None;
+            }
+        }
 
         self.apply(actions);
     }
@@ -490,6 +516,9 @@ impl Workspace {
                     if self.login.is_none() {
                         self.login = Some(LoginDialog::new(LOGIN_SERVICE));
                     }
+                }
+                Action::OpenLeaderboards => {
+                    self.leaderboards.get_or_insert_with(LeaderboardWindow::new);
                 }
             }
         }
@@ -688,6 +717,17 @@ impl AdvApp {
             }
             Screen::Setup { project: None, .. } => {}
         }
+    }
+
+    /// Open the private leaderboards window (the 🏆 button).
+    pub fn open_leaderboards(&mut self) {
+        if let Screen::Ready(w) = &mut self.screen {
+            w.apply(vec![Action::OpenLeaderboards]);
+        }
+    }
+
+    pub fn leaderboards_open(&self) -> bool {
+        matches!(&self.screen, Screen::Ready(w) if w.leaderboards.is_some())
     }
 
     pub fn config_open(&self) -> bool {

@@ -86,6 +86,18 @@ events each tick; the waker is optional.
 | `Refresh` | `ReloadConfig` (or, if the configuration does not load, plain rediscovery) + forced progress re-fetch (`refresh_progress`) for the sets of open puzzles |
 | `RefreshSet(set)` | manual per-set refresh: `Loading` at once (cached stars stay visible), a forced `refresh_progress` at the front of the fetch queue, then `Known` (new `fetched_at`) or `Failed(msg)`. The rebuild re-derives the set list (`provider.sets(now)`) and `locked` (`is_unlocked(now)`), so newly released puzzles appear. Offline: a `Notice`, nothing fetched |
 
+| `ViewLeaderboards(set)` | the user looks at the set's private leaderboards: the first time per set, the provider caches (`cached_memberships`, `cached_leaderboard`) fill `leaderboards(set)` at once; then, unless everything is younger than 15 min (`LbModel::due`), a background task fetches the boards list and each board's standings one at a time (`Loading` → `Known`; per-board errors are kept on the board). Offline / already loading: nothing. No token: `AuthRequired` |
+| `RefreshLeaderboards(set)` | the same, but a `Notice` says when nothing may be fetched yet ("updated 4 min ago … next in 11 min"), when it is already loading or offline, and fetch errors are also `Error`s |
+| `JoinLeaderboard { code, set }` | `provider.join_leaderboard`, `joining` while in flight; on success a `Notice` ("joined …") and the new board's standings for `set` are fetched; a rejected code is an `Error` |
+
+Leaderboards are read with `AppCore::leaderboards(set) -> LeaderboardsView` (a clone, no IO): `status`,
+`listed` (the boards list is known; until then an empty `boards` means "don't know"), `me` / `user`
+(your member id and progress-page name, to find you), `boards: Vec<BoardView>` (`board`, `data`,
+`fetched_at`, `error`, `position(view)`), `oldest()`, `next_refresh(now)` and `best_position()`. Every
+change emits `Event::LeaderboardsChanged`. Nothing is fetched until some front end sends
+`ViewLeaderboards`. The model lives in `Shared::leaderboards` ([src/leaderboards.rs](src/leaderboards.rs)),
+written only by the engine and never while `Inner::st` is held.
+
 A new run in the same `(part, RunKey)` slot cancels the batch that owned the slot. Because a batch
 is cancelled as a whole, re-running sample 0 alone while all samples are running also cancels the
 queued ones (they end `Cancelled`).

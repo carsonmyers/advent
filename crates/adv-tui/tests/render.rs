@@ -628,3 +628,99 @@ fn year_picker_renders_in_tiny_terminals() {
         update(&mut app, press(KeyCode::Home));
     }
 }
+
+fn lb_view(members: usize) -> LeaderboardsView {
+    use adv_core::leaderboard::{BoardRef, Leaderboard, Member};
+    let member = |i: usize| Member {
+        id: i.to_string(),
+        name: Some(format!("member{i}")),
+        local_score: (1000 - i * 10) as u64,
+        stars: 20,
+        last_star: None,
+        days: BTreeMap::new(),
+    };
+    let data =
+        Leaderboard { id: "1".into(), set: 2025, owner_id: "1".into(), members: (0..members).map(member).collect() };
+    let at = chrono::Utc::now() - chrono::Duration::minutes(3);
+    LeaderboardsView {
+        set: 2025,
+        status: ProgressStatus::Known,
+        listed: true,
+        me: Some("30".into()),
+        user: None,
+        boards: vec![
+            BoardView {
+                board: BoardRef { id: "1".into(), name: "Flock of Coders".into() },
+                data: Some(data),
+                fetched_at: Some(at),
+                error: None,
+            },
+            BoardView {
+                board: BoardRef { id: "2".into(), name: "Barn".into() },
+                data: None,
+                fetched_at: None,
+                error: Some("leaderboard 2: not a member".into()),
+            },
+        ],
+        listed_at: Some(at),
+        joining: false,
+    }
+}
+
+#[test]
+fn leaderboard_overlay_shows_position_and_follows_you() {
+    use crossterm::event::KeyCode;
+    let (mut app, core) = setup();
+    update(&mut app, press(KeyCode::Char('L')));
+    assert!(matches!(app.take_effects().as_slice(), [Effect::Send(Command::ViewLeaderboards(2025))]));
+    // Before the engine answers: a loading line.
+    let screen = render(&mut app, &core, 100, 20);
+    assert!(screen.contains("Leaderboards · 2025") && screen.contains("loading"), "{screen}");
+
+    app.leaderboards = Some(lb_view(60));
+    let screen = render(&mut app, &core, 100, 20);
+    assert!(screen.contains("Flock of Coders #31/60"), "board tab with position: {screen}");
+    assert!(screen.contains("Barn !"), "{screen}");
+    assert!(screen.contains("you: #31 of 60"), "{screen}");
+    // Barn was never fetched, so a refresh may run at once: no countdown.
+    assert!(screen.contains("updated 3 min ago") && !screen.contains("next refresh"), "{screen}");
+    let mut all_fetched = lb_view(60);
+    all_fetched.boards.truncate(1);
+    app.leaderboards = Some(all_fetched);
+    let screen = render(&mut app, &core, 100, 20);
+    assert!(screen.contains("updated 3 min ago · next refresh in 12 min"), "{screen}");
+    app.leaderboards = Some(lb_view(60));
+    // 60 rows don't fit: the view scrolls to keep your row visible.
+    let screen = render(&mut app, &core, 100, 20);
+    assert!(screen.contains("›31)  700  ★ 20  member30"), "{screen}");
+    assert!(!screen.contains(" 1) 1000"), "{screen}");
+    // Home scrolls to the top; m follows you again.
+    update(&mut app, press(KeyCode::Home));
+    let screen = render(&mut app, &core, 100, 20);
+    assert!(screen.contains(" 1) 1000  ★ 20  member0") && !screen.contains("›31)"), "{screen}");
+    update(&mut app, press(KeyCode::Char('m')));
+    assert!(render(&mut app, &core, 100, 20).contains("›31)"));
+
+    // The second board failed: its error shows; → past the end stays on the last board.
+    update(&mut app, press(KeyCode::Right));
+    update(&mut app, press(KeyCode::Right));
+    let screen = render(&mut app, &core, 100, 20);
+    assert!(screen.contains("! leaderboard 2: not a member"), "{screen}");
+    assert!(screen.contains("you: not on this board"), "{screen}");
+
+    // The join field replaces the key hints.
+    update(&mut app, press(KeyCode::Char('j')));
+    for c in "9-ab".chars() {
+        update(&mut app, press(KeyCode::Char(c)));
+    }
+    let screen = render(&mut app, &core, 100, 20);
+    assert!(screen.contains("join code: 9-ab"), "{screen}");
+
+    // Empty states, and tiny terminals don't panic.
+    app.leaderboards = Some(LeaderboardsView { boards: vec![], ..lb_view(0) });
+    update(&mut app, press(KeyCode::Esc));
+    assert!(render(&mut app, &core, 100, 20).contains("aren't on any private leaderboard"));
+    for (w, h) in [(30, 8), (12, 4), (5, 3), (1, 1)] {
+        render(&mut app, &core, w, h);
+    }
+}

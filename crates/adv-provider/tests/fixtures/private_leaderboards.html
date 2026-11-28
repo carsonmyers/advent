@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en-us">
+<head><meta charset="utf-8"/><title>Private Leaderboard - Advent of Code 2024</title></head>
+<!-- Invented fixture for adv's tests; mimics the private leaderboard page's structure only. -->
+<body>
+<header><div><h1 class="title-global"><a href="/">Advent of Code</a></h1><nav><ul><li><a href="/2024/auth/logout">[Log Out]</a></li></ul></nav><div class="user">Test Shepherd <span class="star-count">12*</span></div></div></header>
+<main>
+<article>
+<p>You can join a private leaderboard by entering its join code here:</p>
+<form method="post" action="/2024/leaderboard/private/join"><input type="text" name="code" autocomplete="off"/> <input type="submit" value="[Join]"/></form>
+<p>You can create your own private leaderboard; its join code is <code>4242-0a1b2c3d</code>.</p>
+<p>These are the private leaderboards you are a member of:</p>
+<div><a href="/2024/leaderboard/private/view/4242">[View]</a> Your private leaderboard</div>
+<div><a href="/2024/leaderboard/private/view/1001">[View]</a> Flock of Coders <span class="quiet">(12 members)</span></div>
+<div><a href="/2024/leaderboard/private/view/1001">[View]</a> Flock of Coders (duplicate link)</div>
+<p><a href="/2024/leaderboard/private/view/777">Barn Owls</a></p>
+</article>
+</main>
+</body>
+</html>

@@ -164,6 +164,18 @@ puzzle list" there), held in `App::list` ([`ListUi`](src/list.rs)):
 * **Names.** `Focus::Tree`, `Action::{TreeMove, TreeCollapse, TreeExpand}` and `Hits::tree` kept
   their names (to keep the diff small) and now mean the list pane.
 
+## Leaderboards overlay
+`L` opens `Modal::Leaderboards(LbModal)` on the list's year and sends `ViewLeaderboards(year)`.
+`App::leaderboards` is a `LeaderboardsView` snapshot that `sync` refreshes on
+`Event::LeaderboardsChanged` (`lb_dirty`). `draw_leaderboards` shows the board tabs with your position
+on each (`Flock #2/12`, `–` when you aren't on it, `!` failed, `…` loading), `you: #2 of 12` with
+"updated 3 min ago · next refresh in 12 min" (or a spinner), the standings with your row in reverse
+video, and the key hints or the join field. It follows your row (`scroll: None`) until you scroll.
+Keys (the modal gets every key): ←/→ (`h`/`l`, Tab) board, ↑/↓ PgUp/PgDn Home/End scroll, `m` back to
+your row, `<`/`>` older/newer year (`ModalResult::YearStep`: the list follows), `u`/F5
+`RefreshLeaderboards` (`ModalResult::Effects`: stays open), `j` join: type the code, Enter sends
+`JoinLeaderboard`, Esc cancels; Esc/`q`/`L` close. The spinner ticks while the shown leaderboards load.
+
 ## Key map
 | keys | where | action |
 |---|---|---|
@@ -173,6 +185,7 @@ puzzle list" there), held in `App::list` ([`ListUi`](src/list.rs)):
 | `<` / `>` | any | older / newer year (or click `◂` / `▸` in the list title) |
 | `y` | any | year picker (or click the year in the list title): type to filter, Backspace, ↑↓ PgUp/PgDn Home/End, wheel, `>`/`<`, Enter show, Esc clear filter / close |
 | `u`, F5 | any | refresh the shown year: `RefreshSet` (or click `⟳` in the list title) |
+| `L` | any | private leaderboards of the shown year (overlay, below) |
 | mouse click / wheel | list | select (click again = Enter) / move |
 | Tab / Shift-Tab | any | list → focus pane; pane → next / previous view |
 | `1` `2` `3` `4` | any | Description / Output / Log / Runs (focuses the pane) |
