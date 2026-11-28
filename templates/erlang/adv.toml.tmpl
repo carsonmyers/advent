@@ -1,0 +1,28 @@
+# adv solution manifest (generated from templates/erlang).
+name = "{{name}}"
+language = "erlang"
+
+# An escript. [build] compiles the SDK (sdk/erlang/src) and your own library (lib/erlang) into
+# the shared beam cache {{sdk_rel}}/.adv/erlang/lib/{adv,user}/ebin, incrementally (only changed
+# modules). The cache is shared by every Erlang solution (and later Elixir/Gleam ones), so
+# `lock = "erlang"` makes adv run one such build at a time. main.erl itself is compiled by
+# escript on every run, and its `%%!` line puts the cache on the code path.
+# Needs Erlang/OTP >= 27 on PATH (`MISE_ENV=erlang mise exec -- adv ...`, or a system install).
+# By hand, from this directory:
+#   escript {{sdk_rel}}/sdk/erlang/build.escript     (once, and after SDK/lib changes)
+#   escript main.erl --part 1 < input.txt
+[build]
+command = ["escript", "{{sdk_rel}}/sdk/erlang/build.escript"]
+lock = "erlang"
+
+[run]
+command = ["escript", "main.erl"]
+
+[watch]
+include = ["**/*.erl", "**/*.hrl"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}

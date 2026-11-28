@@ -1,0 +1,31 @@
+%% {{name}}: {{event}} {{year}} day {{day}}. Run by the companion, or by hand (see adv.toml).
+%%! -pa {{sdk_rel}}/.adv/erlang/lib/adv/ebin {{sdk_rel}}/.adv/erlang/lib/user/ebin
+%%
+%% An escript. The `%%!' line above puts the SDK (module `adv') and your own library
+%% (lib/erlang, e.g. `user_lib') on the code path; adv.toml's [build] step compiles both into
+%% {{sdk_rel}}/.adv/erlang/lib. Keep that line second: escript only reads it there.
+%%
+%% The companion sniffed this input as: `{{parse_hint}}'. What the SDK offers so far
+%% (Input is the puzzle input as a UTF-8 binary; strings below are binaries):
+%%   lines        Lines = adv:lines(Input)               % [binary()], kit semantics
+%%   ints         [binary_to_integer(L) || L <- adv:lines(Input)]
+%%   grid         Rows = adv:lines(Input)                 % binary:at(Row, X) for a cell
+%%   words        [string:lexemes(L, " ") || L <- adv:lines(Input)]
+%%
+%% Report while solving (sent at verbosity >= 1, free otherwise):
+%%   adv:log(Ctx, "~b lines", [N]), adv:value(Ctx, best, N), adv:progress(Ctx, I, Total).
+%% Use ~ts (not ~s) to format UTF-8 binaries. Recursion depth is not limited: Erlang
+%% process stacks grow on the heap.
+-module(main).
+-export([main/1]).
+
+main(Args) ->
+    adv:run(Args, fun part1/2, fun part2/2).
+
+part1(Input, Ctx) ->
+    Lines = adv:lines(Input),
+    adv:log(Ctx, "~b lines", [length(Lines)]),
+    length(Lines).
+
+part2(_Input, _Ctx) ->
+    adv:not_implemented().
