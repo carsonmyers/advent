@@ -46,7 +46,7 @@ extension recipes; links are at the end.
 | front ends | `adv-tui`, `apps/adv` (CLI), `apps/adv-gui` | user interfaces |
 | SDKs | `adv-sdk`, `sdk/{go,python,typescript}` | protocol helpers plus the `kit` utility library, per language |
 | | `sdk/csharp` | .NET 10 class library `Adv.csproj`, wired into file-based apps by `#:project`; host for fsharp; static `Kit` + file-based conformance runner (tier 3) |
-| | `sdk/fsharp` | guest of csharp: `Adv.FSharp.fsproj` F# wrapper over `Adv.csproj`, per-solution `.fsproj` (tier 2, host views + F# overloads) |
+| | `sdk/fsharp` | guest of csharp: `Adv.FSharp.fsproj` F# wrapper over `Adv.csproj`, per-solution `.fsproj`; curried kit facade + F# conformance runner (tier 3) |
 | | `sdk/javascript` | guest of typescript: template + probe only, solutions import the TS SDK and kit; own plain-JS conformance runner (tier 3) |
 
 ## The run lifecycle

@@ -242,6 +242,8 @@ Agents report their real effort, gotchas and versions here, one line per finding
 - csharp (A, 2026-11-28): part methods must return `object` (a method group returning `int` doesn't convert to `Func<…, object?>`); lambdas are fine.
 - csharp (A, 2026-11-28): the Windows console defaults to the OEM code page, so the SDK installs its own UTF-8 stdout/stderr writers.
 - csharp (A, 2026-11-28): a real StackOverflow kills the process without an `error` message (uncatchable in .NET); parts run on a 1 GiB-stack thread.
+- fsharp (C, 2026-11-28): effort S as estimated (~400 lines facade + ~250 runner); conformance 92/92 through the facade via `sdk/fsharp/conformance/Conformance.fsproj`.
+- fsharp (C, 2026-11-28): an F# module may share a name with a host C# type (`Grid`, `Point`, `Dir`, `Viz`); use `ModuleSuffix`. Accepting `Input` or `string` in let-bound functions needs an inline SRTP witness; neighbor callbacks need `'T -> #seq<'T>` (F# function types aren't covariant). `JsonObject.TryGetPropertyValue` needs an explicit byref call.
 - fsharp (B, 2026-11-28): effort S (catalog "—"): ~125 lines of facade; no own emitter, so t2 is effectively `full` via the host. F# method calls do no variance/tuple conversion: `(x, y)` lists, `char[][]` etc. fail with FS0041 against value-tuple / `IEnumerable<IEnumerable<T>>` APIs, so add extension-member overloads (they overload cleanly with host methods).
 - fsharp (A, 2026-11-28): effort S as estimated; same dotnet 10.0.403 as csharp; FSharp.Core comes from the SDK's offline library-packs (no network).
 - fsharp (A, 2026-11-28): use a project file, not `dotnet fsi` + `#r`: fsi can't reference a project, so the DLL wouldn't rebuild on SDK edits.
