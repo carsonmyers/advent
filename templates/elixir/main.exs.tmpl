@@ -14,6 +14,10 @@
 #
 # Report while solving (sent at verbosity >= 1, free otherwise):
 #   Adv.log(ctx, "#{n} lines"), Adv.value(ctx, :best, n), Adv.progress(ctx, i, total).
+# Views (sent at verbosity >= 2, free otherwise; see sdk/elixir/GUIDE.md "Views"):
+#   g = Adv.grid(ctx, :map, lines, title: "Map")
+#   Adv.Grid.set(g, {x, y}, ?#); Adv.Grid.highlight(g, [{x, y}], :frontier)
+#   Adv.frame(ctx, "step #{i}")
 # Recursion depth is not limited: BEAM process stacks grow on the heap.
 
 defmodule Main do

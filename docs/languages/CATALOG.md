@@ -232,6 +232,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- elixir (B, 2026-11-28): effort S as estimated; wrappers only (emitter stays in the host). The host encodes Elixir `nil` as `"nil"` and reads a keyword list as a title, so the guest normalises values and converts opts to maps. `alias Adv.Map`/`Adv.Code` shadow Elixir's `Map`/`Code`.
 - dart (C, 2026-11-28): effort S vs. M; conformance 92/92 on the first run, runner via dart:convert (records converted). Kit `Point` clashes with `dart:math`'s and the non-`dart:` import wins silently (`import 'dart:math' hide Point;`). No overloading: `Grid` has `(x, y)` methods plus `...At(Point)` twins. Memoized recursion overflows past ~5k levels on the JIT.
 - erlang (B, 2026-11-28): effort M as estimated (full shadows would be L); output matches Python message-for-message at v3; 1M grid sets at v3 take 0.6 s. View state lives in the part process's dictionary, so view calls from other processes are ignored.
 - erlang (B, 2026-11-28): handle-first functions and builders returning the handle make the raw `:adv_*` API pipe-friendly in Elixir. Gotchas: `fun name/1` on an `-import`ed function doesn't compile (use `fun mod:name/1`); a local `node/1` clashes with the auto-imported BIF.
