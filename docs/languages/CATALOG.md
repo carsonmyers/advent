@@ -232,6 +232,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- dart (B, 2026-11-28): effort S vs. M (records + patterns keep shape normalisation short); 1M grid sets: 974 ms at v2, 2 ms at v1. Dart can't mix optional positional and named params (initial data positional, `title:` named); chaining builders need self-typed `View<V extends View<V>>`.
 - erlang (A, 2026-11-28): effort S–M vs. M; OTP 29.1.3 via core:erlang is a precompiled tarball (~5 s, macOS arm64; Windows not yet verified). Also works on OTP 27.3.
 - erlang (A, 2026-11-28): escript reads `%%!` flags only from line 2 (3 after a shebang); `-pa` silently drops missing dirs, so running before the first build fails with `undefined function adv:run/3`.
 - erlang (A, 2026-11-28): set stdio to latin1 + binary and write pre-encoded UTF-8 (else double encoding); non-ASCII binary literals need `/utf8`, format with `~ts`. `user` is an OTP module name. OTP 29 deprecates `catch Expr`. No big stack needed (BEAM stacks grow on the heap).

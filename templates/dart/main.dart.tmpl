@@ -16,6 +16,8 @@ import '{{sdk_rel}}/sdk/dart/adv.dart';
 //
 // Report (sent at verbosity >= 1, free otherwise): ctx.log('...'), ctx.log(() => expensive()),
 // ctx.value('name', v), ctx.progress(i, total: n).
+// Views (verbosity >= 2, free otherwise): final g = ctx.grid('map', inp.lines(), title: 'Map');
+//   g.set(x, y, '#'); g.highlight([(x, y)], 'current'); ctx.frame('step');
 
 Object? part1(Input inp, Ctx ctx) {
   final lines = inp.lines();
