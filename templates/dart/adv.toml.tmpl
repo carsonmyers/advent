@@ -1,0 +1,28 @@
+# adv solution manifest (generated from templates/dart).
+name = "{{name}}"
+language = "dart"
+
+# `dart main.dart` compiles to kernel in memory and runs on the JIT (about 0.5 s of startup).
+# main.dart imports the SDK (sdk/dart) and your library (lib/dart) by relative path, so no
+# pubspec.yaml, `dart pub get` or env is needed, and nothing is written into the solution dir.
+#
+# For a heavy solution, an ahead-of-time build runs faster (but each build takes a few
+# seconds). `dart compile exe` doesn't create missing output directories and adv has no shell
+# to make one, so the binary goes into the solution dir; `main.exe` works on every OS:
+#   [build]
+#   command = ["dart", "compile", "exe", "main.dart", "-o", "main.exe"]
+#   [run]
+#   command = ["./main.exe"]
+#   [watch]
+#   exclude = ["main.exe"]
+[run]
+command = ["dart", "main.dart"]
+
+[watch]
+include = ["**/*.dart"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}

@@ -1,0 +1,16 @@
+# Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
+name = "dart"
+display = "Dart"
+tier = 3
+language_version = "3.14"
+toolchain = "mise.dart.toml"
+requires = ["dart"]
+dependencies = []
+host = ""
+host_version = ""
+t2 = "lite"   # no shadows: verbosity 2 sends every patch, like 3 (see GUIDE.md)
+main = "main.dart"
+
+[conformance]
+cwd = "."
+cmd = ["dart", "sdk/dart/conformance.dart"]

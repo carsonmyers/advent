@@ -16,10 +16,7 @@ name), in the order to add them. Anything after the id (` — …`) is a note. L
 (→) need it at the same tier first. The skill adds the host to a run automatically, and the host
 counts toward the limit of 3. Every language here should have a row in the catalog below.
 
-* dart
 * ruby
-* erlang — host for elixir, gleam
-* elixir — → erlang
 * haskell
 * ocaml
 * java — host for kotlin, scala, groovy, clojure
@@ -142,8 +139,8 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 ### BEAM
 | id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
 |---|---|---|---|---|---|---|---|---|
-| erlang | Erlang | OTP; **host** | ●● | core:erlang | `escript` with `-pa .adv/beam` (SDK compiled with `erlc` by a build step) | yes (OTP 27 `json`) | M / M / M | Build the SDK `.beam` files once into a shared cache. |
-| elixir | Elixir | OTP → erlang | ●●● | core:elixir | `elixir -pa <beam cache> main.exs` | yes (1.18 `JSON`) | S / S / S | Same terms as Erlang, so the Erlang kit works directly; add a pipe-friendly `Adv.Kit` wrapper. |
+| erlang | Erlang | OTP; **host** | ●● | core:erlang (macOS ✓; Windows unverified) | `[build]` `escript <sdk_rel>/sdk/erlang/build.escript` (lock `erlang`) compiles SDK + `lib/erlang` into `.adv/erlang/lib/{adv,user}/ebin` (an OTP lib dir); `escript main.erl` with `%%! -pa ...` on line 2 | yes (OTP 27 `json`) | S–M / M / M | Tier 3 (T2 lite). Kit Grid is `adv_grid2d` (`adv_grid` is the view). OTP 29.1.3 pinned, min 27. Guests load `-pa <root>/.adv/erlang/lib/adv/ebin` (or `ERL_LIBS`) and pass `%{sdk: "<guest>/0.1.0"}` to `adv:run/4`. User lib module can't be named `user` (OTP). |
+| elixir | Elixir | OTP → erlang | ●●● | core:elixir (macOS ✓; Windows unverified) | `[build]` `elixir <sdk_rel>/sdk/elixir/build.exs` (lock `erlang`; runs the host's build.escript, then compiles sdk/elixir + lib/elixir into `.adv/elixir/{sdk,user}/ebin`); `elixir -pa <erlang adv ebin> -pa <elixir sdk ebin> -pa <user ebin> main.exs` | yes (1.18 `JSON`) | S / S / S | Tier 3 (T2 lite via host). Pin the `-otp-NN` build matching the host OTP (1.20.5-otp-29). `Adv` wraps `:adv` (sdk `elixir/0.1.0`); `use Adv.Kit` gives the pipe-friendly kit facade. |
 | gleam | Gleam | OTP → erlang | ●● | aqua:gleam-lang/gleam | `gleam.toml` path dependency; `@external` declarations to the Erlang SDK | — | M / M / L | `gleam_stdlib` comes from hex (network once). Typed externals for every kit function. |
 
 ### C family and systems
@@ -194,7 +191,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 | raku | Raku | Rakudo | ● | none | `raku -I<sdk> main.raku` | no (JSON::Fast is a module) | M / M / M | Slow startup. |
 | php | PHP | php-cli | ●● | vfox:php | `require __DIR__ . '/<sdk_rel>/sdk/php/adv.php'` | yes | S / M / M | |
 | lua | Lua 5.4 | lua | ●● | vfox:lua | `LUA_PATH="${ADV_ROOT}/sdk/lua/?.lua;${ADV_ROOT}/lib/lua/?.lua;;"` (`;` on every OS) | no | M / M / M | Integer vs float subtype. Recursion is fine. |
-| dart | Dart | Dart VM (JIT) | ●● | http:dart / vfox:jdx/vfox-dart | relative `import '<sdk_rel>/sdk/dart/adv.dart';`; `dart main.dart` (no pubspec needed for path imports). Optional `[build]` `dart compile exe` into `.adv/dart/<key>` for faster runs | yes (dart:convert) | S / M / M | Typed, with generics, records and pattern matching, so the kit ports well. JIT startup is ~0.5 s. No big-stack thread (isolates can't set a stack size), so deep recursion may overflow. Check stdout encoding on Windows. |
+| dart | Dart | Dart VM (JIT) | ●● | http:dart (macOS ✓; Windows unverified) | relative `import '<sdk_rel>/sdk/dart/adv.dart';`; `dart main.dart` (no pubspec needed for path imports). Optional `[build]` `dart compile exe main.dart -o main.exe` in the solution dir (`-o` won't create `.adv/...`) | yes (dart:convert) | S / S / S | Tier 3 (T2 lite). Typed, with generics, records and pattern matching, so the kit ports well. JIT startup ~0.2 s. No big-stack option: JIT overflows at ~13–15k frames, AOT ~50–100k. SDK writes UTF-8 bytes via `stdout.add`. |
 | julia | Julia | JIT | ●● | http:julia | `include("<sdk_rel>/sdk/julia/Adv.jl")` | no (JSON3 is a package) | M / M / M | 1–3 s JIT latency per run. Avoid Pkg entirely. |
 | r | R | Rscript | ● | none | `source()` relative to the script | no (jsonlite is a package) | M / M / L | |
 | tcl | Tcl | tclsh | ● | none | `source [file join [file dirname [info script]] …]` | no | M / M / L | |
@@ -232,6 +229,21 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- elixir (C, 2026-11-28): effort S as estimated; conformance 92/92 through the `Adv.Kit` facade (host `undefined` → `nil`, `?` predicates, keyword opts; kit Grid is `Adv.Grid2D`). `Kernel.ParallelCompiler.require/2` fails when one file `use`s a module from another (use `compile/2`); an `.exs` that `import`s an SDK module must load the SDK in an earlier top-level expression.
+- erlang (C, 2026-11-28): effort M as estimated; conformance 92/92 on the first run (also on OTP 27.3). OTP `json` + `re` cover the runner, `ints` and `parse`. Immutable kit: mutators return the new value; union-find by size without path compression. Erlang term order compares `{X,Y}` by X, so the kit sorts row-major explicitly. `adv_emit` now encodes `nil`/`undefined` as null (elixir-B request).
+- elixir (B, 2026-11-28): effort S as estimated; wrappers only (emitter stays in the host). The host encodes Elixir `nil` as `"nil"` and reads a keyword list as a title, so the guest normalises values and converts opts to maps. `alias Adv.Map`/`Adv.Code` shadow Elixir's `Map`/`Code`.
+- dart (C, 2026-11-28): effort S vs. M; conformance 92/92 on the first run, runner via dart:convert (records converted). Kit `Point` clashes with `dart:math`'s and the non-`dart:` import wins silently (`import 'dart:math' hide Point;`). No overloading: `Grid` has `(x, y)` methods plus `...At(Point)` twins. Memoized recursion overflows past ~5k levels on the JIT.
+- erlang (B, 2026-11-28): effort M as estimated (full shadows would be L); output matches Python message-for-message at v3; 1M grid sets at v3 take 0.6 s. View state lives in the part process's dictionary, so view calls from other processes are ignored.
+- erlang (B, 2026-11-28): handle-first functions and builders returning the handle make the raw `:adv_*` API pipe-friendly in Elixir. Gotchas: `fun name/1` on an `-import`ed function doesn't compile (use `fun mod:name/1`); a local `node/1` clashes with the auto-imported BIF.
+- elixir (A, 2026-11-28): effort S as estimated; core:elixir 1.20.5-otp-29 installs in ~1 s (macOS arm64; Windows not yet verified). Pin the `-otp-NN` build matching the host's OTP.
+- elixir (A, 2026-11-28): `[build]` holds one command, so `build.exs` runs the host's `build.escript` itself (lock `erlang`, since it writes the Erlang cache). `import Adv.Input` fails at compile time when the cache is missing, before `Adv.run` can print its hint.
+- dart (B, 2026-11-28): effort S vs. M (records + patterns keep shape normalisation short); 1M grid sets: 974 ms at v2, 2 ms at v1. Dart can't mix optional positional and named params (initial data positional, `title:` named); chaining builders need self-typed `View<V extends View<V>>`.
+- erlang (A, 2026-11-28): effort S–M vs. M; OTP 29.1.3 via core:erlang is a precompiled tarball (~5 s, macOS arm64; Windows not yet verified). Also works on OTP 27.3.
+- erlang (A, 2026-11-28): escript reads `%%!` flags only from line 2 (3 after a shebang); `-pa` silently drops missing dirs, so running before the first build fails with `undefined function adv:run/3`.
+- erlang (A, 2026-11-28): set stdio to latin1 + binary and write pre-encoded UTF-8 (else double encoding); non-ASCII binary literals need `/utf8`, format with `~ts`. `user` is an OTP module name. OTP 29 deprecates `catch Expr`. No big stack needed (BEAM stacks grow on the heap).
+- dart (A, 2026-11-28): effort S as estimated; Dart 3.14.1 via `http:dart` installs in ~13 s (macOS arm64; Windows not yet verified). vfox isn't needed.
+- dart (A, 2026-11-28): `dart compile exe -o` doesn't create missing directories, so an AOT build can't target `.adv/dart/<key>`; the template comment builds `main.exe` in the solution dir.
+- dart (A, 2026-11-28): no stack-size flag; recursion overflows at ~13–15k frames on the JIT, ~50–100k AOT (reported cleanly). JIT startup ~0.2 s. Pipe writes are synchronous, so buffered output streams during a long part.
 - csharp (C, 2026-11-28): effort M as estimated; kit as static `partial class Kit` (`using static Adv.Kit;` / F# `open type Adv.Kit`), conformance 92/92 via a file-based `conformance.cs`.
 - csharp (C, 2026-11-28): several file-based apps in one dir share `ArtifactsPath` bin/obj and `dotnet run` can run the wrong build: key `ArtifactsPath` on `$(MSBuildProjectName)`.
 - csharp (C, 2026-11-28): unconstrained `T?` isn't nullable for value types: `Grid.Get` takes a fallback (+ `TryGet`), search costs are `struct, INumber<T>`. Use `StringComparer.Ordinal` for the spec's natural string order (default comparer is culture-dependent).

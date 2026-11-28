@@ -1,0 +1,39 @@
+%% {{name}}: {{event}} {{year}} day {{day}}. Run by the companion, or by hand (see adv.toml).
+%%! -pa {{sdk_rel}}/.adv/erlang/lib/adv/ebin {{sdk_rel}}/.adv/erlang/lib/user/ebin
+%%
+%% An escript. The `%%!' line above puts the SDK (module `adv') and your own library
+%% (lib/erlang, e.g. `user_lib') on the code path; adv.toml's [build] step compiles both into
+%% {{sdk_rel}}/.adv/erlang/lib. Keep that line second: escript only reads it there.
+%%
+%% The companion sniffed this input as: `{{parse_hint}}'. Matching kit calls (Input is the
+%% puzzle input as a UTF-8 binary; text is binaries; "no result" is `undefined'):
+%%   lines        Lines = adv_kit:lines(Input)            % [binary()]
+%%   grid         G = adv_kit:grid(Input)                 % adv_grid2d: get(G, {X, Y}) -> <<"#">>
+%%   digit_grid   G = adv_kit:digit_grid(Input)           % cells 0..9 (-1 for non-digits)
+%%   int_rows     Rows = adv_kit:int_rows(Input)          % [[integer()]]
+%%   ints         Nums = adv_kit:ints(Input)              % [integer()], signs handled
+%%   sections     Secs = adv_kit:sections(Input)          % [binary()], blank-line separated
+%%   parse_lines  Recs = adv_kit:parse_lines("{:w} {:d}", Input)  % [list | map | undefined]
+%% Also: adv_search (bfs, dijkstra, astar, flood_fill, regions, topo_sort), adv_point,
+%% adv_dir, adv_counter, adv_interval(_set), adv_union_find, adv_kit:memoize/crt/find_cycle.
+%%
+%% Report while solving (sent at verbosity >= 1, free otherwise):
+%%   adv:log(Ctx, "~b lines", [N]), adv:value(Ctx, best, N), adv:progress(Ctx, I, Total).
+%% Visualize (verbosity >= 2, free otherwise): G1 = adv_grid2d:show(G, Ctx, map) (later
+%%   adv_grid2d:set/4 on G1 patches the view), adv:frame(Ctx, <<"step">>),
+%%   adv_search:bfs(Start, Nbrs, Goal, #{viz => {Ctx, map}}).
+%% Use ~ts (not ~s) to format UTF-8 binaries. Recursion depth is not limited: Erlang
+%% process stacks grow on the heap.
+-module(main).
+-export([main/1]).
+
+main(Args) ->
+    adv:run(Args, fun part1/2, fun part2/2).
+
+part1(Input, Ctx) ->
+    Lines = adv_kit:lines(Input),
+    adv:log(Ctx, "~b lines", [length(Lines)]),
+    length(Lines).
+
+part2(_Input, _Ctx) ->
+    adv:not_implemented().

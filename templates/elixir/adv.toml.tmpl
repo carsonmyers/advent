@@ -1,0 +1,30 @@
+# adv solution manifest (generated from templates/elixir).
+name = "{{name}}"
+language = "elixir"
+
+# An Elixir script on top of the Erlang SDK. [build] runs sdk/elixir/build.exs, which compiles
+# the Erlang SDK (sdk/erlang, module :adv), the Elixir SDK (sdk/elixir: Adv, Adv.Kit, views) and your
+# own library (lib/elixir) into the shared beam caches under {{sdk_rel}}/.adv/, incrementally.
+# The caches are shared by every BEAM solution (Erlang, Elixir, ...), so `lock = "erlang"` makes
+# adv run one such build at a time. main.exs itself is compiled in memory on every run, and the
+# -pa flags put the three cache dirs on the code path (missing dirs are silently ignored, so
+# build once before a manual run).
+# Needs Elixir 1.20 + Erlang/OTP 29 on PATH (`MISE_ENV=elixir mise exec -- adv ...`).
+# By hand, from this directory:
+#   elixir {{sdk_rel}}/sdk/elixir/build.exs     (once, and after SDK/lib changes)
+#   elixir -pa {{sdk_rel}}/.adv/erlang/lib/adv/ebin -pa {{sdk_rel}}/.adv/elixir/sdk/ebin -pa {{sdk_rel}}/.adv/elixir/user/ebin main.exs --part 1 < input.txt
+[build]
+command = ["elixir", "{{sdk_rel}}/sdk/elixir/build.exs"]
+lock = "erlang"
+
+[run]
+command = ["elixir", "-pa", "{{sdk_rel}}/.adv/erlang/lib/adv/ebin", "-pa", "{{sdk_rel}}/.adv/elixir/sdk/ebin", "-pa", "{{sdk_rel}}/.adv/elixir/user/ebin", "main.exs"]
+
+[watch]
+include = ["**/*.exs", "**/*.ex"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}

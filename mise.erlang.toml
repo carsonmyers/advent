@@ -1,0 +1,5 @@
+# MISE_ENV=erlang: toolchain for the Erlang SDK (see sdk/erlang/lang.toml).
+# Erlang/OTP (core:erlang). The SDK needs OTP >= 27 (the stdlib `json` module); `erl`, `erlc`
+# and `escript` come with it. Elixir and Gleam reuse this SDK's compiled beams (they are guests).
+[tools]
+erlang = "29.1.3"     # core:erlang

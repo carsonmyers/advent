@@ -2,6 +2,7 @@ package kit
 
 import (
 	"fmt"
+	"iter"
 	"strings"
 	"unicode/utf8"
 )
@@ -290,10 +291,29 @@ func (g *Grid[T]) Positions() []Point {
 	return out
 }
 
-// Each calls f for every cell in row-major order.
-func (g *Grid[T]) Each(f func(p Point, v T)) {
-	for i, c := range g.cells {
-		f(Point{i % g.w, i / g.w}, c)
+// All yields every (position, value) in row-major order, like maps.All and slices.All:
+//
+//	for p, v := range g.All() { ... }
+func (g *Grid[T]) All() iter.Seq2[Point, T] {
+	return func(yield func(Point, T) bool) {
+		for i, c := range g.cells {
+			if !yield(Point{i % g.w, i / g.w}, c) {
+				return
+			}
+		}
+	}
+}
+
+// Points yields every coordinate in row-major order (Positions without the slice).
+func (g *Grid[T]) Points() iter.Seq[Point] {
+	return func(yield func(Point) bool) {
+		for y := 0; y < g.h; y++ {
+			for x := 0; x < g.w; x++ {
+				if !yield(Point{x, y}) {
+					return
+				}
+			}
+		}
 	}
 }
 

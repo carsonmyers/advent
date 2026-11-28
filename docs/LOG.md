@@ -1208,3 +1208,19 @@ registration), the example solution `solutions/examples/vm-toggle`, and
   helpers with tested command builders. TUI: only shows the new event as before.
 - Tests isolate the machine's configuration (`ConfigSources::none()` / temp user+system dirs, and
   `ADV_SYSTEM_CONFIG_DIR` in the e2e harness). The scaffold unit tests had been picking up the real user config.
+
+## 2026-11-28 · main (language run: erlang, dart, elixir → T3)
+- mise 2026.11.14 installed via Homebrew (macOS arm64); local `commit.gpgsign`/`tag.gpgsign` off (pinentry blocked agent commits).
+- Merged lang/dart-A: `sdk/dart` (run/runWith, Invocation, Emitter with UTF-8 bytes, Ctx, Input), template with relative imports, lib/dart, probe, 32-check selftest; Dart 3.14.1 (http:dart); lang-check 13/13 (tier 1). Log: docs/log/lang-dart-A.md.
+- Merged lang/erlang-A: `sdk/erlang` (adv, adv_invocation, adv_emit; OTP `json`; raw-byte UTF-8 stdio; `sdk` opt for guests), incremental `build.escript` into `.adv/erlang/lib`, escript template, lib/erlang (`user_lib`), probe; OTP 29.1.3; lang-check 13/13 (tier 1). Log: docs/log/lang-erlang-A.md.
+- Merged lang/dart-B: `views.dart` (all 10 view kinds, self-typed builders, disabled handles below v2), lazy declaration, patch coalescing (≤1024 ops/line), tier 2 lite; selftest 43/43, lang-check 16/16. Template gained view hint lines (requested).
+- Merged lang/elixir-A: `sdk/elixir` (`Adv` over `:adv` with sdk `elixir/0.1.0`, `Adv.Input`), incremental `build.exs` (runs the host build too), `.exs` template with per-dir `-pa`, lib/elixir; Elixir 1.20.5-otp-29; lang-check 13/13 (tier 1), erlang still 13/13. Optional host request (Elixir-style stack traces via `Exception.format/3`) forwarded to erlang-B.
+- Merged lang/erlang-B: 50 ms buffered emitter, lazy view declaration, patch coalescing, `adv_view` + per-kind modules, frame/layout, Elixir-style traces when `Elixir.Exception` is loaded (elixir-A request); tier 2 lite; lang-check 16/16, elixir still 13/13. Template gained view hint lines (requested).
+- Merged lang/dart-C: full KIT.md kit in `src/kit/` (geom, grid, parse, colls, search, mathx, viz; iterative searches), Input floats/grid/digitGrid, `conformance.dart` 92/92, template kit cheat-sheet; selftest 72/72, lang-check 16/16, sdk-test ok. Dart at T3.
+- Merged lang/elixir-B: `Adv.<kind>` constructors with validated keyword opts, `Adv.View` + per-kind modules delegating to `:adv_<kind>`, value/key normalisation, tier 2 lite via the host; lang-check 16/16. Template gained view hint lines (requested). Host request (encode atom `nil` as null) forwarded to erlang-C.
+- Merged lang/erlang-C: immutable kit (adv_kit, adv_grid2d, adv_point, adv_dir, adv_counter, adv_interval(_set), adv_union_find, adv_search with viz), `conformance.escript` 92/92, template kit cheat-sheet, `nil` → null (elixir-B request); lang-check 16/16, sdk-test ok, elixir still 16/16. Erlang at T3.
+- Merged lang/elixir-C: `Adv.Kit` facade (`use Adv.Kit`; Grid2D, Point, Dir, Counter, Interval(Set), UnionFind, Search) over the Erlang kit, `conformance.exs` 92/92 through the facade, template kit cheat-sheet; lang-check 16/16, sdk-test ok, erlang still 16/16. Run complete: dart, erlang, elixir all at T3.
+
+## 2026-11-28 · main (SDK ergonomics: Go)
+- `docs/sdk-review/RUBRIC.md` (review rubric) and `docs/sdk-review/go.md` (findings + benchmarks + decisions).
+- Go SDK: `Parsed` accessors keyed by index or name (`Int/Float/Str/Any(k any)`, `Int2/Int3/Str2/Str3`, `Ints`; `{:d}` → int64; `IntOf` etc. removed), `MustParse`/`MustParseLines`/`ParseSeq`, `Atoi`, `Two`/`Three`, `Sum`/`Product`/`Abs`/`Sign`, iterators (`LinesSeq`, `BlocksSeq`, `WordsSeq`, `IntsSeq`, `Grid.All/Points`, `CombinationsSeq`/`PermutationsSeq`) and `kit/seq` combinators. Go 1.24+ (1.27.4 pinned). go test, lang-check 16/16, sdk-test, e2e 19/19 ok.

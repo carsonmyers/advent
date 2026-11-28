@@ -2,6 +2,7 @@ package kit
 
 import (
 	"fmt"
+	"iter"
 	"strconv"
 	"strings"
 	"unicode"
@@ -58,12 +59,13 @@ func Chars(s string) []rune { return []rune(s) }
 // Panics if a number does not fit in an int.
 func Ints(text string) []int {
 	out := []int{}
-	scanNumbers(text, false, true, func(s string) {
+	scanNumbers(text, false, true, func(s string) bool {
 		n, err := strconv.Atoi(s)
 		if err != nil {
 			panic(fmt.Sprintf("kit.Ints: %q does not fit in an int", s))
 		}
 		out = append(out, n)
+		return true
 	})
 	return out
 }
@@ -71,12 +73,13 @@ func Ints(text string) []int {
 // Uints returns every run of digits in text (signs ignored).
 func Uints(text string) []int {
 	out := []int{}
-	scanNumbers(text, false, false, func(s string) {
+	scanNumbers(text, false, false, func(s string) bool {
 		n, err := strconv.Atoi(s)
 		if err != nil {
 			panic(fmt.Sprintf("kit.Uints: %q does not fit in an int", s))
 		}
 		out = append(out, n)
+		return true
 	})
 	return out
 }
@@ -84,12 +87,13 @@ func Uints(text string) []int {
 // Floats is like Ints but also matches a fractional part (\d+(\.\d+)?).
 func Floats(text string) []float64 {
 	out := []float64{}
-	scanNumbers(text, true, true, func(s string) {
+	scanNumbers(text, true, true, func(s string) bool {
 		f, err := strconv.ParseFloat(s, 64)
 		if err != nil {
 			panic(fmt.Sprintf("kit.Floats: bad number %q", s))
 		}
 		out = append(out, f)
+		return true
 	})
 	return out
 }
@@ -106,7 +110,7 @@ func IntRows(text string) [][]int {
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 
-func scanNumbers(s string, frac, signed bool, emit func(string)) {
+func scanNumbers(s string, frac, signed bool, emit func(string) bool) {
 	i := 0
 	for i < len(s) {
 		if !isDigit(s[i]) {
@@ -131,7 +135,122 @@ func scanNumbers(s string, frac, signed bool, emit func(string)) {
 				start = i - 1
 			}
 		}
-		emit(s[start:j])
+		if !emit(s[start:j]) {
+			return
+		}
 		i = j
+	}
+}
+
+// Atoi parses s (surrounding whitespace ignored) as an int and panics with the text if it
+// isn't one. For the many places a puzzle solution would otherwise write its own.
+func Atoi(s string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		panic(fmt.Sprintf("kit.Atoi: %q is not an int", s))
+	}
+	return n
+}
+
+// Two returns two elements of xs: the first two, or the ones at the two given indices.
+//
+//	a, b := kit.Two(kit.Ints(line))        // xs[0], xs[1]; extra values are ignored
+//	w, d := kit.Two(kit.Words(line), 0, 3)  // xs[0], xs[3]
+func Two[T any](xs []T, idx ...int) (T, T) {
+	i, j := 0, 1
+	switch len(idx) {
+	case 0:
+	case 2:
+		i, j = idx[0], idx[1]
+	default:
+		panic(fmt.Sprintf("kit.Two: want 0 or 2 indices, got %d", len(idx)))
+	}
+	return pick(xs, i, "Two"), pick(xs, j, "Two")
+}
+
+// Three is Two for three elements: the first three, or the ones at the three given indices.
+func Three[T any](xs []T, idx ...int) (T, T, T) {
+	i, j, k := 0, 1, 2
+	switch len(idx) {
+	case 0:
+	case 3:
+		i, j, k = idx[0], idx[1], idx[2]
+	default:
+		panic(fmt.Sprintf("kit.Three: want 0 or 3 indices, got %d", len(idx)))
+	}
+	return pick(xs, i, "Three"), pick(xs, j, "Three"), pick(xs, k, "Three")
+}
+
+func pick[T any](xs []T, i int, fn string) T {
+	if i < 0 || i >= len(xs) {
+		panic(fmt.Sprintf("kit.%s: index %d out of range (len %d)", fn, i, len(xs)))
+	}
+	return xs[i]
+}
+
+// Lazy versions of the input functions. Each returns an iter.Seq that does its work as it is
+// ranged over and allocates no result slice. A sequence can be ranged over again, but every
+// pass redoes the splitting/scanning. Measured cost (docs/sdk-review/go.md): a chain of these
+// and kit/seq combinators runs about as fast as the slice helpers and about 20% slower than a
+// hand-written loop. Use them to compose input shaping; collect with slices.Collect.
+
+// LinesSeq yields the same lines as Lines(text), lazily (trailing empty lines are dropped).
+func LinesSeq(text string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		pending := 0 // empty lines seen but not yet yielded: dropped if nothing follows them
+		for l := range strings.SplitSeq(text, "\n") {
+			l = strings.TrimSuffix(l, "\r")
+			if l == "" {
+				pending++
+				continue
+			}
+			for ; pending > 0; pending-- {
+				if !yield("") {
+					return
+				}
+			}
+			if !yield(l) {
+				return
+			}
+		}
+	}
+}
+
+// BlocksSeq yields the same blocks as Blocks(text), lazily.
+func BlocksSeq(text string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		var cur []string
+		for l := range strings.SplitSeq(text, "\n") {
+			l = strings.TrimSuffix(l, "\r")
+			if l != "" {
+				cur = append(cur, l)
+				continue
+			}
+			if len(cur) > 0 {
+				if !yield(strings.Join(cur, "\n")) {
+					return
+				}
+				cur = cur[:0]
+			}
+		}
+		if len(cur) > 0 {
+			yield(strings.Join(cur, "\n"))
+		}
+	}
+}
+
+// WordsSeq yields the same words as Words(text), lazily.
+func WordsSeq(text string) iter.Seq[string] { return strings.FieldsSeq(text) }
+
+// IntsSeq yields the same integers as Ints(text), lazily.
+func IntsSeq(text string) iter.Seq[int] {
+	return func(yield func(int) bool) {
+		scanNumbers(text, false, true, func(s string) bool {
+			n, err := strconv.Atoi(s)
+			if err != nil {
+				panic(fmt.Sprintf("kit.IntsSeq: %q does not fit in an int", s))
+			}
+			return yield(n)
+		})
 	}
 }
