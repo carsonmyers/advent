@@ -6,7 +6,7 @@ input every time you save, and shows the data structures your algorithm builds, 
 When you're ready, it runs your real input and submits the answer (only after you confirm).
 
 - **One binary, two modes:** `adv` with no arguments is a terminal UI; `adv <verb>` is a plain CLI. `advent` (crate `adv-gui`) is a desktop app with the same features.
-- **SDKs for Rust, Go, Python, TypeScript and C#**, each with a `kit` of puzzle utilities: input parsing, `Grid`, BFS/Dijkstra/A*, intervals, CRT, cycle detection and more. A cross-language test suite keeps them behaving identically. JavaScript solutions use the TypeScript SDK and kit directly (conformance-tested from plain JS). F# solutions get an idiomatic layer over the C# SDK and kit. Any other language works too: printing the answer is a valid solution.
+- **SDKs for Rust, Go, Python, TypeScript and C#**, each with a `kit` of puzzle utilities: input parsing, `Grid`, BFS/Dijkstra/A*, intervals, CRT, cycle detection and more. A cross-language test suite keeps them behaving identically. JavaScript solutions use the TypeScript SDK and kit directly (conformance-tested from plain JS). F# solutions get an idiomatic layer over the C# SDK and kit. Dart has a tier-1 SDK (protocol, input helpers; views and kit to come). Any other language works too: printing the answer is a valid solution.
 - **Visualization:**
   - Built-in views: grids, arrays, maps, trees, graphs, code listings, memory and series.
   - A timeline to scrub through your algorithm's steps.
@@ -24,7 +24,7 @@ When you're ready, it runs your real input and submits the answer (only after yo
 
 The tools you need:
 - **Required:** Rust 1.90+ (edition 2024).
-- **Per language you'll write solutions in:** Go 1.22+, Python 3.10+ or Node 23.6+ for TypeScript or JavaScript (Node runs `.ts` files directly), or the .NET 10 SDK for C# and F#.
+- **Per language you'll write solutions in:** Go 1.22+, Python 3.10+ or Node 23.6+ for TypeScript or JavaScript (Node runs `.ts` files directly), the .NET 10 SDK for C# and F#, or Dart 3.14+.
 - **Linux only:** browser login needs the webkit2gtk/gtk development packages. Without them, build with `--no-default-features`.
 
 ```sh
@@ -48,7 +48,7 @@ running exe. The Start-menu entry points at the installed exe, so it keeps worki
 ```sh
 adv config add-dir ~/advent    # where your solutions live (asks for a contact for the AoC User-Agent)
 adv auth login                 # paste your adventofcode.com `session` cookie (or: adv auth login --browser)
-adv new rust --name fast       # scaffold a solution for the current puzzle (templates: rust, go, python, typescript, javascript, csharp, fsharp)
+adv new rust --name fast       # scaffold a solution for the current puzzle (templates: rust, go, python, typescript, javascript, csharp, fsharp, dart)
 adv check --watch              # run the samples now and on every save
 adv solve                      # run your real input; offers to submit an unknown answer
 adv                            # the TUI: browse years/days, open puzzles, watch runs live

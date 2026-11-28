@@ -1208,3 +1208,7 @@ registration), the example solution `solutions/examples/vm-toggle`, and
   helpers with tested command builders. TUI: only shows the new event as before.
 - Tests isolate the machine's configuration (`ConfigSources::none()` / temp user+system dirs, and
   `ADV_SYSTEM_CONFIG_DIR` in the e2e harness). The scaffold unit tests had been picking up the real user config.
+
+## 2026-11-28 · main (language run: erlang, dart, elixir → T3)
+- mise 2026.11.14 installed via Homebrew (macOS arm64); local `commit.gpgsign`/`tag.gpgsign` off (pinentry blocked agent commits).
+- Merged lang/dart-A: `sdk/dart` (run/runWith, Invocation, Emitter with UTF-8 bytes, Ctx, Input), template with relative imports, lib/dart, probe, 32-check selftest; Dart 3.14.1 (http:dart); lang-check 13/13 (tier 1). Log: docs/log/lang-dart-A.md.

@@ -194,7 +194,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 | raku | Raku | Rakudo | ● | none | `raku -I<sdk> main.raku` | no (JSON::Fast is a module) | M / M / M | Slow startup. |
 | php | PHP | php-cli | ●● | vfox:php | `require __DIR__ . '/<sdk_rel>/sdk/php/adv.php'` | yes | S / M / M | |
 | lua | Lua 5.4 | lua | ●● | vfox:lua | `LUA_PATH="${ADV_ROOT}/sdk/lua/?.lua;${ADV_ROOT}/lib/lua/?.lua;;"` (`;` on every OS) | no | M / M / M | Integer vs float subtype. Recursion is fine. |
-| dart | Dart | Dart VM (JIT) | ●● | http:dart / vfox:jdx/vfox-dart | relative `import '<sdk_rel>/sdk/dart/adv.dart';`; `dart main.dart` (no pubspec needed for path imports). Optional `[build]` `dart compile exe` into `.adv/dart/<key>` for faster runs | yes (dart:convert) | S / M / M | Typed, with generics, records and pattern matching, so the kit ports well. JIT startup is ~0.5 s. No big-stack thread (isolates can't set a stack size), so deep recursion may overflow. Check stdout encoding on Windows. |
+| dart | Dart | Dart VM (JIT) | ●● | http:dart (macOS ✓; Windows unverified) | relative `import '<sdk_rel>/sdk/dart/adv.dart';`; `dart main.dart` (no pubspec needed for path imports). Optional `[build]` `dart compile exe main.dart -o main.exe` in the solution dir (`-o` won't create `.adv/...`) | yes (dart:convert) | S / M / M | Typed, with generics, records and pattern matching, so the kit ports well. JIT startup ~0.2 s. No big-stack option: JIT overflows at ~13–15k frames, AOT ~50–100k. SDK writes UTF-8 bytes via `stdout.add`. |
 | julia | Julia | JIT | ●● | http:julia | `include("<sdk_rel>/sdk/julia/Adv.jl")` | no (JSON3 is a package) | M / M / M | 1–3 s JIT latency per run. Avoid Pkg entirely. |
 | r | R | Rscript | ● | none | `source()` relative to the script | no (jsonlite is a package) | M / M / L | |
 | tcl | Tcl | tclsh | ● | none | `source [file join [file dirname [info script]] …]` | no | M / M / L | |
@@ -232,6 +232,9 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- dart (A, 2026-11-28): effort S as estimated; Dart 3.14.1 via `http:dart` installs in ~13 s (macOS arm64; Windows not yet verified). vfox isn't needed.
+- dart (A, 2026-11-28): `dart compile exe -o` doesn't create missing directories, so an AOT build can't target `.adv/dart/<key>`; the template comment builds `main.exe` in the solution dir.
+- dart (A, 2026-11-28): no stack-size flag; recursion overflows at ~13–15k frames on the JIT, ~50–100k AOT (reported cleanly). JIT startup ~0.2 s. Pipe writes are synchronous, so buffered output streams during a long part.
 - csharp (C, 2026-11-28): effort M as estimated; kit as static `partial class Kit` (`using static Adv.Kit;` / F# `open type Adv.Kit`), conformance 92/92 via a file-based `conformance.cs`.
 - csharp (C, 2026-11-28): several file-based apps in one dir share `ArtifactsPath` bin/obj and `dotnet run` can run the wrong build: key `ArtifactsPath` on `$(MSBuildProjectName)`.
 - csharp (C, 2026-11-28): unconstrained `T?` isn't nullable for value types: `Grid.Get` takes a fallback (+ `TryGet`), search costs are `struct, INumber<T>`. Use `StringComparer.Ordinal` for the spec's natural string order (default comparer is culture-dependent).
