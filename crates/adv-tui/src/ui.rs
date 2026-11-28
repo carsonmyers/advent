@@ -113,9 +113,13 @@ pub fn fmt_duration(d: Duration) -> String {
     }
 }
 
-fn input_label(i: &InputKindKey) -> String {
+/// `sample N` = position within the part (`n` is the merged index).
+fn input_label(i: &InputKindKey, tab: &TabState, part: u8) -> String {
     match i {
-        InputKindKey::Sample(n) => format!("sample {}", n + 1),
+        InputKindKey::Sample(n) => match tab.snap.samples.position_in_part(part, *n) {
+            Some(pos) => format!("sample {}", pos + 1),
+            None => format!("sample #{n}"),
+        },
         InputKindKey::Real => "real".into(),
     }
 }
@@ -545,7 +549,7 @@ fn draw_output(
     push(&mut spans, " │ ".into(), dim());
     let cur_input = key.as_ref().map(|(_, k)| k.input.clone());
     for input in tab.inputs(part.part) {
-        let label = format!(" {} ", input_label(&input));
+        let label = format!(" {} ", input_label(&input, tab, part.part));
         let verdict = key
             .as_ref()
             .and_then(|(p, k)| tab.snap.runs.get(&(*p, RunKey { solution: k.solution.clone(), input: input.clone() })));
@@ -739,7 +743,7 @@ fn draw_log(frame: &mut Frame, area: Rect, tab: &mut TabState, core: &dyn CoreVi
     let state = if tab.log_scroll.is_none() { "following" } else { "scrolled · End = follow" };
     frame.render_widget(
         Paragraph::new(Line::styled(
-            format!("log · part {p} · {} · {total} lines · {state}", input_label(&k.input)),
+            format!("log · part {p} · {} · {total} lines · {state}", input_label(&k.input, tab, p)),
             dim(),
         )),
         header,
@@ -824,6 +828,7 @@ fn draw_runs(
         let source = match s.source {
             adv_core::samples::SampleSource::Extracted => "extracted",
             adv_core::samples::SampleSource::User => "user",
+            adv_core::samples::SampleSource::Ai => "ai",
         };
         let y = area.y + lines.len() as u16;
         hits.runs_rows.push((Rect { y, height: 1, ..area }, i));
@@ -832,7 +837,7 @@ fn draw_runs(
             format!("{}", i + 1),
             source,
             s.expected.clone().unwrap_or_else(|| "?".into()),
-            run_of(InputKindKey::Sample(i)),
+            run_of(InputKindKey::Sample(s.index)),
         ));
     }
     if samples.is_empty() {

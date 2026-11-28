@@ -26,7 +26,7 @@ fn day_page_title_parts_and_answers() {
     assert_eq!(d.parts[0].answer.as_deref(), Some("4321"));
     assert_eq!(d.parts[1].part, 2);
     assert_eq!(d.parts[1].answer.as_deref(), Some("8642"));
-    assert_eq!(d.samples.part1.len(), 1);
+    assert_eq!(d.samples.samples.len(), 1);
 }
 
 #[test]
@@ -139,42 +139,44 @@ fn resolve_url_cases() {
 fn samples_example_paragraph_entities_and_part2_reuse() {
     let d = parse::day_page(&PuzzleId::aoc(2015, 1), DAY_BOTH).unwrap();
     let s = &d.samples;
-    assert_eq!(s.part1.len(), 1);
+    assert_eq!(s.samples.len(), 1);
     // Not the decoy block (before the "example" paragraph); entities decoded; trailing newline kept.
-    assert_eq!(s.part1[0].input, "pen A: 3 < 5\npen B: sheep & goats\npen C: 7 -> 2\n");
+    assert_eq!(s.samples[0].input, "pen A: 3 < 5\npen B: sheep & goats\npen C: 7 -> 2\n");
     // Last <code><em> outside <pre> — not the "2" or "99" emphasized inside code blocks.
-    assert_eq!(s.part1[0].expected.as_deref(), Some("12"));
-    assert_eq!(s.part1[0].source, SampleSource::Extracted);
-    // Part 2 has no new sample: part 1's input with part 2's expected answer (<em><code>).
-    assert_eq!(s.part2.len(), 1);
-    assert_eq!(s.part2[0].input, s.part1[0].input);
-    assert_eq!(s.part2[0].expected.as_deref(), Some("24"));
+    assert_eq!(s.samples[0].expected_for(1), Some("12"));
+    assert_eq!(s.samples[0].source, SampleSource::Extracted);
+    // Part 2 has no new sample: part 2's expected answer (<em><code>) is added to part 1's sample.
+    assert_eq!(s.samples[0].expected_for(2), Some("24"));
 }
 
 #[test]
 fn samples_fallback_to_first_pre_and_add_newline() {
     let d = parse::day_page(&PuzzleId::aoc(2015, 2), DAY_PART1).unwrap();
-    assert_eq!(d.samples.part1.len(), 1);
-    assert_eq!(d.samples.part1[0].input, "1 2 3\n4 5 6\n");
-    assert_eq!(d.samples.part1[0].expected.as_deref(), Some("21"));
-    assert!(d.samples.part2.is_empty());
+    assert_eq!(d.samples.samples.len(), 1);
+    assert_eq!(d.samples.samples[0].input, "1 2 3\n4 5 6\n");
+    assert_eq!(d.samples.samples[0].expected_for(1), Some("21"));
+    assert!(d.samples.part_is_empty(2), "part 1 is never copied into part 2");
 }
 
 #[test]
 fn samples_part2_new_example() {
     let d = parse::day_page(&PuzzleId::aoc(2015, 3), DAY_P2_NEW).unwrap();
-    assert_eq!(d.samples.part1[0].input, "|-|-|\n");
-    assert_eq!(d.samples.part1[0].expected.as_deref(), Some("3"));
+    let p1 = d.samples.for_part(1);
+    assert_eq!(p1.len(), 1);
+    assert_eq!(p1[0].input, "|-|-|\n");
+    assert_eq!(p1[0].expected.as_deref(), Some("3"));
     // "(the old fence again)" follows a paragraph about "the example above" → skipped.
-    assert_eq!(d.samples.part2[0].input, "|-|-|-|-|\n");
-    assert_eq!(d.samples.part2[0].expected.as_deref(), Some("5"));
+    let p2 = d.samples.for_part(2);
+    assert_eq!(p2.len(), 1);
+    assert_eq!(p2[0].input, "|-|-|-|-|\n");
+    assert_eq!(p2[0].expected.as_deref(), Some("5"));
 }
 
 #[test]
 fn samples_none_without_pre() {
     let s = parse::extract_samples(&["<article class=\"day-desc\"><p>No example here.</p></article>".to_string()]);
-    assert!(s.part1.is_empty() && s.part2.is_empty());
-    assert!(parse::extract_samples(&[]).part1.is_empty());
+    assert!(s.samples.is_empty());
+    assert!(parse::extract_samples(&[]).samples.is_empty());
 }
 
 #[test]

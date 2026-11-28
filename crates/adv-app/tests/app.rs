@@ -72,6 +72,16 @@ struct FakeProvider {
     max_in_flight: AtomicUsize,
     progress_delay: Mutex<Duration>,
     fail_progress: AtomicBool,
+    /// The extracted samples of every description.
+    samples: Mutex<SampleSet>,
+}
+
+/// The fake's extracted samples: one sample for both parts (sum 6, max 3).
+fn fetched_samples() -> SampleSet {
+    SampleSet {
+        samples: vec![Sample::new("1\n2\n3\n", SampleSource::Extracted).with(1, "6").with(2, "3")],
+        hidden: vec![],
+    }
 }
 
 impl FakeProvider {
@@ -138,11 +148,6 @@ impl Provider for FakeProvider {
         if solved {
             parts.push(PartDescription { part: 2, doc: Doc::default(), answer: None });
         }
-        let ex = |input: &str, expected: &str| Sample {
-            input: input.into(),
-            expected: Some(expected.into()),
-            source: SampleSource::Extracted,
-        };
         let path = self.description_path(id);
         std::fs::create_dir_all(path.parent().unwrap())?;
         std::fs::write(&path, "<html></html>")?;
@@ -150,7 +155,7 @@ impl Provider for FakeProvider {
             id: id.clone(),
             title: format!("Fake Day {}", id.puzzle),
             parts,
-            samples: SampleSet { part1: vec![ex("1\n2\n3\n", "6")], part2: vec![ex("", "3")] },
+            samples: self.samples.lock().unwrap().clone(),
             fetched_at: Utc::now(),
         })
     }
@@ -236,6 +241,7 @@ impl Fixture {
             max_in_flight: AtomicUsize::new(0),
             progress_delay: Mutex::new(Duration::ZERO),
             fail_progress: AtomicBool::new(false),
+            samples: Mutex::new(fetched_samples()),
         });
         Fixture { _tmp: tmp, root, project, store, provider, wakes: Arc::new(AtomicUsize::new(0)) }
     }
@@ -404,7 +410,7 @@ fn open_runs_samples_eagerly_and_passes() {
     app.with_session(&day(1), |s| {
         assert_eq!(s.description.as_ref().unwrap().title, "Fake Day 1");
         assert_eq!(s.selected.get(&1), Some(&sol()));
-        assert_eq!(s.samples.part1.len(), 1);
+        assert_eq!(s.samples.for_part(1).len(), 1);
         assert!(!s.has_real_input);
         let r = s.run(1, &sample_key(0)).unwrap();
         assert_eq!(r.timeline.len(), 3, "one frame per input number");
@@ -572,42 +578,174 @@ fn submit_rate_limited_is_recorded() {
     assert!(!st.is_solved(&p1));
 }
 
+fn user_samples(fx: &Fixture) -> SampleSet {
+    SampleSet::load(&fx.project.puzzles_dir().join("aoc/2025/01/samples.toml")).unwrap()
+}
+
+fn merged_len(app: &AppCore) -> usize {
+    app.with_session(&day(1), |s| s.samples.samples.len()).unwrap_or(0)
+}
+
+fn badge(app: &AppCore) -> Option<Verdict> {
+    app.tree().sets[0].puzzles[0].parts[0].solutions[0].sample_verdict.clone()
+}
+
+/// `(verdict, answer, started_at, stale)` of a finished run.
+type Rec = (Option<Verdict>, Option<String>, DateTime<Utc>, bool);
+
+fn rec(app: &AppCore, part: u8, i: usize) -> Option<Rec> {
+    app.with_session(&day(1), |s| {
+        s.run(part, &sample_key(i))
+            .filter(|r| !r.running)
+            .map(|r| (r.verdict.clone(), r.outcome.as_ref().and_then(|o| o.answer.clone()), r.started_at, r.stale))
+    })
+    .flatten()
+}
+
 #[test]
-fn set_sample_persists_overrides_and_reruns() {
+fn set_sample_adds_without_running_and_keeps_fetched() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    let (_, _, started) = wait_finished(&app, &p1, &sample_key(0));
+    let extra = Sample::new("5\n5\n", SampleSource::User).with(1, "10");
+    app.send(Command::SetSample { puzzle: day(1), index: None, sample: extra });
+    wait(&app, 10, |a, _| merged_len(a) == 2);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!has_run(&app, &p1, &sample_key(1)), "adding a sample does not run it");
+    assert_eq!(rec(&app, 1, 0).unwrap().2, started, "nothing re-ran");
+    app.with_session(&day(1), |s| {
+        assert_eq!(s.samples.for_part(1).iter().map(|p| p.index).collect::<Vec<_>>(), vec![0, 1]);
+        assert_eq!(s.samples.for_part(2).len(), 1, "the addition is a part 1 sample only");
+    })
+    .unwrap();
+    let user = user_samples(&fx);
+    assert_eq!(user.samples.len(), 1, "only the addition is stored, the fetched sample is not copied");
+    assert_eq!(user.samples[0].expected_for(1), Some("10"));
+    assert!(user.hidden.is_empty());
+    // Running it explicitly works on the merged index.
+    app.send(Command::RunSample { part: p1.clone(), solution: None, sample: Some(1) });
+    assert_eq!(wait_finished(&app, &p1, &sample_key(1)).0, Some(Verdict::Pass));
+}
+
+#[test]
+fn editing_expected_rejudges_and_editing_input_marks_stale() {
+    let fx = Fixture::new(true);
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    let (verdict, _, started) = wait_finished(&app, &p1, &sample_key(0));
+    assert_eq!(verdict, Some(Verdict::Pass));
+    wait(&app, 10, |a, _| badge(a) == Some(Verdict::Pass));
+
+    // Only the answer changes: judged again, not re-run.
+    let edited = Sample::new("1\n2\n3\n", SampleSource::User).with(1, "7").with(2, "3");
+    app.send(Command::SetSample { puzzle: day(1), index: Some(0), sample: edited });
+    wait(&app, 10, |a, _| rec(a, 1, 0).is_some_and(|r| matches!(r.0, Some(Verdict::Fail { .. }))));
+    let (_, answer, at, stale) = rec(&app, 1, 0).unwrap();
+    assert_eq!((answer.as_deref(), at, stale), (Some("6"), started, false));
+    wait(&app, 10, |a, _| matches!(badge(a), Some(Verdict::Fail { .. })));
+    let user = user_samples(&fx);
+    assert_eq!(user.samples.len(), 1);
+    assert!(user.samples[0].replaces.is_some(), "an edited copy of the fetched sample");
+    assert_eq!(user.hidden.len(), 2, "the fetched original is hidden for both parts");
+    assert_eq!(merged_len(&app), 1, "the copy takes the original's place");
+
+    // The input changes: the result is kept but stale.
+    let edited = Sample::new("1\n2\n4\n", SampleSource::User).with(1, "7").with(2, "4");
+    app.send(Command::SetSample { puzzle: day(1), index: Some(0), sample: edited });
+    wait(&app, 10, |a, _| rec(a, 1, 0).is_some_and(|r| r.3));
+    let (verdict, answer, at, _) = rec(&app, 1, 0).unwrap();
+    assert_eq!((answer.as_deref(), at), (Some("6"), started));
+    assert!(matches!(verdict, Some(Verdict::Fail { .. })));
+    assert_eq!(user_samples(&fx).samples.len(), 1, "the copy is edited in place");
+
+    // A new run clears the mark.
+    app.send(Command::RunSample { part: p1.clone(), solution: None, sample: Some(0) });
+    wait(&app, 20, |a, _| rec(a, 1, 0).is_some_and(|r| r.2 != started));
+    let (verdict, answer, _, stale) = rec(&app, 1, 0).unwrap();
+    assert_eq!((verdict, answer.as_deref(), stale), (Some(Verdict::Pass), Some("7"), false));
+}
+
+#[test]
+fn removing_samples_shifts_results_and_reset_restores() {
+    let fx = Fixture::new(true);
+    write(
+        &fx.project.puzzles_dir().join("aoc/2025/01/samples.toml"),
+        "[[sample]]\ninput = \"5\\n5\\n\"\nsource = \"user\"\nexpected = { \"1\" = \"10\" }\n\n\
+         [[sample]]\ninput = \"1\\n1\\n\"\nsource = \"user\"\nexpected = { \"1\" = \"2\" }\n",
+    );
+    let app = fx.start();
+    app.send(Command::Open(day(1)));
+    let p1 = day(1).part(1);
+    for i in 0..3 {
+        wait_finished(&app, &p1, &sample_key(i));
+    }
+    wait(&app, 10, |a, _| merged_len(a) == 3);
+    let started = rec(&app, 1, 2).unwrap().2;
+
+    // Removing a user sample deletes it; the later result moves down.
+    app.send(Command::RemoveSample { part: p1.clone(), index: 1 });
+    wait(&app, 10, |a, _| merged_len(a) == 2);
+    wait(&app, 10, |a, _| !has_run(a, &p1, &sample_key(2)));
+    let (verdict, answer, at, _) = rec(&app, 1, 1).unwrap();
+    assert_eq!((verdict, answer.as_deref(), at), (Some(Verdict::Pass), Some("2"), started));
+    assert_eq!(user_samples(&fx).samples.len(), 1);
+
+    // Removing the fetched sample from part 1 hides it there; it stays a part 2 sample.
+    app.send(Command::RemoveSample { part: p1.clone(), index: 0 });
+    wait(&app, 10, |a, _| !has_run(a, &p1, &sample_key(0)));
+    app.with_session(&day(1), |s| {
+        assert_eq!(s.samples.for_part(1).iter().map(|p| p.index).collect::<Vec<_>>(), vec![1]);
+        assert_eq!(s.samples.for_part(2).iter().map(|p| p.index).collect::<Vec<_>>(), vec![0]);
+    })
+    .unwrap();
+    assert!(has_run(&app, &p1, &sample_key(1)), "the other result stays");
+    assert_eq!(user_samples(&fx).hidden.len(), 1);
+
+    // Reset: the fetched sample is back, the addition stays.
+    app.send(Command::ResetSamples(day(1)));
+    wait(&app, 10, |a, _| a.with_session(&day(1), |s| s.samples.for_part(1).len() == 2).unwrap_or(false));
+    let user = user_samples(&fx);
+    assert!(user.hidden.is_empty());
+    assert_eq!(user.samples.len(), 1);
+    assert!(!has_run(&app, &p1, &sample_key(0)), "reset does not run anything");
+}
+
+#[test]
+fn refetch_keeps_user_additions_and_results() {
     let fx = Fixture::new(true);
     let app = fx.start();
     app.send(Command::Open(day(1)));
     let p1 = day(1).part(1);
     wait_finished(&app, &p1, &sample_key(0));
-    let extra = Sample { input: "5\n5\n".into(), expected: Some("10".into()), source: SampleSource::User };
-    app.send(Command::SetSample { part: p1.clone(), index: None, sample: extra });
-    wait(&app, 20, |a, _| {
-        finished(a, &p1, &sample_key(1)).is_some_and(|d| d.0 == Some(Verdict::Pass))
-            && finished(a, &p1, &sample_key(0)).is_some_and(|d| d.0 == Some(Verdict::Pass))
+    app.send(Command::SetSample {
+        puzzle: day(1),
+        index: None,
+        sample: Sample::new("4\n", SampleSource::User).with(1, "4"),
     });
-    let path = fx.project.puzzles_dir().join("aoc/2025/01/samples.toml");
-    let user = SampleSet::load(&path).unwrap();
-    assert_eq!(user.part1.len(), 2, "seeded with the extracted sample, plus the new one");
-    assert_eq!(user.part1[0].input, "1\n2\n3\n");
-    assert_eq!(user.part1[1].expected.as_deref(), Some("10"));
-    assert_eq!(user.part1[1].source, SampleSource::User);
+    wait(&app, 10, |a, _| merged_len(a) == 2);
+    app.send(Command::RunSample { part: p1.clone(), solution: None, sample: Some(1) });
+    let (_, _, started) = wait_finished(&app, &p1, &sample_key(1));
 
-    // Replace sample 1 with a failing expectation, then remove it.
-    let wrong = Sample { input: "1\n".into(), expected: Some("2".into()), source: SampleSource::User };
-    app.send(Command::SetSample { part: p1.clone(), index: Some(1), sample: wrong });
-    wait(&app, 20, |a, _| finished(a, &p1, &sample_key(1)).is_some_and(|d| matches!(d.0, Some(Verdict::Fail { .. }))));
-    wait(&app, 10, |a, _| {
-        a.tree().sets[0].puzzles[0].parts[0].solutions[0]
-            .sample_verdict
-            .as_ref()
-            .is_some_and(|v| matches!(v, Verdict::Fail { .. }))
-    });
-    app.send(Command::RemoveSample { part: p1.clone(), index: 1 });
-    wait(&app, 20, |a, _| {
-        a.with_session(&day(1), |s| s.samples.part1.len() == 1 && s.run(1, &sample_key(1)).is_none()).unwrap_or(false)
-            && finished(a, &p1, &sample_key(0)).is_some()
-    });
-    assert_eq!(SampleSet::load(&path).unwrap().part1.len(), 1);
+    // A better extractor finds a second sample (before the user's).
+    let mut better = fetched_samples();
+    better.samples.push(Sample::new("2\n2\n", SampleSource::Extracted).with(1, "4"));
+    *fx.provider.samples.lock().unwrap() = better;
+    app.send(Command::Fetch(day(1)));
+    wait(&app, 10, |a, _| merged_len(a) == 3);
+    app.with_session(&day(1), |s| {
+        let inputs: Vec<&str> = s.samples.samples.iter().map(|x| x.input.as_str()).collect();
+        assert_eq!(inputs, vec!["1\n2\n3\n", "2\n2\n", "4\n"]);
+    })
+    .unwrap();
+    assert_eq!(user_samples(&fx).samples.len(), 1);
+    // The user sample's result followed it to its new index.
+    wait(&app, 10, |a, _| rec(a, 1, 2).is_some());
+    let (_, answer, at, _) = rec(&app, 1, 2).unwrap();
+    assert_eq!((answer.as_deref(), at), (Some("4"), started));
+    assert!(!has_run(&app, &p1, &sample_key(1)), "the new fetched sample has not run");
 }
 
 #[test]

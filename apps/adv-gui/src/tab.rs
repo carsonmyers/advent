@@ -8,34 +8,39 @@ use crate::logic::{self, FramePick, LineKind, Playback, RunSummary, SubmitState,
 use crate::modals::SubmitDialog;
 use crate::{Action, badge_ui, tone_color};
 use adv_app::{AppCore, Command, InputKindKey, PuzzleSession, RunKey, TreeModel, TreePuzzle};
-use adv_core::samples::{Sample, SampleSource};
+use adv_core::samples::{PartSample, Sample, SampleSource};
 use adv_core::{PuzzleId, SolutionId};
 use adv_viz_egui::{EguiCtx, EguiRegistry, timeline_ui};
 use egui::{RichText, Ui};
 use std::collections::BTreeMap;
 
-/// The sample being edited.
+/// The sample being edited (for the tab's current part).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SampleEditor {
-    /// `None` = a new sample (Save adds it).
+    /// Merged-list index; `None` = a new sample (Save adds it).
     pub index: Option<usize>,
     pub input: String,
+    /// This part's expected answer.
     pub expected: String,
+    /// The sample's whole part → answer map (other parts are kept as they are).
+    pub parts: BTreeMap<u8, String>,
 }
 
 impl SampleEditor {
-    pub fn from_sample(index: usize, s: &Sample) -> Self {
-        Self { index: Some(index), input: s.input.clone(), expected: s.expected.clone().unwrap_or_default() }
+    pub fn from_sample(index: usize, s: &Sample, part: u8) -> Self {
+        Self {
+            index: Some(index),
+            input: s.input.clone(),
+            expected: s.expected.get(&part).cloned().unwrap_or_default(),
+            parts: s.expected.clone(),
+        }
     }
 
-    /// The sample to store with `SetSample`.
-    pub fn sample(&self) -> Sample {
-        let e = self.expected.trim();
-        Sample {
-            input: self.input.clone(),
-            expected: (!e.is_empty()).then(|| e.to_string()),
-            source: SampleSource::User,
-        }
+    /// The sample to store with `SetSample`: this part's answer (`""` = unknown) plus the others.
+    pub fn sample(&self, part: u8) -> Sample {
+        let mut expected = self.parts.clone();
+        expected.insert(part, self.expected.trim().to_string());
+        Sample { input: self.input.clone(), expected, source: SampleSource::User, replaces: None }
     }
 }
 
@@ -96,7 +101,10 @@ struct Snap {
     title: Option<String>,
     visible_parts: u8,
     selected: BTreeMap<u8, SolutionId>,
-    samples: Vec<Sample>,
+    /// The part's samples, each with the whole merged sample (for the editor).
+    samples: Vec<(PartSample, Sample)>,
+    /// Merged indices of `samples` (for "sample N" labels).
+    indices: Vec<usize>,
     runs: Vec<RunSummary>,
     last_error: Option<String>,
     accepted: Option<String>,
@@ -118,7 +126,13 @@ fn summarize(s: &PuzzleSession, part: u8) -> Snap {
         title: s.description.as_ref().map(|d| d.title.clone()),
         visible_parts: s.visible_parts(),
         selected: s.selected.clone(),
-        samples: s.samples.for_part(part).to_vec(),
+        samples: s
+            .samples
+            .for_part(part)
+            .into_iter()
+            .map(|p| (p.clone(), s.samples.samples[p.index].clone()))
+            .collect(),
+        indices: s.samples.for_part(part).iter().map(|p| p.index).collect(),
         runs,
         last_error: s.last_error.clone(),
         accepted: s
@@ -278,7 +292,7 @@ pub fn tab_ui(ui: &mut Ui, tab: &mut TabState, cx: &mut TabCtx<'_>) {
         egui::Panel::bottom(("tab-log", id.set, id.puzzle)).resizable(true).default_size(150.0).min_size(60.0).show(
             ui,
             |ui| {
-                log_ui(ui, tab, core, &part_ref, shown.as_ref());
+                log_ui(ui, tab, core, &part_ref, shown.as_ref(), &snap.indices);
             },
         );
     }
@@ -316,18 +330,20 @@ fn samples_ui(ui: &mut Ui, tab: &mut TabState, snap: &Snap, sol: Option<&Solutio
                     if snap.samples.is_empty() {
                         ui.weak("No samples. Add one, or fetch the description.");
                     }
-                    for (i, s) in snap.samples.iter().enumerate() {
+                    for (n, (s, full)) in snap.samples.iter().enumerate() {
+                        let i = s.index;
                         ui.horizontal(|ui| {
                             let editing = tab.editor.as_ref().is_some_and(|e| e.index == Some(i));
                             let first = s.input.lines().next().unwrap_or("").chars().take(24).collect::<String>();
                             let label = format!(
                                 "#{}  expected {}  ({first}…){}",
-                                i + 1,
+                                n + 1,
                                 s.expected.as_deref().unwrap_or("?"),
-                                if s.source == SampleSource::User { "  [user]" } else { "" }
+                                if s.source == SampleSource::Extracted { "" } else { "  [user]" }
                             );
                             if ui.selectable_label(editing, label).clicked() {
-                                tab.editor = if editing { None } else { Some(SampleEditor::from_sample(i, s)) };
+                                tab.editor =
+                                    if editing { None } else { Some(SampleEditor::from_sample(i, full, tab.part)) };
                             }
                             let rec = sol.and_then(|sol| {
                                 snap.runs
@@ -357,8 +373,8 @@ fn samples_ui(ui: &mut Ui, tab: &mut TabState, snap: &Snap, sol: Option<&Solutio
             let mut close = false;
             if let Some(ed) = &mut tab.editor {
                 egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.label(match ed.index {
-                        Some(i) => format!("Edit sample #{}", i + 1),
+                    ui.label(match ed.index.and_then(|i| snap.samples.iter().position(|(s, _)| s.index == i)) {
+                        Some(n) => format!("Edit sample #{}", n + 1),
                         None => "New sample".into(),
                     });
                     ui.add(
@@ -373,9 +389,9 @@ fn samples_ui(ui: &mut Ui, tab: &mut TabState, snap: &Snap, sol: Option<&Solutio
                         ui.add(egui::TextEdit::singleline(&mut ed.expected).desired_width(160.0).hint_text("answer"));
                         if ui.button("Save").clicked() {
                             cx.actions.push(Action::Send(Command::SetSample {
-                                part: part.clone(),
+                                puzzle: part.puzzle.clone(),
                                 index: ed.index,
-                                sample: ed.sample(),
+                                sample: ed.sample(part.part),
                             }));
                             close = true;
                         }
@@ -397,8 +413,8 @@ fn samples_ui(ui: &mut Ui, tab: &mut TabState, snap: &Snap, sol: Option<&Solutio
         });
 }
 
-fn run_label(k: &RunKey) -> String {
-    format!("{} · {}", logic::short_solution(&k.solution.0), logic::input_label(&k.input))
+fn run_label(k: &RunKey, indices: &[usize]) -> String {
+    format!("{} · {}", logic::short_solution(&k.solution.0), logic::input_label(&k.input, indices))
 }
 
 fn output_ui(
@@ -414,14 +430,17 @@ fn output_ui(
     // Run selector + actions.
     ui.horizontal_wrapped(|ui| {
         ui.label("Run");
-        let text = tab.run_sel.as_ref().map(run_label).unwrap_or_else(|| "(none yet)".into());
+        let text = tab.run_sel.as_ref().map(|k| run_label(k, &snap.indices)).unwrap_or_else(|| "(none yet)".into());
         egui::ComboBox::from_id_salt(("run-sel", tab.id.set, tab.id.puzzle)).selected_text(text).show_ui(ui, |ui| {
             if ui.selectable_label(tab.run_auto, "latest (auto)").clicked() {
                 tab.run_auto = true;
             }
             for r in &snap.runs {
                 if ui
-                    .selectable_label(!tab.run_auto && tab.run_sel.as_ref() == Some(&r.key), run_label(&r.key))
+                    .selectable_label(
+                        !tab.run_auto && tab.run_sel.as_ref() == Some(&r.key),
+                        run_label(&r.key, &snap.indices),
+                    )
                     .clicked()
                 {
                     tab.run_auto = false;
@@ -574,12 +593,19 @@ fn line_color(ui: &Ui, kind: LineKind) -> egui::Color32 {
     }
 }
 
-fn log_ui(ui: &mut Ui, tab: &TabState, core: &AppCore, part: &adv_core::PartRef, shown: Option<&RunSummary>) {
+fn log_ui(
+    ui: &mut Ui,
+    tab: &TabState,
+    core: &AppCore,
+    part: &adv_core::PartRef,
+    shown: Option<&RunSummary>,
+    indices: &[usize],
+) {
     let Some(r) = shown else {
         ui.weak("Log: no run selected.");
         return;
     };
-    ui.label(RichText::new(format!("Log · {}", run_label(&r.key))).strong());
+    ui.label(RichText::new(format!("Log · {}", run_label(&r.key, indices))).strong());
     let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
     core.with_session(&tab.id, |s| {
         let Some(rec) = s.run(part.part, &r.key) else { return };
@@ -612,12 +638,18 @@ mod tests {
 
     #[test]
     fn editor_sample() {
-        let s = Sample { input: "1\n2\n".into(), expected: Some("3".into()), source: SampleSource::Extracted };
-        let mut e = SampleEditor::from_sample(2, &s);
+        let s = Sample::new("1\n2\n", SampleSource::Extracted).with(1, "3").with(2, "9");
+        let mut e = SampleEditor::from_sample(2, &s, 1);
         assert_eq!(e.index, Some(2));
-        assert_eq!(e.sample(), Sample { source: SampleSource::User, ..s });
+        assert_eq!(e.expected, "3");
+        assert_eq!(e.sample(1), Sample { source: SampleSource::User, ..s.clone() });
         e.expected = "  ".into();
-        assert_eq!(e.sample().expected, None);
+        assert_eq!(e.sample(1).expected_for(1), None);
+        assert!(e.sample(1).applies(1), "blank = unknown answer, still a part 1 sample");
+        assert_eq!(e.sample(1).expected_for(2), Some("9"), "other parts are kept");
+        // A new sample applies to the current part only.
+        let n = SampleEditor { input: "x".into(), expected: "5".into(), ..Default::default() };
+        assert_eq!(n.sample(2).expected.keys().copied().collect::<Vec<_>>(), vec![2]);
     }
 
     #[test]

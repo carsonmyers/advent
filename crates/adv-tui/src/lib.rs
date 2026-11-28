@@ -150,12 +150,12 @@ fn edit_external(
             anyhow::bail!("{editor} exited with {status}");
         }
         let text = std::fs::read_to_string(&path)?;
-        Ok(editor::parse_sample(&text))
+        Ok(editor::parse_sample(&text, &sample, part.part))
     })();
     let _ = std::fs::remove_file(&path);
     match result {
         Ok(Some(s)) => {
-            core.send(Command::SetSample { part, index, sample: s });
+            core.send(Command::SetSample { puzzle: part.puzzle.clone(), index, sample: s });
             app.notice("sample saved");
         }
         Ok(None) => app.error("the \"---\" separator line is missing; sample not saved"),

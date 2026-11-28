@@ -76,11 +76,11 @@ mod tests {
     #[test]
     fn summary() {
         let set = SampleSet {
-            part1: vec![
-                Sample { input: "a".into(), expected: Some("1".into()), source: SampleSource::Extracted },
-                Sample { input: "b".into(), expected: None, source: SampleSource::User },
+            samples: vec![
+                Sample::new("a", SampleSource::Extracted).with(1, "1"),
+                Sample::new("b", SampleSource::User).with(1, ""),
             ],
-            part2: vec![],
+            hidden: vec![],
         };
         assert_eq!(samples_summary(&set), vec!["part 1: 2 sample(s) (expected 1, ?)", "part 2: no samples"]);
     }

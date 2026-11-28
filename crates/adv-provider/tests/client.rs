@@ -140,7 +140,7 @@ async fn description_cache_and_refresh_rules() {
     assert!(day_dir.join("description.html").exists());
     let samples: SampleSet = toml::from_str(&std::fs::read_to_string(day_dir.join("samples.toml")).unwrap()).unwrap();
     assert_eq!(samples, d.samples);
-    assert_eq!(samples.part1[0].input, "pen A: 3 < 5\npen B: sheep & goats\npen C: 7 -> 2\n");
+    assert_eq!(samples.samples[0].input, "pen A: 3 < 5\npen B: sheep & goats\npen C: 7 -> 2\n");
 
     // Incomplete page (part 1 only): cached without refresh, re-fetched with refresh.
     let id2 = PuzzleId::aoc(2015, 2);

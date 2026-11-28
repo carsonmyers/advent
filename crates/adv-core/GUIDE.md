@@ -17,7 +17,7 @@ samples, scaffolds new solutions from templates and sniffs input shapes. It depe
 | [src/verdict.rs](src/verdict.rs) | `Expected`, `Verdict`, `judge` |
 | [src/state.rs](src/state.rs) | `State::load`/`save` (atomic), `record_submission`, `expected_real`, `set_last_solution`/`last_solution_for`, `remember_solution`/`forget_solution`/`record_scaffold` (`known_solutions`, `last_template`, `last_solution_parent`) |
 | [src/cursor.rs](src/cursor.rs) | `resolve` (rules 1–4), `next_part`, `TargetQuery`, `CursorContext`, `Resolution` |
-| [src/samples.rs](src/samples.rs) | `SampleSet::merged` / `load` / `save` |
+| [src/samples.rs](src/samples.rs) | `Sample` (per-part `expected` map), `SampleSet::{merge, for_part, set_sample, remove_sample, reset, load, save}`, `Merged::index_map`, `input_hash` |
 | [src/scaffold.rs](src/scaffold.rs) | `list_templates`, `destination`, `variables`, `scaffold`, `render` |
 | [src/shape.rs](src/shape.rs) | `sniff`, `InputShape::describe` / `hint` |
 | [src/doc.rs](src/doc.rs), [src/provider.rs](src/provider.rs) | rich-text model and provider trait (contract, implemented elsewhere) |
@@ -100,7 +100,7 @@ Everything is synchronous and pure except the runner.
   - verdict bounds
   - state round-trip and history-derived `Expected`
   - every cursor rule, including part 2 → next day, skipping solved parts, and the end of 25- and 12-day sets
-  - sample merge rules and TOML round-trip
+  - sample merge rules (hidden, replacing copies, additions), edits and their remaps, old-format conversion and TOML round-trip
   - scaffolding from a fixture template: `.tmpl` rendering in contents and names, binary copy, skipped `target/`,
     `sdk_rel` inside and outside the root, and non-empty destination and bad template errors
   - shape sniffing, including a 1.1 MB input and a 1000×1000 grid under a time bound

@@ -6,7 +6,7 @@ use super::target::{remember, resolve_run};
 use super::{Ctx, Exit, part_label, provider_hint};
 use adv_core::provider::Provider;
 use adv_core::run::{RunInput, RunRequest, Runner};
-use adv_core::samples::{Sample, SampleSet};
+use adv_core::samples::{PartSample, SampleSet};
 use adv_core::verdict::{Expected, judge};
 use adv_core::{PartRef, Project, PuzzleId, Registry, SolutionId, SolutionRef};
 use adv_protocol::InputKind;
@@ -44,7 +44,7 @@ pub fn merged_samples(project: &Project, id: &PuzzleId, extracted: Option<&Sampl
 /// How to add a sample by hand.
 pub fn no_samples_help(project: &Project, part: &PartRef) -> String {
     format!(
-        "No samples for {}.\nAdd one to {}:\n\n[[part{}]]\ninput = \"\"\"\n<sample input>\n\"\"\"\nexpected = \"<expected answer>\"\nsource = \"user\"\n",
+        "No samples for {}.\nAdd one to {}:\n\n[[sample]]\ninput = \"\"\"\n<sample input>\n\"\"\"\nsource = \"user\"\nexpected = {{ \"{}\" = \"<expected answer>\" }}\n",
         part_label(part),
         user_samples_path(project, &part.puzzle).display(),
         part.part
@@ -63,7 +63,7 @@ pub async fn run_samples(
     runner: Runner,
     solution: SolutionRef,
     part: PartRef,
-    samples: Vec<Sample>,
+    samples: Vec<PartSample>,
     verbosity: u8,
     render: bool,
 ) -> Summary {
@@ -79,7 +79,7 @@ pub async fn run_samples(
         let req = RunRequest {
             solution: solution.clone(),
             part: part.clone(),
-            input: RunInput { kind: InputKind::Sample, sample_index: Some(i), text: sample.input.clone() },
+            input: RunInput { kind: InputKind::Sample, sample_index: Some(sample.index), text: sample.input.clone() },
             verbosity,
             skip_build: i > 0,
             timeout: None,
@@ -118,7 +118,7 @@ pub fn run(ctx: &mut Ctx, watch: bool) -> anyhow::Result<()> {
     let runner = Runner::new(ctx.project.root.clone());
 
     if !watch {
-        let samples = merged_samples(&ctx.project, &part.puzzle, extracted.as_ref())?.for_part(part.part).to_vec();
+        let samples = merged_samples(&ctx.project, &part.puzzle, extracted.as_ref())?.for_part(part.part);
         if samples.is_empty() {
             print!("{}", no_samples_help(&ctx.project, &part));
             return Err(Exit(2).into());
@@ -230,13 +230,13 @@ fn prepare(
     solution_id: &SolutionId,
     part: &PartRef,
     extracted: Option<&SampleSet>,
-) -> Option<(SolutionRef, Vec<Sample>)> {
+) -> Option<(SolutionRef, Vec<PartSample>)> {
     let Some(solution) = registry.get(solution_id).cloned() else {
         println!("{} {solution_id} is gone (its adv.toml was removed or is broken).", paint(Tone::Warn, "note:"));
         return None;
     };
     let samples = match merged_samples(project, &part.puzzle, extracted) {
-        Ok(s) => s.for_part(part.part).to_vec(),
+        Ok(s) => s.for_part(part.part),
         Err(e) => {
             println!("{} {e}", paint(Tone::Bad, "error:"));
             return None;

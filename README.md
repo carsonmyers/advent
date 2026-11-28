@@ -190,12 +190,15 @@ self-modifying VM shown with the custom `asm` view.
 - **Where they come from:** adv extracts each part's sample input and expected answer from the puzzle description.
 - **When extraction misses:** sample extraction is a heuristic, so you can add or override samples. Use the Runs view in the TUI, the samples panel in the GUI, or edit `.adv/puzzles/aoc/<year>/<dd>/samples.toml`:
   ```toml
-  [[part1]]
+  [[sample]]
   input = "1 2\n3 4\n"
-  expected = "10"
   source = "user"
+  expected = { "1" = "10", "2" = "4" }   # the parts it applies to; "" = answer unknown
   ```
-- **Part 2:** it reuses part 1's sample input unless the description gives a new one.
+  Your file sits on top of the fetched samples: what you add is appended, what you remove from
+  a part is hidden there, and an edited fetched sample is replaced by your copy in place. A
+  re-fetch updates the fetched samples and keeps your changes.
+- **Part 2:** a sample applies to part 2 only when the description says so (or you add it).
 
 ## CLI
 

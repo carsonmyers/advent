@@ -13,8 +13,8 @@ use crate::{
 };
 use adv_auth::{AuthError, SaveTarget, TokenValidator};
 use adv_core::provider::{Provider, ProviderError, PuzzleDescription, SetProgress, SubmitOutcome};
-use adv_core::run::Runner;
-use adv_core::samples::{Sample, SampleSet};
+use adv_core::run::{RunOutcome, RunStatus, Runner};
+use adv_core::samples::{Merged, PartSample, Remap, SampleSet};
 use adv_core::scaffold::ScaffoldRequest;
 use adv_core::state::{State, Submission, SubmissionResult};
 use adv_core::verdict::{Expected, Verdict, judge};
@@ -425,24 +425,13 @@ impl Inner {
                 tokio::spawn(async move { me.fetch(id).await });
             }
             Command::PickSolution { part, solution } => self.pick(part, solution),
-            Command::SetSample { part, index, sample } => {
-                let sample = Sample { source: adv_core::samples::SampleSource::User, ..sample };
-                self.edit_samples(&part, move |v| {
-                    match index {
-                        Some(i) if i < v.len() => v[i] = sample,
-                        _ => v.push(sample),
-                    }
-                    Ok(())
-                })
+            Command::SetSample { puzzle, index, sample } => {
+                self.edit_samples(&puzzle, move |user, ex| user.set_sample(ex, index, sample))
             }
-            Command::RemoveSample { part, index } => self.edit_samples(&part, move |v| {
-                if index < v.len() {
-                    v.remove(index);
-                    Ok(())
-                } else {
-                    Err(format!("no sample #{index} to remove"))
-                }
-            }),
+            Command::RemoveSample { part, index } => {
+                self.edit_samples(&part.puzzle, move |user, ex| user.remove_sample(ex, index, part.part))
+            }
+            Command::ResetSamples(puzzle) => self.edit_samples(&puzzle, |user, ex| Ok(user.reset(ex))),
             Command::Scaffold(req) => {
                 let me = self.clone();
                 tokio::spawn(async move { me.scaffold(req).await });
@@ -557,11 +546,18 @@ impl Inner {
                     tree_changed |= lock(&self.st).downloaded.insert(id.clone());
                 }
                 let user = SampleSet::load(&self.user_samples_path(id)).unwrap_or_default();
+                // Carry results over by sample identity (a re-fetch may add or drop samples).
+                let old_extracted = self.extracted_samples(id);
                 self.update_session(id, |s| {
                     s.samples = SampleSet::merged(&d.samples, &user);
                     s.description = Some(d.clone());
                     s.last_error = None;
                 });
+                let old = SampleSet::merge(&old_extracted, &user);
+                let new = SampleSet::merge(&d.samples, &user);
+                if old != new {
+                    self.remap_runs(id, &old, &new, &Remap::default());
+                }
                 if tree_changed {
                     self.rebuild_tree();
                 }
@@ -872,32 +868,36 @@ impl Inner {
     pub fn run_samples(self: &Arc<Self>, part: &PartRef, solution: Option<SolutionId>, sample: Option<usize>) {
         let Some(sol) = self.resolve_solution(part, solution) else { return };
         let Some(slot) = self.shared.slot(&part.puzzle) else { return };
-        let samples = lock(&slot).session.samples.for_part(part.part).to_vec();
+        let samples = lock(&slot).session.samples.for_part(part.part);
         if samples.is_empty() {
             self.emit(Event::Notice(format!("no samples for {part}")));
             return;
         }
-        let indices: Vec<usize> = match sample {
-            Some(i) if i < samples.len() => vec![i],
-            Some(i) => {
-                self.emit(Event::Error(format!("{part} has no sample #{i}")));
-                return;
-            }
+        let chosen: Vec<PartSample> = match sample {
+            Some(i) => match samples.into_iter().find(|s| s.index == i) {
+                Some(s) => vec![s],
+                None => {
+                    self.emit(Event::Error(format!("{part} has no sample #{i}")));
+                    return;
+                }
+            },
             None => {
-                // Drop records of samples that no longer exist.
-                let n = samples.len();
+                // Drop records of samples that no longer apply to this part.
+                let live: BTreeSet<usize> = samples.iter().map(|s| s.index).collect();
                 lock(&slot).session.runs.retain(|(p, k), _| {
-                    !(*p == part.part && k.solution == sol.id && matches!(k.input, InputKindKey::Sample(i) if i >= n))
+                    !(*p == part.part
+                        && k.solution == sol.id
+                        && matches!(k.input, InputKindKey::Sample(i) if !live.contains(&i)))
                 });
-                (0..n).collect()
+                samples
             }
         };
-        let items = indices
+        let items = chosen
             .into_iter()
-            .map(|i| RunItem {
-                key: RunKey { solution: sol.id.clone(), input: InputKindKey::Sample(i) },
-                text: samples[i].input.clone(),
-                expected: Some(Expected { correct: samples[i].expected.clone(), ..Default::default() }),
+            .map(|s| RunItem {
+                key: RunKey { solution: sol.id.clone(), input: InputKindKey::Sample(s.index) },
+                text: s.input,
+                expected: Some(Expected { correct: s.expected, ..Default::default() }),
             })
             .collect();
         self.start_batch(part.clone(), sol, items, self.project().config.sample_verbosity);
@@ -994,10 +994,23 @@ impl Inner {
         self.run_samples(&part, None, None);
     }
 
-    /// Edit the user overrides of one part (seeded from the session's merged samples on the
-    /// first edit), reload the session's samples and re-run them.
-    fn edit_samples(self: &Arc<Self>, part: &PartRef, f: impl FnOnce(&mut Vec<Sample>) -> Result<(), String>) {
-        let path = self.user_samples_path(&part.puzzle);
+    /// The fetched samples the session's merged list was built from (none before the
+    /// description is loaded, or when the puzzle is not open).
+    fn extracted_samples(&self, id: &PuzzleId) -> SampleSet {
+        self.shared
+            .slot(id)
+            .and_then(|slot| lock(&slot).session.description.as_ref().map(|d| d.samples.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Edit the user samples file (`f(user, extracted)`), save it, refresh the session's merged
+    /// samples and carry the run results over. Nothing is run.
+    fn edit_samples(
+        self: &Arc<Self>,
+        id: &PuzzleId,
+        f: impl FnOnce(&mut SampleSet, &SampleSet) -> Result<Remap, String>,
+    ) {
+        let path = self.user_samples_path(id);
         let mut user = match SampleSet::load(&path) {
             Ok(u) => u,
             Err(e) => {
@@ -1005,26 +1018,104 @@ impl Inner {
                 return;
             }
         };
-        let slot = self.shared.slot(&part.puzzle);
-        if user.for_part(part.part).is_empty()
-            && let Some(slot) = &slot
-        {
-            *user.for_part_mut(part.part) = lock(slot).session.samples.for_part(part.part).to_vec();
-        }
-        if let Err(msg) = f(user.for_part_mut(part.part)) {
-            self.emit(Event::Error(format!("{part}: {msg}")));
-            return;
-        }
+        let extracted = self.extracted_samples(id);
+        let old = SampleSet::merge(&extracted, &user);
+        let remap = match f(&mut user, &extracted) {
+            Ok(r) => r,
+            Err(msg) => {
+                self.emit(Event::Error(format!("{id}: {msg}")));
+                return;
+            }
+        };
         if let Err(e) = user.save(&path) {
             self.emit(Event::Error(format!("saving {}: {e}", path.display())));
             return;
         }
-        if slot.is_some() {
-            self.update_session(&part.puzzle, |s| {
-                let extracted = s.description.as_ref().map(|d| d.samples.clone()).unwrap_or_default();
-                s.samples = SampleSet::merged(&extracted, &user);
-            });
-            self.run_samples(part, None, None);
+        let new = SampleSet::merge(&extracted, &user);
+        self.update_session(id, |s| s.samples = new.set.clone());
+        self.remap_runs(id, &old, &new, &remap);
+    }
+
+    /// Move sample run records from the `old` merged list's indices to `new`'s (by identity):
+    /// a record whose sample is gone or no longer applies to its part is dropped; one whose input
+    /// changed is marked stale; one whose expected answer changed is judged again. Records that
+    /// were running and have to move are cancelled. Updates the tree badges.
+    fn remap_runs(&self, id: &PuzzleId, old: &Merged, new: &Merged, remap: &Remap) {
+        let Some(slot) = self.shared.slot(id) else { return };
+        let map = old.index_map(new, remap);
+        let mut touched: BTreeSet<(u8, SolutionId)> = BTreeSet::new();
+        let mut cancel: Vec<SlotKey> = Vec::new();
+        {
+            let mut g = lock(&slot);
+            let Slot { session, gens, scene_cache } = &mut *g;
+            let keys: Vec<SlotKey> =
+                session.runs.keys().filter(|(_, k)| matches!(k.input, InputKindKey::Sample(_))).cloned().collect();
+            let mut moved = Vec::new();
+            for key in keys {
+                let (part, InputKindKey::Sample(i)) = (key.0, &key.1.input) else { continue };
+                let i = *i;
+                touched.insert((part, key.1.solution.clone()));
+                let Some(mut rec) = session.runs.remove(&key) else { continue };
+                let generation = gens.remove(&key);
+                let scene = scene_cache.remove(&key);
+                let target = map.get(i).copied().flatten().filter(|n| new.set.samples[*n].applies(part));
+                let Some(n) = target else {
+                    if rec.running {
+                        cancel.push(key);
+                    }
+                    continue;
+                };
+                let (before, after) = (&old.set.samples[i], &new.set.samples[n]);
+                let mut keep_gen = true;
+                if n != i && rec.running {
+                    // The in-flight run reports to the old slot; stop it.
+                    cancel.push(key.clone());
+                    rec.running = false;
+                    rec.outcome = Some(RunOutcome {
+                        status: RunStatus::Cancelled,
+                        answer: None,
+                        duration: std::time::Duration::ZERO,
+                    });
+                    rec.verdict = None;
+                    keep_gen = false;
+                }
+                if before.hash() != after.hash() {
+                    rec.stale = true;
+                }
+                if before.expected_for(part) != after.expected_for(part)
+                    && !rec.running
+                    && let Some(o) = &rec.outcome
+                    && matches!(o.status, RunStatus::Exited { .. })
+                {
+                    let expected =
+                        Expected { correct: after.expected_for(part).map(str::to_string), ..Default::default() };
+                    rec.verdict = Some(judge(o.answer.as_deref(), &expected));
+                }
+                let new_key = (part, RunKey { solution: key.1.solution.clone(), input: InputKindKey::Sample(n) });
+                rec.key = new_key.1.clone();
+                moved.push((new_key, rec, generation.filter(|_| keep_gen), scene.filter(|_| keep_gen)));
+            }
+            for (k, rec, generation, scene) in moved {
+                if let Some(gn) = generation {
+                    gens.insert(k.clone(), gn);
+                }
+                if let Some(sc) = scene {
+                    scene_cache.insert(k.clone(), sc);
+                }
+                session.runs.insert(k, rec);
+            }
+        }
+        if !cancel.is_empty() {
+            let st = lock(&self.st);
+            for (part, key) in &cancel {
+                if let Some((_, c)) = st.batches.get(&(id.clone(), *part, key.clone())) {
+                    let _ = c.send(true);
+                }
+            }
+        }
+        self.emit(Event::SessionChanged(id.clone()));
+        for (part, sol) in touched {
+            self.sample_finished(&id.part(part), &sol);
         }
     }
 
