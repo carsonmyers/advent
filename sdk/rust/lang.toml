@@ -1,0 +1,16 @@
+# Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
+# The Rust SDK itself is the workspace crate crates/adv-sdk; this directory only holds its
+# metadata and protocol probe.
+name = "rust"
+display = "Rust"
+tier = 3
+language_version = "1.99 (edition 2024)"
+min_version = "1.85"
+requires = ["cargo"]
+dependencies = ["regex", "serde_json"]  # adv-sdk's own crate dependencies, see crates/adv-sdk/GUIDE.md
+t2 = "full"
+main = "src/main.rs"
+
+[conformance]
+cwd = "."
+cmd = ["cargo", "test", "-q", "-p", "adv-sdk", "--test", "conformance"]

@@ -1,0 +1,89 @@
+{
+  "description": "Protocol probe cases; see PROBE.md. Run with `cargo xtask lang-check <lang>`.",
+  "cases": [
+    {
+      "name": "part1 basics at verbosity 1",
+      "part": 1, "verbosity": 1, "input": "a\nb\nc\n",
+      "expect": {
+        "answer": "3", "success": true, "hello": true,
+        "logs": ["lines=3", "lib=6"], "values": [{"lines": 3}],
+        "absent": ["view", "snapshot", "patch", "frame"]
+      }
+    },
+    {
+      "name": "verbosity 0 is answer only",
+      "part": 1, "verbosity": 0, "input": "a\nb\n",
+      "expect": {"answer": "2", "success": true, "absent": ["log", "value", "progress", "view", "patch", "frame"]}
+    },
+    {
+      "name": "crlf input",
+      "part": 1, "verbosity": 1, "input": "a\r\nb\r\n",
+      "expect": {"answer": "2", "success": true, "logs": ["lines=2"]}
+    },
+    {
+      "name": "no trailing newline",
+      "part": 1, "verbosity": 0, "input": "a\nb",
+      "expect": {"answer": "2", "success": true}
+    },
+    {
+      "name": "empty input",
+      "part": 1, "verbosity": 0, "input": "",
+      "expect": {"answer": "0", "success": true}
+    },
+    {
+      "name": "utf-8 input",
+      "part": 1, "verbosity": 0, "input": "✓ é\nü\n",
+      "expect": {"answer": "2", "success": true}
+    },
+    {
+      "name": "part2 string escaping",
+      "part": 2, "verbosity": 1, "input": "x\n",
+      "expect": {
+        "answer": "tab\there \"quoted\" back\\slash ✓ é", "success": true,
+        "logs": ["tab\there \"quoted\" back\\slash ✓ é"]
+      }
+    },
+    {
+      "name": "failure is reported",
+      "part": 1, "verbosity": 1, "input": "FAIL\n",
+      "expect": {"success": false, "error_contains": "probe failure"}
+    },
+    {
+      "name": "flags beat env",
+      "part": 1, "verbosity": 1, "input": "a\nb\nc\n",
+      "env": {"ADV_PART": "2", "ADV_VERBOSITY": "0", "ADV_FORMAT": "plain"},
+      "expect": {"answer": "3", "success": true, "logs": ["lines=3"]}
+    },
+    {
+      "name": "unknown flags are ignored",
+      "part": 1, "verbosity": 0, "input": "a\n",
+      "extra_args": ["--zzz-unknown=1"],
+      "expect": {"answer": "1", "success": true}
+    },
+    {
+      "name": "plain mode part 1",
+      "mode": "plain", "part": 1, "input": "a\nb\n",
+      "expect": {"answer": "2", "success": true, "plain_only": true}
+    },
+    {
+      "name": "plain mode part 2",
+      "mode": "plain", "part": 2, "input": "x\n",
+      "expect": {"answer": "tab\there \"quoted\" back\\slash ✓ é", "success": true, "plain_only": true}
+    },
+    {
+      "name": "grid view at verbosity 2",
+      "tier": 2, "part": 1, "verbosity": 2, "input": "a\n",
+      "expect": {"answer": "1", "success": true, "present": ["view", "frame"], "grid": {"probe": ["#@.", "..#"]}}
+    },
+    {
+      "name": "grid view at verbosity 3",
+      "tier": 2, "part": 1, "verbosity": 3, "input": "a\n",
+      "expect": {"answer": "1", "success": true, "present": ["view", "patch", "frame"], "grid": {"probe": ["#@.", "..#"]}}
+    },
+    {
+      "name": "no views at verbosity 1",
+      "tier": 2, "part": 1, "verbosity": 1, "input": "a\n",
+      "expect": {"answer": "1", "success": true, "absent": ["view", "snapshot", "patch", "frame"]}
+    }
+  ]
+}

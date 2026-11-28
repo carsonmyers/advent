@@ -1,0 +1,25 @@
+// Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check typescript`.
+
+import { run, type Ctx, type Input } from "{{sdk_rel}}/sdk/typescript/adv.ts";
+import { sum } from "{{sdk_rel}}/lib/typescript/user.ts";
+
+const ESCAPES = 'tab\there "quoted" back\\slash ✓ é';
+
+function part1(input: Input, ctx: Ctx): unknown {
+  const lines = input.lines();
+  if (lines.length > 0 && lines[0] === "FAIL") throw new Error("probe failure");
+  ctx.log(`lines=${lines.length}`);
+  ctx.value("lines", lines.length);
+  ctx.log(`lib=${sum([1, 2, 3])}`);
+  const g = ctx.grid("probe", ["#..", "..#"], { title: "Probe" });
+  g.set(1, 0, "@");
+  ctx.frame("f1");
+  return lines.length;
+}
+
+function part2(input: Input, ctx: Ctx): unknown {
+  ctx.log(ESCAPES);
+  return ESCAPES;
+}
+
+run(part1, part2);

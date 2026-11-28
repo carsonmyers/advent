@@ -151,7 +151,7 @@ Then the solution:
 | visualize a new structure generically | add a primitive: schema in `adv-protocol::views`, state in `adv-viz`, renderers in both renderer crates, SDK handles | protocol / viz guides |
 | visualize something bespoke (e.g. a VM) | add a **custom kind** in `adv-viz-custom`: serde shapes → `ViewState` → `TuiRenderer` + `EguiRenderer` → `register_*`; emit it with `ctx.custom(kind, id, props)` | [crates/adv-viz-custom/GUIDE.md](crates/adv-viz-custom/GUIDE.md) |
 | add a utility to every language | spec-first: document it in `sdk/spec/KIT.md`, add JSON cases, implement it in all 4 SDKs, then run `cargo xtask sdk-test` | [sdk/spec/GUIDE.md](sdk/spec/GUIDE.md) |
-| support a new language | implement the protocol (one page) and, ideally, the kit and its conformance runner; add a `templates/<lang>/` | protocol guide |
+| support a new language | pick it from the priority list in `docs/languages/CATALOG.md` and run `/add-language` (agents follow `docs/languages/AGENT-BRIEF.md`). By hand: `templates/<lang>/`, `sdk/<lang>/lang.toml` + probe, then `cargo xtask lang-check <lang>` (protocol) and `cargo xtask sdk-test <lang>` (kit) | [docs/languages/AGENT-BRIEF.md](docs/languages/AGENT-BRIEF.md), [sdk/spec/PROBE.md](sdk/spec/PROBE.md) |
 | add a CLI verb / TUI key / GUI panel | see each front end's guide | below |
 | support another event | implement `Provider` | [crates/adv-provider/GUIDE.md](crates/adv-provider/GUIDE.md) |
 

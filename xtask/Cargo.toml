@@ -9,5 +9,10 @@ publish = false
 
 [dependencies]
 adv-core.workspace = true
+adv-protocol.workspace = true
+adv-viz.workspace = true
 anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
 toml.workspace = true

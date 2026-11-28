@@ -1,0 +1,29 @@
+//! Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check rust`.
+
+use adv_sdk::prelude::*;
+
+const ESCAPES: &str = "tab\there \"quoted\" back\\slash ✓ é";
+
+fn part1(inp: &Input, ctx: &mut Ctx) -> usize {
+    let lines = inp.lines();
+    if lines.first() == Some(&"FAIL") {
+        panic!("probe failure");
+    }
+    ctx.log(format_args!("lines={}", lines.len()));
+    ctx.value("lines", lines.len());
+    let lib: u64 = adv_user::digits(123).iter().map(|&d| d as u64).sum();
+    ctx.log(format_args!("lib={lib}"));
+    let g = ctx.grid("probe", ["#..", "..#"]).title("Probe");
+    g.set((1i64, 0i64), "@");
+    ctx.frame("f1");
+    lines.len()
+}
+
+fn part2(_inp: &Input, ctx: &mut Ctx) -> &'static str {
+    ctx.log(ESCAPES);
+    ESCAPES
+}
+
+fn main() {
+    run(part1, part2);
+}

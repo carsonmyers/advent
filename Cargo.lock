@@ -8481,7 +8481,12 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "adv-core",
+ "adv-protocol",
+ "adv-viz",
  "anyhow",
+ "serde",
+ "serde_json",
+ "tokio",
  "toml",
 ]
 

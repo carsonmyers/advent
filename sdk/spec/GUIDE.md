@@ -26,7 +26,9 @@ This directory is the cross-language contract for the **kit** utility libraries.
 - The runner reads every `*.json` in `$ADV_SPEC_DIR`, defaulting to `sdk/spec/kit` relative to the repo root, and runs each case.
 - It prints `PASS`/`FAIL <suite>/<name>: expected … got …` per case, plus a summary.
 - It exits non-zero on any failure **or on an unknown adapter**, so a missing implementation counts as a failure.
-- `cargo xtask sdk-test` runs all runners.
+- `cargo xtask sdk-test [<lang>]` runs the runners. Each SDK declares its runner in the
+  `[conformance]` table of `sdk/<lang>/lang.toml` (`cwd` relative to the repo root, `cmd`), and
+  `requires` lists the programs it needs. SDKs without a runner or toolchain are skipped.
 
 | SDK | runner location | run command (from repo root unless noted) |
 |---|---|---|
@@ -34,6 +36,9 @@ This directory is the cross-language contract for the **kit** utility libraries.
 | Go | `sdk/go/kit/conformance_test.go` | `go test ./...` (in `sdk/go`) |
 | Python | `sdk/python/conformance.py` | `python -I sdk/python/conformance.py` |
 | TypeScript | `sdk/typescript/conformance.ts` | `node sdk/typescript/conformance.ts` |
+
+The protocol side of an SDK (template wiring, flags, NDJSON, views) is tested separately by the
+probe: [`PROBE.md`](PROBE.md), `cargo xtask lang-check <lang>`.
 
 ## Adapters
 `G` = `grid(input)`. Points are `[x, y]`.

@@ -7,4 +7,9 @@ __pycache__/
 /.adv/*
 !/.adv/config.toml
 /.idea/
-/.claude/
+# Claude Code: local settings stay private; project skills are versioned.
+/.claude/*
+!/.claude/skills/
+# Language work: lang-check / agent scratch solutions, and toolchains mise cannot provide.
+/solutions/lang-dev/
+/.tools/

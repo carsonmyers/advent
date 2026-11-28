@@ -1139,3 +1139,24 @@ registration), the example solution `solutions/examples/vm-toggle`, and
     small window (`1–9 of 11`).
   - Network use during this check: 2025 (daily) + 2024 + 2023 (manual) + 2016/2017 (proactive) + 2025 (daily, second
     project) + 2017 day 1 description; all throttled.
+
+## 2026-11-28 · main (language expansion, wave L0)
+- `docs/languages/CATALOG.md`: about 80 languages in families, with runtime/host sharing, import wiring, stdlib JSON,
+  mise backend, popularity and per-tier effort, plus a flat priority list (user-editable; status comes from lang.toml).
+- `docs/languages/AGENT-BRIEF.md`: a self-contained brief for fresh-context language agents (phases A/B/C → T1/T2/T3,
+  owned paths, mise profiles, the lang.toml contract, stdlib-only, version pinning, guests reusing a host SDK).
+- `sdk/<lang>/lang.toml` for rust/go/python/typescript. `cargo xtask sdk-test` now discovers SDKs from these files
+  instead of a hard-coded table.
+- `sdk/spec/PROBE.md` + `probe.json`, plus a probe per existing SDK. New `cargo xtask lang-check <lang>` scaffolds the
+  template at depth under the gitignored `solutions/lang-dev/` and runs the probe through adv-core's Runner. It checks
+  answers, gating, escaping, CRLF, errors, flags-over-env, unknown flags, plain mode, a `lib/<lang>` call, and grid views
+  replayed through adv-viz's Timeline (v2 and v3). All 4 SDKs pass 16/16. A deliberately broken probe fails with
+  diagnostics.
+- T2-lite check: the v3 case shows that adv-viz rebuilds the same grid from a pure patch stream, so an SDK that sends
+  every patch at v2 needs no companion change.
+- New `cargo xtask langs [--all]`: the priority list joined with lang.toml tiers.
+- mise 2026.11.14 installed (winget). Root `mise.toml` has no tools. `mise.base.toml` (MISE_ENV=base) pins
+  python/node/go. Per-language `mise.<lang>.toml` profiles load only via MISE_ENV (verified).
+- `.claude/skills/add-language/SKILL.md` (versioned: `.gitignore` now ignores `/.claude/*` except `skills/`).
+- Deviation from the plan: phases B and C run in sequence per language, not in parallel. Kit instrumentation
+  (KIT.md §4) needs views, and both phases edit lang.toml/GUIDE.md. Parallelism is across languages instead.

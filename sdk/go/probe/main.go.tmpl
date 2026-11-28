@@ -1,0 +1,33 @@
+// Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check go`.
+package main
+
+import (
+	"errors"
+	"fmt"
+
+	"adv.local/sdk/adv"
+	"adv.local/user"
+)
+
+const escapes = "tab\there \"quoted\" back\\slash ✓ é"
+
+func part1(in *adv.Input, ctx *adv.Ctx) any {
+	lines := in.Lines()
+	if len(lines) > 0 && lines[0] == "FAIL" {
+		return errors.New("probe failure")
+	}
+	ctx.Log(fmt.Sprintf("lines=%d", len(lines)))
+	ctx.Value("lines", len(lines))
+	ctx.Log(fmt.Sprintf("lib=%d", user.Sum([]int{1, 2, 3})))
+	g := ctx.Grid("probe", []string{"#..", "..#"}, adv.Title("Probe"))
+	g.Set(1, 0, "@")
+	ctx.Frame("f1")
+	return len(lines)
+}
+
+func part2(in *adv.Input, ctx *adv.Ctx) any {
+	ctx.Log(escapes)
+	return escapes
+}
+
+func main() { adv.Run(part1, part2) }

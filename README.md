@@ -226,7 +226,9 @@ The GUI has the same model as the TUI:
 ```sh
 cargo test --workspace                 # all Rust tests (unit, integration, e2e with the example solutions)
 cargo clippy --workspace --all-targets
-cargo xtask sdk-test                   # kit conformance for rust, go, python, typescript
+cargo xtask sdk-test                   # kit conformance for every SDK (sdk/<lang>/lang.toml)
+cargo xtask lang-check python          # protocol probe: template wiring, flags, NDJSON, views
+cargo xtask langs                      # language priority list and status (docs/languages/CATALOG.md)
 python -I -m unittest discover -s sdk/python/tests
 node --test "sdk/typescript/tests/*.test.ts"
 (cd sdk/go && go test ./...)

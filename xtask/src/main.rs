@@ -1,7 +1,12 @@
 //! `cargo xtask <task>`
 //!
-//! * `sdk-test` — run every SDK's kit conformance runner against `sdk/spec/kit/*.json`.
-//!   SDKs whose runner is not present yet are reported as skipped.
+//! * `sdk-test [<lang>]` — run every SDK's kit conformance runner (from `sdk/<lang>/lang.toml`)
+//!   against `sdk/spec/kit/*.json`. SDKs without a runner or toolchain are reported as skipped.
+//! * `lang-check <lang>...` — scaffold the language's template inside the repo, swap in its
+//!   protocol probe and check it through adv's runner against `sdk/spec/probe.json`
+//!   (see `sdk/spec/PROBE.md`).
+//! * `langs [--all]` — the priority list of `docs/languages/CATALOG.md` with each language's
+//!   implemented tier (`--all` includes finished ones).
 //! * `install` — `cargo install` the `adv` CLI/TUI and the `advent` GUI (into cargo's bin dir,
 //!   which rustup puts on PATH), copy the SDK, Rust SDK crates, templates and (first time only)
 //!   `lib/` into the per-user data dir, and on Windows add an "Advent" Start-menu entry.
@@ -14,59 +19,46 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
-struct Sdk {
-    name: &'static str,
-    /// File whose existence means the runner is implemented.
-    marker: &'static str,
-    cwd: &'static str,
-    cmd: &'static [&'static str],
-}
+mod lang;
 
-const SDKS: &[Sdk] = &[
-    Sdk {
-        name: "rust",
-        marker: "crates/adv-sdk/tests/conformance.rs",
-        cwd: ".",
-        cmd: &["cargo", "test", "-q", "-p", "adv-sdk", "--test", "conformance"],
-    },
-    Sdk { name: "go", marker: "sdk/go/kit/conformance_test.go", cwd: "sdk/go", cmd: &["go", "test", "./..."] },
-    Sdk {
-        name: "python",
-        marker: "sdk/python/conformance.py",
-        cwd: ".",
-        cmd: &["python", "-I", "sdk/python/conformance.py"],
-    },
-    Sdk {
-        name: "typescript",
-        marker: "sdk/typescript/conformance.ts",
-        cwd: ".",
-        cmd: &["node", "sdk/typescript/conformance.ts"],
-    },
-];
-
+/// Run every SDK's kit conformance runner (`[conformance]` of `sdk/<lang>/lang.toml`).
+/// Languages without a runner (tier < 3) or without their toolchain on PATH are skipped.
 fn sdk_test(only: Option<&str>) -> anyhow::Result<()> {
     let root = root();
+    let metas = lang::discover(&root)?;
+    if let Some(o) = only
+        && !metas.iter().any(|m| m.name == o)
+    {
+        anyhow::bail!("no sdk/{o}/lang.toml (known: {})", lang::names(&metas));
+    }
     let mut failed = vec![];
-    for sdk in SDKS.iter().filter(|s| only.is_none_or(|o| o == s.name)) {
-        if !root.join(sdk.marker).exists() {
-            println!("[skip] {:<10} (no runner at {})", sdk.name, sdk.marker);
+    for meta in metas.iter().filter(|m| only.is_none_or(|o| o == m.name)) {
+        let Some(conf) = &meta.conformance else {
+            println!("[skip] {:<10} (no conformance runner; tier {})", meta.name, meta.tier);
+            continue;
+        };
+        let missing = lang::missing_tools(meta, &root);
+        if !missing.is_empty() {
+            println!("[skip] {:<10} (missing {}){}", meta.name, missing.join(", "), lang::toolchain_hint(meta));
             continue;
         }
-        println!("[run ] {:<10} {}", sdk.name, sdk.cmd.join(" "));
-        let status = Command::new(sdk.cmd[0])
-            .args(&sdk.cmd[1..])
-            .current_dir(root.join(sdk.cwd))
+        let cwd = root.join(&conf.cwd);
+        println!("[run ] {:<10} {}", meta.name, conf.cmd.join(" "));
+        let program = lang::which(&conf.cmd[0], &cwd).unwrap_or_else(|| PathBuf::from(&conf.cmd[0]));
+        let status = Command::new(program)
+            .args(&conf.cmd[1..])
+            .current_dir(&cwd)
             .env("ADV_SPEC_DIR", root.join("sdk/spec/kit"))
             .status();
         match status {
-            Ok(s) if s.success() => println!("[ ok ] {}", sdk.name),
+            Ok(s) if s.success() => println!("[ ok ] {}", meta.name),
             Ok(s) => {
-                println!("[FAIL] {} ({s})", sdk.name);
-                failed.push(sdk.name);
+                println!("[FAIL] {} ({s})", meta.name);
+                failed.push(meta.name.clone());
             }
             Err(e) => {
-                println!("[FAIL] {} (could not start: {e})", sdk.name);
-                failed.push(sdk.name);
+                println!("[FAIL] {} (could not start: {e})", meta.name);
+                failed.push(meta.name.clone());
             }
         }
     }
@@ -249,9 +241,30 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
         Some("sdk-test") => sdk_test(args.get(1).map(|s| s.as_str())),
+        Some("lang-check") => {
+            let rest: Vec<&str> = args[1..].iter().map(|s| s.as_str()).collect();
+            let verbose = rest.contains(&"--verbose");
+            let langs: Vec<&str> = rest.into_iter().filter(|a| !a.starts_with("--")).collect();
+            if langs.is_empty() {
+                anyhow::bail!("usage: cargo xtask lang-check <lang>... [--verbose]");
+            }
+            let root = root();
+            let mut failed = vec![];
+            for l in langs {
+                if let Err(e) = lang::lang_check(&root, l, verbose) {
+                    println!("[FAIL] {e:#}");
+                    failed.push(l);
+                }
+            }
+            if failed.is_empty() { Ok(()) } else { anyhow::bail!("lang-check failed: {}", failed.join(", ")) }
+        }
+        Some("langs") => lang::langs(&root(), args.iter().any(|a| a == "--all")),
         Some("install") => install(),
         _ => {
-            eprintln!("usage: cargo xtask sdk-test [rust|go|python|typescript]\n       cargo xtask install");
+            eprintln!(
+                "usage: cargo xtask sdk-test [<lang>]\n       cargo xtask lang-check <lang>... [--verbose]\n       \
+                 cargo xtask langs [--all]\n       cargo xtask install"
+            );
             std::process::exit(2)
         }
     }

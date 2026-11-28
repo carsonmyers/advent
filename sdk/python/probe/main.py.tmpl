@@ -1,0 +1,36 @@
+"""Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check python`."""
+
+import os
+import sys
+
+try:
+    import adv  # noqa: F401  (on PYTHONPATH when run by adv)
+except ImportError:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "{{sdk_rel}}", "sdk", "python"))
+
+from adv import run
+from user import chunks
+
+ESCAPES = 'tab\there "quoted" back\\slash ✓ é'
+
+
+def part1(inp, ctx):
+    lines = inp.lines()
+    if lines and lines[0] == "FAIL":
+        raise RuntimeError("probe failure")
+    ctx.log(f"lines={len(lines)}")
+    ctx.value("lines", len(lines))
+    ctx.log(f"lib={sum(sum(c) for c in chunks([1, 2, 3], 2))}")
+    g = ctx.grid("probe", ["#..", "..#"], title="Probe")
+    g.set(1, 0, "@")
+    ctx.frame("f1")
+    return len(lines)
+
+
+def part2(inp, ctx):
+    ctx.log(ESCAPES)
+    return ESCAPES
+
+
+if __name__ == "__main__":
+    run(part1, part2)

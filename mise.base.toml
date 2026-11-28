@@ -1,0 +1,5 @@
+# MISE_ENV=base: the toolchains the original SDKs are tested with (see sdk/<lang>/lang.toml).
+[tools]
+python = "3.14"
+node = "25"
+go = "1.22"

@@ -1,0 +1,14 @@
+# Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
+name = "python"
+display = "Python"
+tier = 3
+language_version = "3.14"
+min_version = "3.10"
+requires = ["python"]
+dependencies = []
+t2 = "full"
+main = "main.py"
+
+[conformance]
+cwd = "."
+cmd = ["python", "-I", "sdk/python/conformance.py"]

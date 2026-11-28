@@ -1,0 +1,17 @@
+# Toolchains for working on adv (https://mise.jdx.dev). Optional: adv itself never calls mise.
+#
+# Every language has its own profile file, mise.<lang>.toml, which loads only when MISE_ENV
+# names it, so the toolchains of languages you aren't working on are never installed:
+#
+#   MISE_ENV=ruby mise install                        # install Ruby's toolchain
+#   MISE_ENV=ruby mise exec -- cargo xtask lang-check ruby
+#   MISE_ENV=ruby,csharp mise exec -- cargo xtask sdk-test
+#
+# mise.base.toml pins the tools the original SDKs (Python, TypeScript, Go) are tested with. It is
+# a profile too (MISE_ENV=base), because system installs work just as well and nobody should have
+# to download them twice. Rust comes from rustup (rust-toolchain is not pinned).
+#
+# New config files must be trusted once per checkout or worktree: `mise trust --all`.
+# See docs/languages/AGENT-BRIEF.md.
+
+[tools]

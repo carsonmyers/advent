@@ -1,0 +1,231 @@
+# Language catalog
+
+The languages adv could support, how much work each one is, and the order to add them in.
+Run **`/add-language`** to see what's next and pick up to 3 languages to work on, or
+`cargo xtask langs` for the bare status list.
+
+**This file is yours to edit.** Reorder the priority list, delete lines, and add languages. A
+language's *status* is never written here. It comes from `sdk/<id>/lang.toml` (`tier`), so
+partly finished languages stay in the list, in their position, until they reach T3.
+
+## Priority
+One language id per line (= its `templates/<id>` / `sdk/<id>` directory name), in the order to add
+them. Everything after the id is a note. Languages with a host (→) need it at the same tier first.
+The skill adds the host to a run automatically, and the host counts toward the limit of 3.
+
+1. csharp — .NET 10 file-based apps; host for fsharp
+2. ruby
+3. cpp — header-only SDK
+4. java — host for kotlin, scala, groovy, clojure
+5. kotlin — → java
+6. javascript — → typescript (template-only guest)
+7. haskell
+8. ocaml
+9. fsharp — → csharp
+10. erlang — host for elixir, gleam
+11. elixir — → erlang
+12. julia
+13. lua
+14. zig
+15. nim
+16. c
+17. scala — → java
+18. clojure — → java (T1+T2 shared, own kit)
+19. dart
+20. swift
+21. racket
+22. uiua — array language; kit scoped down
+23. perl
+24. php
+25. gleam — → erlang
+26. bqn
+27. prolog
+28. crystal
+29. deno — → typescript (template-only)
+30. bun — → typescript (template-only)
+31. hy — → python (template-only)
+32. coconut — → python (template-only)
+33. groovy — → java
+34. d
+35. odin
+36. r
+37. raku
+38. janet
+39. fennel — → lua
+40. common-lisp
+41. scheme
+42. powershell
+43. fortran
+44. lean
+45. j
+46. apl
+47. k
+48. purescript
+49. koka
+50. tcl
+51. vbnet — → csharp
+52. awk
+53. bash
+54. haxe
+55. v
+56. ada
+57. pascal
+58. forth
+59. factor
+60. smalltalk
+61. elm
+62. roc
+63. unison
+64. cobol
+65. sql
+
+## How to read the catalog
+**Tiers** are the depth of support. Each is a separate phase in its own worktree, built by a
+fresh agent (see [AGENT-BRIEF.md](AGENT-BRIEF.md)):
+- **T1**: the template, `lib/<id>` wiring and the protocol SDK (`run(part1, part2)`, flags/env,
+  NDJSON logs/values/answer/error). Checked by `cargo xtask lang-check`.
+- **T2**: views (grid, map, graph, …) with the emitter. **T2-lite** skips the per-view shadows,
+  so verbosity 2 sends every patch like 3 does. That's about a third less code, and only that
+  language's v2 runs get slower.
+- **T3**: the full kit ([sdk/spec/KIT.md](../../sdk/spec/KIT.md)) plus its conformance runner.
+
+**Effort** per phase (T1 / T2 / T3):
+- **S**: stdlib JSON, imports by flag or relative path, good Windows toolchain.
+- **M**: one hurdle: hand-rolled JSON, a build step or launcher, a path-list separator, or a weak
+  Windows toolchain.
+- **L**: two or more hurdles, or a package manager or network is needed.
+- **XL**: the kit fights the language (no generics, closures or hash maps; manual memory; array
+  semantics), so T3 may be scoped down.
+- **—**: shared with the host.
+
+**JSON**: whether the stdlib can encode it (protocol) and parse it (the T3 conformance runner
+only). "enc" means an encoder must be hand-rolled (~40 lines). "no" means the runner also needs a
+hand-rolled parser (~150 lines).
+
+**mise**: the registry backend (`mise registry <tool>`), as of mise 2026.11. Windows support is
+only confirmed once an agent has installed the toolchain (✓). "none" means use `github:<org>/<repo>`
+if the project publishes Windows release assets, else install into `.tools/<id>/` (see the brief).
+
+**Popularity**: ●●● mainstream, ●● established niche, ● experimental or esoteric. This is a guess at
+how often the language shows up in Advent of Code and other puzzle communities.
+
+Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with full T2.
+
+## Catalog
+
+### .NET
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| csharp | C# | .NET; **host** | ●●● | core:dotnet | .NET 10 file-based app: `dotnet run main.cs` with `#:project <sdk_rel>/sdk/csharp/Adv.csproj` | yes | S / M / M | System has .NET 8, so pin 10 in mise. The first run is a compile; later runs are cached. |
+| fsharp | F# | .NET → csharp | ●● | core:dotnet | `dotnet fsi main.fsx` + `#r` on the built SDK dll, or a script-local `.fsproj` ProjectReference | yes | S / — / S | The kit is an F# module facade over the C# kit (pipelines, options). fsi startup is about 1 s. |
+| vbnet | VB.NET | .NET → csharp | ● | core:dotnet | `.vbproj` with ProjectReference; `dotnet run` | yes | M / — / S | No script mode, so it needs a tiny project file per solution. |
+
+### JVM
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| java | Java | JVM; **host** | ●●● | core:java | A self-hosted `Build.java` launcher (single-file source mode) compiles the SDK + `lib/java` into `.adv/jvm/` and runs the solution, avoiding the `:`/`;` classpath separator in TOML | no | M / M / L | Hand-rolled JSON. Generics are verbose but fine. |
+| kotlin | Kotlin | JVM → java | ●●● | github:JetBrains/kotlin | `kotlinc` against `.adv/jvm/` SDK classes (via the Java launcher) | — | S / — / S | Kit facade: extension functions, `Sequence`, data classes. kotlinc is slow (~3 s). |
+| scala | Scala 3 | JVM → java | ●● | vfox:scala (+ github:VirtusLab/scala-cli) | scala-cli `//> using jar` / `//> using file` directives | — | S / — / M | Kit facade over Java collections, or partly its own. |
+| groovy | Groovy | JVM → java | ● | vfox:groovy | `groovy -cp` (one path; the launcher adds lib) | — | S / — / S | Dynamic. The facade is mostly optional. |
+| clojure | Clojure | JVM → java (T1+T2) | ●● | vfox:clojure | `clojure -Sdeps` with `:paths`, or `java -cp clojure.jar` via the launcher | — | M / — / M | Own kit (persistent data fights Java's mutable collections). Babashka is the alternative (fast startup, no Java SDK). |
+
+### JS runtimes
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| javascript | JavaScript | Node → typescript | ●●● | core:node | `import … from "<sdk_rel>/sdk/typescript/adv.ts"` (Node strips types in imported `.ts`) | yes | S / — / — | Template and probe only. |
+| deno | TypeScript (Deno) | Deno → typescript | ●● | core:deno | the same relative imports; `deno run` | yes | S / — / — | Template variant. Check Deno's handling of the SDK's `node:` imports. |
+| bun | TypeScript (Bun) | Bun → typescript | ●● | core:bun | the same relative imports; `bun main.ts` | yes | S / — / — | Template variant. |
+| purescript | PureScript | JS → typescript (FFI) | ● | github:purescript/purescript | spago + FFI bindings to the TS SDK | yes | L / L / L | Typed FFI for every kit function. spago needs network on the first build. |
+| coffeescript | CoffeeScript | JS → typescript | ● | none (npm) | `coffee` from a local npm install; imports the compiled JS | yes | M / — / — | Needs an npm package, so network once. Low value. |
+| elm | Elm | browser only | ● | github:elm/compiler | — | — | XL | No stdin/stdout on Node without ports. Probably not viable. |
+
+### BEAM
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| erlang | Erlang | OTP; **host** | ●● | core:erlang | `escript` with `-pa .adv/beam` (SDK compiled with `erlc` by a build step) | yes (OTP 27 `json`) | M / M / M | Build the SDK `.beam` files once into a shared cache. |
+| elixir | Elixir | OTP → erlang | ●●● | core:elixir | `elixir -pa <beam cache> main.exs` | yes (1.18 `JSON`) | S / S / S | Same terms as Erlang, so the Erlang kit works directly; add a pipe-friendly `Adv.Kit` wrapper. |
+| gleam | Gleam | OTP → erlang | ●● | aqua:gleam-lang/gleam | `gleam.toml` path dependency; `@external` declarations to the Erlang SDK | — | M / M / L | `gleam_stdlib` comes from hex (network once). Typed externals for every kit function. |
+
+### C family and systems
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| cpp | C++ | native | ●●● | none (system g++ 13 / MSVC) | header-only `adv.hpp`; `[build]` `g++ -std=c++20 -O2 -I<sdk>` into `.adv/bin/`; run that path | enc / no | M / M / L | Check that the runner finds the extensionless path + `.exe` on Windows. |
+| c | C | native | ●● | none (system gcc) | `-I` + compiling the SDK's `.c` files in `[build]` | no | M / L / XL | No generics: the kit is limited to int/char grids, intrusive hash maps, and callbacks with `void*`. |
+| zig | Zig | native | ●● | core:zig | `zig run main.zig --dep adv -Madv=<sdk>/adv.zig` | yes (std.json) | M / L / XL | The language changes every release, so pin the version. Allocators make the kit verbose. |
+| nim | Nim | native (via C) | ●● | http:nim | `nim r --path:<sdk> --hints:off main.nim` | yes (std/json) | S / M / M | Needs a C compiler (mingw is present). |
+| d | D | native | ● | github:ldc-developers/ldc | `rdmd -I<sdk>` / `ldc2 -i -I<sdk>` | yes (std.json) | S / M / M | |
+| odin | Odin | native | ● | github:odin-lang/Odin | `odin run . -collection:adv=<sdk>` | yes (core:encoding/json) | M / M / L | Odin on Windows needs MSVC link tools. |
+| v | V | native | ● | vfox:v | `v run` with a relative module path | yes | M / M / M | The language is still unstable. |
+| swift | Swift | native | ●● | core:swift | `swiftc` with the SDK as one file (no glob in TOML), or a SwiftPM path package | yes (Foundation) | M / M / L | The Windows toolchain is heavy (needs VS build tools). |
+| crystal | Crystal | native | ● | github:crystal-lang/crystal | relative `require "<sdk_rel>/sdk/crystal/adv"` | yes | S / M / M | Windows support is still marked preview. |
+| fortran | Fortran | native | ● | none (gfortran via winlibs?) | `gfortran -I` + SDK modules in `[build]` | no | M / L / XL | String handling is painful. T3 scoped down. |
+| ada | Ada | native | ● | none (alire) | an `alr` project with a path dependency | no | L / L / XL | |
+| pascal | Free Pascal | native | ● | none | `fpc -Fu<sdk>` | partial (fpjson) | M / M / L | |
+| cobol | COBOL | native | ● | none (GnuCOBOL) | `cobc -x -I` | no | L / XL / XL | Novelty. T1 only is reasonable. |
+
+### ML and typed functional
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| haskell | Haskell | GHC | ●●● | conda:ghc / aqua:ghcup | `[build]` `ghc -O2 -i<sdk> -i<lib> -outputdir .adv/ghc/<name>`; only boot packages (containers, bytestring, text) | no | M / L / L | No aeson in the boot packages, so JSON is hand-rolled. The view API takes careful typing. |
+| ocaml | OCaml | native | ●● | github:ocaml/opam (no core:ocaml) | `ocamlfind ocamlopt -I <sdk>` in `[build]`, or toplevel `#directory`/`#use` | no | L / L / L | Windows opam 2.2+ works but is slow to set up. |
+| lean | Lean 4 | native | ● | none (github:leanprover/elan) | `lake` path dependency | yes (Lean.Json) | M / M / L | Growing in AoC. lake builds are slow the first time. |
+| koka | Koka | native | ● | github:koka-lang/koka | `koka -i<sdk>` | no | M / L / L | |
+| roc | Roc | native | ● | none | platform-based I/O; the SDK would be a platform | — | XL | Pre-1.0 and breaking often. Not yet. |
+| unison | Unison | UCM | ● | github:unisonweb/unison | codebase manager, not files | — | XL | Doesn't fit the files-on-disk model. |
+| idris | Idris 2 | native | ● | none | `idris2 -p`, `--source-dir` | no | L / L / XL | |
+
+### Lisps
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| racket | Racket | Racket VM | ●● | aqua:racket/racket/minimal | relative `(require "<sdk_rel>/sdk/racket/adv.rkt")` | yes (json lib) | S / M / M | |
+| common-lisp | Common Lisp (SBCL) | native | ●● | none | `sbcl --script main.lisp` with `(load (merge-pathnames …))` | no | M / M / M | |
+| scheme | Scheme (Chez / CHICKEN) | native | ● | vfox:chezscheme, vfox:chicken | `(load "<sdk_rel>/…")` | no | M / M / L | Pick one implementation. Chez is the fastest. |
+| janet | Janet | native VM | ● | github:janet-lang/janet | `(import "<sdk_rel>/sdk/janet/adv")` | no (spork/json is a package) | M / M / M | |
+| fennel | Fennel | Lua → lua | ● | none (single-file fennel.lua) | `fennel --add-package-path` | — | S / — / S | Facade over the Lua SDK. |
+| hy | Hy | Python → python | ● | none (pip) | `import adv` like Python | — | S / — / — | Template only. Needs `pip install hy` (network once). |
+| clojure | (see JVM) | | | | | | | |
+
+### Scripting
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| ruby | Ruby | CRuby | ●●● | core:ruby | `ruby -I<sdk> main.rb`; the SDK adds `lib/ruby` to `$LOAD_PATH` | yes | S / M / M | |
+| perl | Perl 5 | perl | ●● | aqua:skaji/relocatable-perl | `perl -I<sdk> main.pl` | yes (JSON::PP core) | S / M / M | Git's perl is on PATH but is minimal; pin a real one. |
+| raku | Raku | Rakudo | ● | none | `raku -I<sdk> main.raku` | no (JSON::Fast is a module) | M / M / M | Slow startup. |
+| php | PHP | php-cli | ●● | vfox:php | `require __DIR__ . '/<sdk_rel>/sdk/php/adv.php'` | yes | S / M / M | |
+| lua | Lua 5.4 | lua | ●● | vfox:lua | `LUA_PATH="${ADV_ROOT}/sdk/lua/?.lua;${ADV_ROOT}/lib/lua/?.lua;;"` (`;` on every OS) | no | M / M / M | Integer vs float subtype. Recursion is fine. |
+| julia | Julia | JIT | ●● | http:julia | `include("<sdk_rel>/sdk/julia/Adv.jl")` | no (JSON3 is a package) | M / M / M | 1–3 s JIT latency per run. Avoid Pkg entirely. |
+| r | R | Rscript | ● | none | `source()` relative to the script | no (jsonlite is a package) | M / M / L | |
+| tcl | Tcl | tclsh | ● | none | `source [file join [file dirname [info script]] …]` | no | M / M / L | |
+| powershell | PowerShell 7 | pwsh | ● | aqua:PowerShell/PowerShell | `. "$PSScriptRoot/<sdk_rel>/sdk/powershell/Adv.ps1"` | yes | S / M / L | Slow loops. T3 is doable but slow. |
+| bash | Bash | Git Bash / bash | ● | none | `source "$(dirname "$0")/<sdk_rel>/sdk/bash/adv.sh"` | no | M / L / XL | Novelty. T1 only is reasonable. |
+| awk | AWK (gawk) | gawk | ● | none | `gawk -i <sdk>/adv.awk -f main.awk` | no | M / XL / XL | Novelty. T1 only. |
+
+### Array languages
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| uiua | Uiua | native | ●● | none (github:uiua-lang/uiua) | `~ "<sdk_rel>/sdk/uiua/adv.ua"` | yes (`json`) | M / L / XL | Popular in AoC. The kit should be scoped to idiomatic array helpers. |
+| bqn | BQN (CBQN) | native | ● | none | `•Import "<sdk_rel>/sdk/bqn/adv.bqn"` | no | M / L / XL | CBQN has no official Windows build (MSYS2/WSL). |
+| j | J | jconsole | ● | none | `load '<sdk_rel>/sdk/j/adv.ijs'` | addon | M / L / XL | |
+| apl | APL (Dyalog) | Dyalog | ● | none | `⎕FIX` / `]link` | yes (`⎕JSON`) | M / L / XL | Free for non-commercial use only; check the license. |
+| k | K (ngn/k) | native | ● | none | `\l <sdk>/adv.k` | no | M / XL / XL | No Windows build. |
+
+### Logic, stack and other
+| id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
+|---|---|---|---|---|---|---|---|---|
+| prolog | Prolog (SWI) | swipl | ●● | none (Windows installer) | `:- use_module('<sdk_rel>/sdk/prolog/adv')` | yes (library(http/json)) | M / M / L | |
+| forth | Forth (gforth) | gforth | ● | none | `include <sdk>/adv.fs` | no | L / XL / XL | Novelty. |
+| factor | Factor | VM | ● | none | vocab roots | yes | L / L / L | |
+| smalltalk | Smalltalk (Pharo) | image | ● | none | an image, not files | — | XL | Doesn't fit the files-on-disk model well. |
+| haxe | Haxe | → many targets | ● | github:HaxeFoundation/haxe | `haxe -cp <sdk> --run Main` (interp target) | yes (haxe.Json) | M / M / M | |
+| sql | SQL (SQLite) | sqlite3 | ● | conda:sqlite | `.read` the SDK views | yes (json1) | L / XL / XL | A novelty for some days. T1 only. |
+| mojo | Mojo | native | ● | none | — | — | XL | No Windows support. |
+| moonbit | MoonBit | native/wasm | ● | none | `moon` path deps | — | L | Pre-1.0. |
+| pony | Pony | native | ● | none | `ponyc` path | no | L / L / XL | |
+| inko | Inko | native | ● | none | — | — | L | No Windows support. |
+| hare | Hare | native | ● | none | — | — | — | No Windows support. Not viable here. |
+| carbon | Carbon | — | ● | none | — | — | — | No usable compiler yet. |
+| nix | Nix | nix | ● | none | — | — | — | No Windows support (WSL only). |
+
+## Corrections log
+Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
+`- <id> (<phase>, <date>): <finding>`.

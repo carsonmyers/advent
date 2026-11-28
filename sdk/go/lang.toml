@@ -1,0 +1,14 @@
+# Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
+name = "go"
+display = "Go"
+tier = 3
+language_version = "1.22"
+min_version = "1.22"
+requires = ["go"]
+dependencies = []
+t2 = "full"
+main = "main.go"
+
+[conformance]
+cwd = "sdk/go"
+cmd = ["go", "test", "./..."]
