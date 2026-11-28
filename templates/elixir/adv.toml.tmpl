@@ -3,7 +3,7 @@ name = "{{name}}"
 language = "elixir"
 
 # An Elixir script on top of the Erlang SDK. [build] runs sdk/elixir/build.exs, which compiles
-# the Erlang SDK (sdk/erlang, module :adv), the Elixir SDK (sdk/elixir: Adv, Adv.Input) and your
+# the Erlang SDK (sdk/erlang, module :adv), the Elixir SDK (sdk/elixir: Adv, Adv.Kit, views) and your
 # own library (lib/elixir) into the shared beam caches under {{sdk_rel}}/.adv/, incrementally.
 # The caches are shared by every BEAM solution (Erlang, Elixir, ...), so `lock = "erlang"` makes
 # adv run one such build at a time. main.exs itself is compiled in memory on every run, and the

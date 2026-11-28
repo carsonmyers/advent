@@ -49,7 +49,7 @@ extension recipes; links are at the end.
 | | `sdk/fsharp` | guest of csharp: `Adv.FSharp.fsproj` F# wrapper over `Adv.csproj`, per-solution `.fsproj`; curried kit facade + F# conformance runner (tier 3) |
 | | `sdk/dart` | Dart 3.14 library `adv.dart` imported by relative path (no pubspec); invocation, emitter (UTF-8 bytes), Ctx, Input, views (T2 lite), camelCase kit + `conformance.dart` (tier 3) |
 | | `sdk/erlang` | OTP 27+ modules `adv`, `adv_*` compiled by `build.escript` into the shared beam cache `.adv/erlang/lib`; escript solutions; views via `adv_view` + one `adv_<kind>` module per kind; immutable kit (`adv_kit`, `adv_grid2d`, `adv_search`, …) + `conformance.escript`; host for elixir, gleam (tier 3) |
-| | `sdk/elixir` | guest of erlang: `Adv` / `Adv.Input` over `:adv`, compiled by `build.exs` into `.adv/elixir/{sdk,user}/ebin`; views as `Adv.<Kind>` wrappers over the host; `.exs` solutions (tier 2 lite) |
+| | `sdk/elixir` | guest of erlang: `Adv` / `Adv.Input` over `:adv`, compiled by `build.exs` into `.adv/elixir/{sdk,user}/ebin`; views as `Adv.<Kind>` wrappers over the host; `Adv.Kit` facade over the host kit + `conformance.exs`; `.exs` solutions (tier 3) |
 | | `sdk/javascript` | guest of typescript: template + probe only, solutions import the TS SDK and kit; own plain-JS conformance runner (tier 3) |
 
 ## The run lifecycle
