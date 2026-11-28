@@ -117,7 +117,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 | id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
 |---|---|---|---|---|---|---|---|---|
 | csharp | C# | .NET; **host** | ●●● | core:dotnet ✓ | .NET 10 file-based app: `dotnet run main.cs --` with `#:project <sdk_rel>/sdk/csharp/Adv.csproj` | yes | S / M / M | System has .NET 8, so pin 10 in mise. The first run is a compile; later cached runs take ~1.5–2 s. Library build output goes to `.adv/csharp/artifacts` via `Directory.Build.props`. |
-| fsharp | F# | .NET → csharp | ●● | core:dotnet | `dotnet fsi main.fsx` + `#r` on the built SDK dll, or a script-local `.fsproj` ProjectReference | yes | S / — / S | The kit is an F# module facade over the C# kit (pipelines, options). fsi startup is about 1 s. |
+| fsharp | F# | .NET → csharp | ●● | core:dotnet ✓ | a per-solution `solution.fsproj` with ProjectReferences to `sdk/fsharp/Adv.FSharp.fsproj` (→ Adv.csproj) and `lib/fsharp`; `dotnet run --project solution.fsproj --` (fsi + `#r` doesn't rebuild when the SDK changes) | yes | S / — / S | The kit is an F# module facade over the C# kit (pipelines, options). Runs take ~2 s cached, ~4 s after an edit. |
 | vbnet | VB.NET | .NET → csharp | ● | core:dotnet | `.vbproj` with ProjectReference; `dotnet run` | yes | M / — / S | No script mode, so it needs a tiny project file per solution. |
 
 ### JVM
@@ -236,6 +236,10 @@ Agents report their real effort, gotchas and versions here, one line per finding
 - csharp (A, 2026-11-28): part methods must return `object` (a method group returning `int` doesn't convert to `Func<…, object?>`); lambdas are fine.
 - csharp (A, 2026-11-28): the Windows console defaults to the OEM code page, so the SDK installs its own UTF-8 stdout/stderr writers.
 - csharp (A, 2026-11-28): a real StackOverflow kills the process without an `error` message (uncatchable in .NET); parts run on a 1 GiB-stack thread.
+- fsharp (A, 2026-11-28): effort S as estimated; same dotnet 10.0.403 as csharp; FSharp.Core comes from the SDK's offline library-packs (no network).
+- fsharp (A, 2026-11-28): use a project file, not `dotnet fsi` + `#r`: fsi can't reference a project, so the DLL wouldn't rebuild on SDK edits.
+- fsharp (A, 2026-11-28): to put a solution project's own bin/obj under `.adv/`, set `ArtifactsPath` before explicit `Sdk.props`/`Sdk.targets` imports (not `<Project Sdk=…>`).
+- fsharp (A, 2026-11-28): build guest wrapper libraries with `DebugType=none` so the host's "(at file:line)" names the user's line, not the wrapper (applies to vbnet too). `Printf.ikprintf` doesn't exist in FSharp.Core 10; use `kprintf`.
 - javascript (A, 2026-11-28): effort S as estimated; Node 25.9.0 via core:node installs cleanly on Windows.
 - javascript (A, 2026-11-28): a plain `.js` main can import the host's `.ts` SDK directly (Node ≥ 23.6 strips types); the solution dir needs `"type": "module"` (package.json) or a `.mjs` main.
 - javascript (A, 2026-11-28): the TS host has no way to override the `hello` SDK name, so guests report `typescript/0.1`. Harmless (nothing checks it); an optional `sdk` field in `RunOptions` would fix it.
