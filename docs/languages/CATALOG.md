@@ -194,7 +194,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 | raku | Raku | Rakudo | ● | none | `raku -I<sdk> main.raku` | no (JSON::Fast is a module) | M / M / M | Slow startup. |
 | php | PHP | php-cli | ●● | vfox:php | `require __DIR__ . '/<sdk_rel>/sdk/php/adv.php'` | yes | S / M / M | |
 | lua | Lua 5.4 | lua | ●● | vfox:lua | `LUA_PATH="${ADV_ROOT}/sdk/lua/?.lua;${ADV_ROOT}/lib/lua/?.lua;;"` (`;` on every OS) | no | M / M / M | Integer vs float subtype. Recursion is fine. |
-| dart | Dart | Dart VM (JIT) | ●● | http:dart (macOS ✓; Windows unverified) | relative `import '<sdk_rel>/sdk/dart/adv.dart';`; `dart main.dart` (no pubspec needed for path imports). Optional `[build]` `dart compile exe main.dart -o main.exe` in the solution dir (`-o` won't create `.adv/...`) | yes (dart:convert) | S / M / M | Typed, with generics, records and pattern matching, so the kit ports well. JIT startup ~0.2 s. No big-stack option: JIT overflows at ~13–15k frames, AOT ~50–100k. SDK writes UTF-8 bytes via `stdout.add`. |
+| dart | Dart | Dart VM (JIT) | ●● | http:dart (macOS ✓; Windows unverified) | relative `import '<sdk_rel>/sdk/dart/adv.dart';`; `dart main.dart` (no pubspec needed for path imports). Optional `[build]` `dart compile exe main.dart -o main.exe` in the solution dir (`-o` won't create `.adv/...`) | yes (dart:convert) | S / S / S | Tier 3 (T2 lite). Typed, with generics, records and pattern matching, so the kit ports well. JIT startup ~0.2 s. No big-stack option: JIT overflows at ~13–15k frames, AOT ~50–100k. SDK writes UTF-8 bytes via `stdout.add`. |
 | julia | Julia | JIT | ●● | http:julia | `include("<sdk_rel>/sdk/julia/Adv.jl")` | no (JSON3 is a package) | M / M / M | 1–3 s JIT latency per run. Avoid Pkg entirely. |
 | r | R | Rscript | ● | none | `source()` relative to the script | no (jsonlite is a package) | M / M / L | |
 | tcl | Tcl | tclsh | ● | none | `source [file join [file dirname [info script]] …]` | no | M / M / L | |
@@ -232,6 +232,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- dart (C, 2026-11-28): effort S vs. M; conformance 92/92 on the first run, runner via dart:convert (records converted). Kit `Point` clashes with `dart:math`'s and the non-`dart:` import wins silently (`import 'dart:math' hide Point;`). No overloading: `Grid` has `(x, y)` methods plus `...At(Point)` twins. Memoized recursion overflows past ~5k levels on the JIT.
 - erlang (B, 2026-11-28): effort M as estimated (full shadows would be L); output matches Python message-for-message at v3; 1M grid sets at v3 take 0.6 s. View state lives in the part process's dictionary, so view calls from other processes are ignored.
 - erlang (B, 2026-11-28): handle-first functions and builders returning the handle make the raw `:adv_*` API pipe-friendly in Elixir. Gotchas: `fun name/1` on an `-import`ed function doesn't compile (use `fun mod:name/1`); a local `node/1` clashes with the auto-imported BIF.
 - elixir (A, 2026-11-28): effort S as estimated; core:elixir 1.20.5-otp-29 installs in ~1 s (macOS arm64; Windows not yet verified). Pin the `-otp-NN` build matching the host's OTP.
