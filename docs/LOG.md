@@ -1163,3 +1163,4 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 
 ## 2026-11-28 · main (language run: csharp, javascript, fsharp → T3)
 - Merged lang/javascript-A: template + lib + probe over the TS host SDK, Node 25.9.0; lang-check 13/13 (tier 1). Log: docs/log/lang-javascript-A.md.
+- Merged lang/javascript-B: probe grid step, tier 2 (full, via the host), GUIDE views section, one template hint line (outside B's paths; invited). lang-check 16/16.

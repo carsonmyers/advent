@@ -233,4 +233,5 @@ Agents report their real effort, gotchas and versions here, one line per finding
 - javascript (A, 2026-11-28): effort S as estimated; Node 25.9.0 via core:node installs cleanly on Windows.
 - javascript (A, 2026-11-28): a plain `.js` main can import the host's `.ts` SDK directly (Node ≥ 23.6 strips types); the solution dir needs `"type": "module"` (package.json) or a `.mjs` main.
 - javascript (A, 2026-11-28): the TS host has no way to override the `hello` SDK name, so guests report `typescript/0.1`. Harmless (nothing checks it); an optional `sdk` field in `RunOptions` would fix it.
+- javascript (B, 2026-11-28): effort S (catalog "—"): the host's view API works unchanged from JS; T2 is just the probe step + lang.toml. Same for any TS-hosted guest.
 - javascript (A, 2026-11-28): a `jsconfig.json` with `allowImportingTsExtensions` gives editor completions from the `.ts` SDK.
