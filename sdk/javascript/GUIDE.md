@@ -27,10 +27,12 @@ everything there applies here, minus the type annotations.
 ## Module map
 | file | contents |
 |---|---|
-| [`lang.toml`](lang.toml) | harness metadata (`host = "typescript"`, `tier = 2`, `t2 = "full"`, `main = "main.js"`) |
+| [`lang.toml`](lang.toml) | harness metadata (`host = "typescript"`, `tier = 3`, `t2 = "full"`, `main = "main.js"`, `[conformance]`) |
 | [`probe/main.js.tmpl`](probe/main.js.tmpl) | the protocol probe ([`sdk/spec/PROBE.md`](../spec/PROBE.md)), tier 1 and 2 steps |
-| `../typescript/adv.ts` | `run`, `todo`, `Ctx` (with the view constructors), `Input`, `layout`, view handles (host) |
-| `../typescript/kit.ts` | the kit (host) |
+| [`conformance.js`](conformance.js) | the kit conformance runner in plain JS, importing `../typescript/kit.ts` the way solutions do; every adapter of [`sdk/spec/GUIDE.md`](../spec/GUIDE.md) |
+| [`package.json`](package.json) | `"type": "module"` so `conformance.js` loads as ESM |
+| `../typescript/adv.ts` | `run`, `todo`, `Ctx` (with the view constructors), `Input` (kit shaping as methods: `lines`, `blocks`, `ints`, `intRows`, `grid`, `digitGrid`, `parseLines`, ...), `layout`, view handles (host) |
+| [`../typescript/kit.ts`](../typescript/kit.ts) | the kit (host), [`sdk/spec/KIT.md`](../spec/KIT.md) in camelCase. Input: `lines`, `blocks`/`sections`, `words`, `chars`, `ints`, `bigInts`, `uints`, `floats`, `intRows`, `grid`, `digitGrid`, `parse`, `parseLines`. Hashing: `keyOf`, `HashMap`, `HashSet`. Geometry: `Point` (`pt`), `Dir`, `manhattan`. `Grid` (with `show`). Collections: `Counter`, `DefaultMap`, `Interval`, `IntervalSet`, `UnionFind`, `Heap`. Algorithms: `bfs`, `dfs`, `dijkstra`, `astar`, `floodFill`, `regions`, `topoSort`, `findCycle`, `nthState`, `memoize`, `gcd`, `lcm`, `egcd`, `modInv`, `modPow`, `crt`, `toSafe`, `shoelace`, `latticePoints`, `combinations`, `permutations`, `binarySearch` |
 | [`../../templates/javascript/`](../../templates/javascript) | `adv.toml`, `main.js`, `package.json`, `jsconfig.json` |
 | [`../../lib/javascript/`](../../lib/javascript) | the user's own helpers (`sum`) |
 
@@ -81,6 +83,26 @@ function part1(input, ctx) {
   `solutions/lang-dev/javascript/a/b/probe`, runs the probe through adv's runner, and checks the
   template stub. The host's own tests (`node --test "sdk/typescript/tests/*.test.ts"`,
   `cargo xtask sdk-test typescript`) cover the protocol and kit.
+- `MISE_ENV=javascript mise exec -- cargo xtask sdk-test javascript` (or
+  `node sdk/javascript/conformance.js [-v]`) runs all 92 kit cases from plain JavaScript. The
+  adapters mirror [`sdk/typescript/conformance.ts`](../typescript/conformance.ts) with the type
+  annotations and non-null assertions dropped; there is no JS facade, so there are no deviations
+  from KIT.md beyond the host's.
+
+## Kit (tier 3)
+There is no facade: the host kit is already idiomatic JavaScript (camelCase functions, classes,
+options objects, generators), so solutions import it directly:
+```js
+import { bfs } from "../../../../sdk/typescript/kit.ts";
+
+function part1(input, ctx) {
+  const g = input.grid();
+  const start = g.find("S"), goal = g.find("E");
+  const r = bfs(start, (p) => g.neighbors4(p).filter((q) => g.get(q) !== "#"), (p) => p.equals(goal));
+  return r.goalDist;
+}
+```
+Generic parameters (`parseLines<T>`, `Grid<T>`) simply disappear in JS; results are the same objects.
 
 ## Known limitations
 - `hello` reports `"sdk": "typescript/0.1"`, because the host's `run` has no option to set the SDK

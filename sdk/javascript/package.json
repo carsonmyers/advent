@@ -1,0 +1,9 @@
+{
+  "name": "adv-sdk-javascript",
+  "private": true,
+  "description": "adv JavaScript guest: plain ES modules over sdk/typescript (no dependencies)",
+  "type": "module",
+  "scripts": {
+    "conformance": "node conformance.js"
+  }
+}
