@@ -206,8 +206,9 @@ impl SampleSet {
 
     /// Fetched samples (combined by input) minus hidden parts, each followed by the user samples
     /// replacing it, then the other user samples. User-file entries marked `extracted` that
-    /// duplicate a fetched input (copies an old version seeded the file with) are skipped;
-    /// entries that apply to no part are skipped.
+    /// duplicate a fetched input (copies an old version seeded the file with) are skipped, and so
+    /// are user samples that only repeat a fetched one (same input; each of their parts fetched
+    /// with the same answer, or no answer given); entries that apply to no part are skipped.
     pub fn merge(extracted: &SampleSet, user: &SampleSet) -> Merged {
         let mut fetched: Vec<(String, Sample)> = Vec::new();
         for s in &extracted.samples {
@@ -244,9 +245,22 @@ impl SampleSet {
                 push(user_copy(u), EntryId::User(j));
             }
         }
+        // A user sample that says nothing the fetched sample with the same input doesn't already
+        // say (same parts, same answers or none) is a duplicate: typed in by hand before
+        // extraction found it, or suggested again. Compared with the fetched sample as fetched,
+        // so removing that one from a part doesn't bring the duplicate back.
+        let duplicate = |u: &Sample| {
+            let h = u.hash();
+            fetched.iter().find(|(fh, _)| *fh == h).is_some_and(|(_, f)| {
+                u.expected
+                    .iter()
+                    .all(|(p, a)| f.expected.get(p).is_some_and(|fa| a.trim().is_empty() || a.trim() == fa.trim()))
+            })
+        };
         for (j, u) in user.samples.iter().enumerate() {
             if u.replaces.as_deref().is_some_and(|r| hashes.contains(r))
                 || (u.source == SampleSource::Extracted && hashes.contains(u.hash().as_str()))
+                || (u.replaces.is_none() && duplicate(u))
             {
                 continue;
             }
@@ -473,6 +487,25 @@ mod tests {
         assert_eq!(s.position_in_part(2, 2), Some(1));
         assert_eq!(s.position_in_part(1, 1), None);
         assert!(s.part_is_empty(3));
+    }
+
+    #[test]
+    fn user_duplicates_of_fetched_samples_are_not_shown_twice() {
+        let fetched = set(vec![ex("(())", &[(1, "0")]), ex(")", &[(2, "1")]), ex("((", &[(1, "2")])]);
+        let mut user = set(vec![
+            us("(())\n", &[(1, "0")]), // typed in before extraction found it
+            us(")", &[(2, "")]),       // no answer: nothing new
+            us("((", &[(1, "9")]),     // different answer: kept
+            us("()", &[(1, "0")]),     // not fetched: kept
+            Sample { source: SampleSource::Ai, ..us(")", &[(1, "1"), (2, "1")]) }, // adds part 1: kept
+        ]);
+        let m = SampleSet::merged(&fetched, &user);
+        assert_eq!(inputs(&m, 1), vec!["(())", "((", "((", "()", ")"]);
+        assert_eq!(inputs(&m, 2), vec![")", ")"]);
+        // Removing the fetched sample does not bring the duplicate back.
+        let i = m.samples.iter().position(|s| s.input == "(())").unwrap();
+        user.remove_sample(&fetched, i, 1).unwrap();
+        assert!(!inputs(&SampleSet::merged(&fetched, &user), 1).contains(&"(())".to_string()));
     }
 
     #[test]
