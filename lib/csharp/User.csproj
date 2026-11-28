@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Your own helper library for C# solutions (assembly and namespace `User`). Every solution made
+    from templates/csharp references it with `#:project <repo>/lib/csharp/User.csproj`, so any
+    public helper you add to a .cs file in this directory is usable from every solution.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>User</AssemblyName>
+    <RootNamespace>User</RootNamespace>
+  </PropertyGroup>
+</Project>

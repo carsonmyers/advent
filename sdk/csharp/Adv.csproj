@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The adv SDK for .NET: a plain class library (assembly and namespace `Adv`), so C# file-based
+    apps (`#:project .../sdk/csharp/Adv.csproj`) and other .NET languages (F#, VB.NET) can all
+    reference it. Standard library only: no PackageReference.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>Adv</AssemblyName>
+    <RootNamespace>Adv</RootNamespace>
+    <Version>0.1.0</Version>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <IsAotCompatible>true</IsAotCompatible>
+    <!-- Line numbers in "part 1 threw ... (at main.cs:12)" need portable PDBs. -->
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- tests/ and probe/ hold file-based apps and templates, not library sources. -->
+    <Compile Remove="tests/**;probe/**" />
+    <None Remove="tests/**;probe/**" />
+  </ItemGroup>
+</Project>

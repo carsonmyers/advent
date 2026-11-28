@@ -1,0 +1,13 @@
+# Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
+name = "csharp"
+display = "C#"
+tier = 1
+language_version = "10.0"   # .NET 10 / C# 14 (SDK 10.0.403, runtime 10.0.14)
+min_version = "10.0"        # file-based apps with #:project need the .NET 10 SDK
+toolchain = "mise.csharp.toml"
+requires = ["dotnet"]
+dependencies = []
+host = ""
+host_version = ""
+t2 = "full"
+main = "main.cs"

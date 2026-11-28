@@ -1,0 +1,6 @@
+<Project>
+  <!-- Build output goes to the repo's gitignored .adv/csharp/artifacts, not lib/csharp/bin and obj. -->
+  <PropertyGroup>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/csharp/artifacts</ArtifactsPath>
+  </PropertyGroup>
+</Project>

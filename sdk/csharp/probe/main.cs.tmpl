@@ -1,0 +1,26 @@
+#:project {{sdk_rel}}/sdk/csharp/Adv.csproj
+#:project {{sdk_rel}}/lib/csharp/User.csproj
+// Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check csharp`.
+
+using Adv;
+using static User.Helpers;
+
+const string Escapes = "tab\there \"quoted\" back\\slash ✓ é";
+
+Solution.Run(Part1, Part2);
+
+static object Part1(Input input, Ctx ctx)
+{
+    var lines = input.Lines();
+    if (lines.Length > 0 && lines[0] == "FAIL") throw new InvalidOperationException("probe failure");
+    ctx.Log($"lines={lines.Length}");
+    ctx.Value("lines", lines.Length);
+    ctx.Log($"lib={Sum(new[] { 1, 2, 3 })}");
+    return lines.Length;
+}
+
+static object Part2(Input input, Ctx ctx)
+{
+    ctx.Log(Escapes);
+    return Escapes;
+}
