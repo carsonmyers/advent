@@ -1,0 +1,22 @@
+// Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check dart`.
+
+import '{{sdk_rel}}/sdk/dart/adv.dart';
+import '{{sdk_rel}}/lib/dart/user.dart';
+
+const escapes = 'tab\there "quoted" back\\slash ✓ é';
+
+Object? part1(Input inp, Ctx ctx) {
+  final lines = inp.lines();
+  if (lines.isNotEmpty && lines.first == 'FAIL') throw Exception('probe failure');
+  ctx.log('lines=${lines.length}');
+  ctx.value('lines', lines.length);
+  ctx.log('lib=${sum([1, 2, 3])}');
+  return lines.length;
+}
+
+Object? part2(Input inp, Ctx ctx) {
+  ctx.log(escapes);
+  return escapes;
+}
+
+void main(List<String> args) => run(args, part1, part2);
