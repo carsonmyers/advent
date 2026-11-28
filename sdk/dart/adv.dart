@@ -18,6 +18,8 @@
 ///
 /// The SDK speaks the protocol of crates/adv-protocol/GUIDE.md: it parses the flags/`ADV_*`
 /// env, reads stdin as UTF-8, calls the requested part and emits `result.toString()`.
+/// The same import brings in the kit (sdk/spec/KIT.md): `Grid`, `Point`, `Dir`, `parse`,
+/// `bfs`/`dijkstra`/`astar`, `Counter`, `Interval`, `UnionFind`, `crt`, `memoize`, ...
 /// See sdk/dart/GUIDE.md.
 library;
 
@@ -27,3 +29,12 @@ export 'src/input.dart';
 export 'src/invocation.dart';
 export 'src/run.dart';
 export 'src/views.dart';
+
+// The kit (sdk/spec/KIT.md).
+export 'src/kit/colls.dart';
+export 'src/kit/geom.dart';
+export 'src/kit/grid.dart';
+export 'src/kit/mathx.dart';
+export 'src/kit/parse.dart';
+export 'src/kit/search.dart';
+export 'src/kit/viz.dart';
