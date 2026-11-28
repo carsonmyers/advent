@@ -20,6 +20,7 @@
   <ItemGroup>
     <Compile Include="src/Adv.fs" />
     <Compile Include="src/Views.fs" />
+    <Compile Include="src/Kit.fs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../csharp/Adv.csproj" />

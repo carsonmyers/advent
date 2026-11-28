@@ -1,11 +1,13 @@
 <Project>
   <!--
-    Build output of the F# SDK goes to the repo's gitignored .adv/fsharp/artifacts instead of
-    sdk/fsharp/bin and obj. ArtifactsPath must be set here, before Microsoft.NET.Sdk is imported,
-    which is why it is not in Adv.FSharp.fsproj itself. (The referenced C# SDK builds into
-    .adv/csharp/artifacts through its own Directory.Build.props.)
+    Build output of the F# SDK (and anything else under sdk/fsharp, such as the conformance runner)
+    goes to the repo's gitignored .adv/fsharp/artifacts/<project> instead of bin and obj next to the
+    sources. ArtifactsPath must be set here, before Microsoft.NET.Sdk is imported, which is why it is
+    not in Adv.FSharp.fsproj itself. It is keyed by project name so Adv.FSharp and
+    conformance/Conformance.fsproj never share bin/obj directories. (The referenced C# SDK builds
+    into .adv/csharp/artifacts through its own Directory.Build.props.)
   -->
   <PropertyGroup>
-    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/fsharp/artifacts</ArtifactsPath>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/fsharp/artifacts/$(MSBuildProjectName)</ArtifactsPath>
   </PropertyGroup>
 </Project>
