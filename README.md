@@ -199,6 +199,13 @@ self-modifying VM shown with the custom `asm` view.
   a part is hidden there, and an edited fetched sample is replaced by your copy in place. A
   re-fetch updates the fetched samples and keeps your changes.
 - **Part 2:** a sample applies to part 2 only when the description says so (or you add it).
+- **Find samples (LLM):** "✨ Find samples" in the GUI (`A` in the TUI Runs view) has an LLM read
+  the description and add the examples it finds. By default it runs the Claude Code CLI
+  (`claude -p` with a small model and no tools), so it uses whatever Claude account `claude` is
+  signed in to. adv stores no keys. Only the description is sent, never your input. Suggestions
+  whose input or answer does not appear in the text are dropped. Use another tool by setting
+  `ai.command`: it reads the prompt on stdin and prints JSON, and `{schema}` is replaced by the
+  answer's JSON schema.
 
 ## CLI
 

@@ -147,6 +147,8 @@ pub enum Action {
     RemoveSample,
     /// Back to the fetched samples (confirm first: it drops your edits of them).
     ResetSamples,
+    /// Ask the LLM (`ai.command`) for the samples in the description.
+    FindSamples,
 }
 
 /// The bottom-line message.
@@ -893,6 +895,7 @@ pub fn action_for_key(app: &App, k: KeyEvent) -> Option<Action> {
             KeyCode::Char('a') => Some(Action::AddSample),
             KeyCode::Char('x') | KeyCode::Delete => Some(Action::RemoveSample),
             KeyCode::Char('X') => Some(Action::ResetSamples),
+            KeyCode::Char('A') => Some(Action::FindSamples),
             _ => common,
         },
     }
@@ -1235,6 +1238,11 @@ fn update_inner(app: &mut App, action: Action) {
                 ],
                 on_yes: vec![Effect::Send(Command::ResetSamples(puzzle))],
             });
+        }
+        Action::FindSamples => {
+            let Some(t) = app.tab() else { return };
+            let puzzle = t.part_ref().puzzle;
+            app.send(Command::FindSamples(puzzle));
         }
     }
 }

@@ -71,6 +71,7 @@ pub const HELP: &[(&str, &str)] = &[
     ("e / a", "edit / add sample (parts: Space toggles, Tab next field)"),
     ("x / Delete", "remove the sample from this part (yours: confirm)"),
     ("X", "reset to the fetched samples (confirm; yours are kept)"),
+    ("A", "find samples with an LLM (default: the claude CLI, your login)"),
     ("~", "result from before the input was edited (not re-run)"),
     ("Enter", "run the selected sample (or real)"),
     ("", ""),
@@ -908,7 +909,9 @@ fn draw_status(frame: &mut Frame, area: Rect, app: &App) {
         (None, Focus::Pane, Some(View::Output)) => {
             "←→ scrub · space play · End live · r run · R real · S submit · c compact · ? help"
         }
-        (None, Focus::Pane, Some(View::Runs)) => "↑↓ select · Enter run · e edit · a add · x remove · X reset · ? help",
+        (None, Focus::Pane, Some(View::Runs)) => {
+            "↑↓ select · Enter run · e edit · a add · A find · x remove · X reset · ? help"
+        }
         (None, Focus::Pane, _) => "↑↓ PgUp/PgDn scroll · Tab view · Esc list · ? help",
     };
     let mut spans = Vec::new();

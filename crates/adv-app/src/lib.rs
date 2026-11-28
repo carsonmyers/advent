@@ -110,6 +110,10 @@ pub enum Command {
     /// "Reset to fetched samples": un-hide every fetched sample and drop your edited copies of
     /// them; samples you added are kept.
     ResetSamples(PuzzleId),
+    /// "Find samples": ask the `ai.command` LLM (default: the `claude` CLI) to read the
+    /// description and add the examples it finds as `ai` samples. Inputs already present only
+    /// gain the parts they lacked. Nothing is run. Reports with a `Notice` or an `Error`.
+    FindSamples(PuzzleId),
     /// Create a solution from a template. On success it is remembered, and its template and
     /// parent folder become the next [`AppCore::new_solution_defaults`].
     Scaffold(ScaffoldRequest),
@@ -290,6 +294,7 @@ pub struct AppOptions {
     pub offline: bool,
 }
 
+pub mod ai;
 pub mod days;
 mod engine;
 mod runs;

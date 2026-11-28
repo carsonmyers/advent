@@ -195,6 +195,7 @@ puzzle list" there), held in `App::list` ([`ListUi`](src/list.rs)):
 | `↑`/`↓` PgUp/PgDn Home/End, wheel | Description/Log | scroll (Log follows the tail until you scroll up; End resumes) |
 | `↑`/`↓`, Enter, `e`/`a`/`x` | Runs | select a row, run that sample (or real), edit/add/remove a sample |
 | `X` | Runs | reset to the fetched samples (confirm; samples you added are kept) |
+| `A` | Runs | find samples with an LLM (`ai.command`, default the `claude` CLI on your login); adds `ai` samples |
 | `?` | any | help overlay |
 | `q`, Ctrl-C | any | quit |
 

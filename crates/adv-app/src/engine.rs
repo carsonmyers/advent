@@ -128,6 +128,8 @@ struct EngineState {
     /// `AuthRequired` was emitted and nothing has fixed it since.
     auth_reported: bool,
     reported_manifest_errors: HashSet<String>,
+    /// Puzzles with a "Find samples" request in flight.
+    finding_samples: HashSet<PuzzleId>,
 }
 
 pub(crate) struct Inner {
@@ -209,6 +211,7 @@ impl Inner {
                 sample_verdicts: HashMap::new(),
                 auth_reported: false,
                 reported_manifest_errors: reported,
+                finding_samples: HashSet::new(),
             }),
             watcher: Mutex::new(None),
             watch_tx: Mutex::new(None),
@@ -432,6 +435,10 @@ impl Inner {
                 self.edit_samples(&part.puzzle, move |user, ex| user.remove_sample(ex, index, part.part))
             }
             Command::ResetSamples(puzzle) => self.edit_samples(&puzzle, |user, ex| Ok(user.reset(ex))),
+            Command::FindSamples(puzzle) => {
+                let me = self.clone();
+                tokio::spawn(async move { me.find_samples(puzzle).await });
+            }
             Command::Scaffold(req) => {
                 let me = self.clone();
                 tokio::spawn(async move { me.scaffold(req).await });
@@ -1119,6 +1126,71 @@ impl Inner {
         }
     }
 
+    /// "Find samples" ([`Command::FindSamples`]): ask the configured LLM command about the
+    /// description and add what it finds (see [`crate::ai`]). One request per puzzle at a time.
+    async fn find_samples(self: Arc<Self>, id: PuzzleId) {
+        let Some(desc) = self.shared.slot(&id).and_then(|slot| lock(&slot).session.description.clone()) else {
+            self.emit(Event::Error(format!("{id}: open the puzzle and fetch its description first")));
+            return;
+        };
+        if !lock(&self.st).finding_samples.insert(id.clone()) {
+            self.emit(Event::Notice(format!("{id}: already looking for samples")));
+            return;
+        }
+        let argv = self.project().config.ai.command.clone();
+        let program = argv.first().cloned().unwrap_or_default();
+        self.emit(Event::Notice(format!("{id}: asking `{program}` for samples…")));
+        let result = match crate::ai::ask(&argv, &crate::ai::prompt(&desc)).await {
+            Ok(stdout) => crate::ai::parse_reply(&stdout),
+            Err(e) => Err(e),
+        };
+        lock(&self.st).finding_samples.remove(&id);
+        let found = match result {
+            Ok(f) => f,
+            Err(e) => {
+                self.emit(Event::Error(format!("{id}: {e}")));
+                return;
+            }
+        };
+        let (samples, dropped) = crate::ai::validate(found, &desc);
+        let (mut added, mut extended) = (0, 0);
+        for s in samples {
+            // Decide against the current merged list; the edit looks the entry up again.
+            let current = self.shared.slot(&id).map(|slot| lock(&slot).session.samples.clone()).unwrap_or_default();
+            let hash = s.hash();
+            let update = match current.samples.iter().find(|m| m.hash() == hash) {
+                None => Some(s),
+                Some(existing) => {
+                    let mut merged = existing.clone();
+                    for (p, a) in s.expected {
+                        let e = merged.expected.entry(p).or_default();
+                        if e.trim().is_empty() {
+                            *e = a;
+                        }
+                    }
+                    (merged.expected != existing.expected).then_some(merged)
+                }
+            };
+            let Some(sample) = update else { continue };
+            let new = !current.samples.iter().any(|m| m.hash() == hash);
+            self.edit_samples(&id, move |user, ex| {
+                let index = SampleSet::merge(ex, user).set.samples.iter().position(|m| m.hash() == sample.hash());
+                user.set_sample(ex, index, sample)
+            });
+            if new { added += 1 } else { extended += 1 }
+        }
+        let mut msg = match (added, extended) {
+            (0, 0) => format!("{id}: no new samples found"),
+            (a, 0) => format!("{id}: added {a} sample{}", plural(a)),
+            (0, e) => format!("{id}: added answers to {e} existing sample{}", plural(e)),
+            (a, e) => format!("{id}: added {a} sample{}, answers to {e} more", plural(a)),
+        };
+        if dropped > 0 {
+            msg.push_str(&format!(" ({dropped} suggestion{} not found in the text, skipped)", plural(dropped)));
+        }
+        self.emit(Event::Notice(msg));
+    }
+
     async fn submit(self: Arc<Self>, part: PartRef, answer: String) {
         let answer = answer.trim().to_string();
         match judge(Some(&answer), &self.real_expected(&part)) {
@@ -1432,4 +1504,9 @@ pub(crate) async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Msg>)
     lock(&inner.watch_tx).take();
     drop(wtx);
     inner.save_now();
+}
+
+/// "s" unless `n == 1`.
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }

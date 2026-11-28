@@ -62,6 +62,7 @@ pub struct ProjectConfig {
     pub sample_verbosity: u8,
     pub real_verbosity: u8,
     pub aoc: AocConfig,
+    pub ai: AiConfig,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,6 +77,37 @@ pub struct AocConfig {
     pub base_url: String,
 }
 
+/// The "Find samples" button: an LLM reads the puzzle text and suggests samples.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiConfig {
+    /// argv of the command that answers. The prompt is written to its stdin; it prints the
+    /// samples as JSON (or Claude Code's `--output-format json` envelope around them).
+    /// `{schema}` in an argument is replaced by the JSON schema of the answer. Default: the
+    /// Claude Code CLI with a small model and no tools, using whatever account it is signed in to.
+    pub command: Vec<String>,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        let argv = [
+            "claude",
+            "-p",
+            "--output-format",
+            "json",
+            "--model",
+            "haiku",
+            "--tools",
+            "",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--json-schema",
+            "{schema}",
+        ];
+        Self { command: argv.iter().map(|s| s.to_string()).collect() }
+    }
+}
+
 impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
@@ -85,6 +117,7 @@ impl Default for ProjectConfig {
             sample_verbosity: 2,
             real_verbosity: 1,
             aoc: AocConfig::default(),
+            ai: AiConfig::default(),
         }
     }
 }
@@ -208,6 +241,12 @@ pub const CONFIG_KEYS: &[KeySpec] = &[
         example: None,
     },
     KeySpec { key: "aoc.base_url", kind: ValueKind::Str, doc: "Base URL of Advent of Code (tests).", example: None },
+    KeySpec {
+        key: "ai.command",
+        kind: ValueKind::StrList,
+        doc: "Command behind \"Find samples\": reads the prompt on stdin, prints JSON; `{schema}` becomes the answer's JSON schema. Default: the `claude` CLI (your Claude login).",
+        example: None,
+    },
 ];
 
 /// The spec of a configuration key.

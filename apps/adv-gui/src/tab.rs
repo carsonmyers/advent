@@ -312,6 +312,16 @@ fn samples_ui(ui: &mut Ui, tab: &mut TabState, snap: &Snap, sol: Option<&Solutio
                     tab.editor = Some(SampleEditor::new(tab.part, &editor_parts(None)));
                 }
                 if ui
+                    .button("✨ Find samples")
+                    .on_hover_text(
+                        "ask an LLM to read the puzzle text and add its examples (default: the `claude` CLI, \
+                         using your Claude login; setting `ai.command`)",
+                    )
+                    .clicked()
+                {
+                    cx.actions.push(Action::Send(Command::FindSamples(part.puzzle.clone())));
+                }
+                if ui
                     .button("Reset to fetched samples")
                     .on_hover_text(
                         "bring back fetched samples you removed and drop your edits of them; samples you added are kept",
