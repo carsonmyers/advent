@@ -334,8 +334,8 @@ export class Emitter {
 
   // ---- messages
 
-  hello(): void {
-    if (this.ndjson) this.line(`{"$adv":"hello","protocol":${PROTOCOL_VERSION},"sdk":"${SDK_NAME}"}`);
+  hello(sdk: string = SDK_NAME): void {
+    if (this.ndjson) this.line(`{"$adv":"hello","protocol":${PROTOCOL_VERSION},"sdk":${JSON.stringify(sdk)}}`);
   }
 
   /** Ungated log (used for console.* redirection). */
@@ -1746,6 +1746,20 @@ export interface RunOptions {
   err?: Writer;
   /** Redirect `console.*` while a part runs (default true; see GUIDE.md). */
   captureConsole?: boolean;
+  /**
+   * The SDK id sent in `hello` (default {@link SDK_NAME}; {@link run} picks `javascript/…` when the
+   * main script is a `.js`/`.mjs`/`.cjs` file). Guest languages built on this SDK set their own.
+   */
+  sdk?: string;
+}
+
+/** SDK id sent in `hello` by plain-JavaScript solutions (the javascript guest of this SDK). */
+export const JS_SDK_NAME = "javascript/0.1.0";
+
+/** The `hello` SDK id for the running main script: `javascript/…` for `.js` files, else ours. */
+function defaultSdkName(): string {
+  const main = process.argv[1] ?? "";
+  return /\.[cm]?js$/i.test(main) ? JS_SDK_NAME : SDK_NAME;
 }
 
 /** Stack frames inside this file are skipped when locating an error (e.g. `todo()` itself). */
@@ -1792,7 +1806,7 @@ export async function runWith(opts: RunOptions, part1: Part | null | undefined, 
     return EXIT.USAGE;
   }
   const em = new Emitter(inv.verbosity, inv.format, out, err);
-  em.hello();
+  em.hello(opts.sdk ?? SDK_NAME);
   let text = opts.stdin ?? readStdin();
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   const ctx = new Ctx(inv, em);
@@ -1857,9 +1871,10 @@ function readStdin(): string {
  * - `--format ndjson` (what the companion uses): `hello`, gated logs/views, then `answer`.
  * - `--format plain` (manual runs): only the answer on stdout; logs on stderr at verbosity >= 1.
  * - A part may be `null` while unsolved, and may be `async`.
+ * - `options` are passed to {@link runWith}; `sdk` defaults to `javascript/…` for a `.js` main.
  */
-export function run(part1: Part | null | undefined, part2?: Part | null): void {
-  runWith({}, part1, part2).then(
+export function run(part1: Part | null | undefined, part2?: Part | null, options: RunOptions = {}): void {
+  runWith({ ...options, sdk: options.sdk ?? defaultSdkName() }, part1, part2).then(
     (code) => process.exit(code),
     (e) => {
       try {

@@ -105,8 +105,8 @@ function part1(input, ctx) {
 Generic parameters (`parseLines<T>`, `Grid<T>`) simply disappear in JS; results are the same objects.
 
 ## Known limitations
-- `hello` reports `"sdk": "typescript/0.1"`, because the host's `run` has no option to set the SDK
-  name. Nothing checks it, but adv can't tell JS solutions apart from TS ones by it.
+- `hello` reports `"sdk": "javascript/0.1.0"`: the host's `run` picks that name when the main
+  script is a `.js`/`.mjs`/`.cjs` file (or pass `run(part1, part2, { sdk: "…" })`).
 - Everything in the host's limitations applies (Node's default stack depth, `number` precision,
   `keyOf` for plain objects).
 - Error locations point at `main.js` lines as usual; there's no source mapping to worry about

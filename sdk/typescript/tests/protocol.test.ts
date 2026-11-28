@@ -31,6 +31,17 @@ async function runCapture(args: string[], stdin: string, p1: any, p2: any = null
   return { code, out, err };
 }
 
+test("wire: the hello SDK id can be set by a guest", async () => {
+  let out = "";
+  const code = await runWith(
+    { args: ["--format", "ndjson"], env: noEnv, stdin: "", sdk: "javascript/0.1.0", out: (s) => (out += s), err: () => {} },
+    () => 1,
+    null,
+  );
+  assert.equal(code, 0);
+  assert.equal(out.split("\n")[0], `{"$adv":"hello","protocol":1,"sdk":"javascript/0.1.0"}`);
+});
+
 // ---------------------------------------------------------------- invocation
 
 test("invocation: roundtrip of the companion's flags", () => {

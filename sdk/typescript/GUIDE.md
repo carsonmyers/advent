@@ -73,7 +73,8 @@ numeric key function, for example `{ key: (s) => s.p.key() * 4 + s.d.index }`.
 | `package.json`, `tsconfig.json` | `"type": "module"`; editor-only TS settings (`erasableSyntaxOnly`, `allowImportingTsExtensions`, `noEmit`). tsc is never required. |
 
 ## Data flow & concurrency model
-1. **Start-up.** `run(part1, part2)` calls `runWith({}, …)` and then `process.exit(code)`.
+1. **Start-up.** `run(part1, part2, options?)` calls `runWith(options, …)` and then `process.exit(code)`.
+   - `hello` sends `typescript/0.1`, or `javascript/0.1.0` when the main script is `.js`/`.mjs`/`.cjs` (the javascript guest); `options.sdk` overrides both.
    - `parseInvocation` is an exact port of `invocation.rs`: `--f v` / `--f=v`, last one wins, a trailing `--f` counts as absent, unknown flags are ignored, `ADV_F` is the fallback, and `--year`/`--day` default to 0.
    - Bad flags print `adv-sdk: …` to stderr and exit 2.
    - Stdin is read with `fs.readFileSync(0)`, decoded as lossy UTF-8, and a leading BOM is dropped. This helps with PowerShell pipes.
@@ -136,6 +137,7 @@ numeric key function, for example `{ key: (s) => s.p.key() * 4 + s.d.index }`.
   1. Add a `*Shadow` class (`apply` → `DATA`/`DECO`, `data`, `decorations`, `reset`) in [`adv.ts`](adv.ts).
   2. Add a handle class extending `View`, with one method per op that starts with `if (this.slot !== null)`.
   3. Add a `Ctx` constructor, and a shape test.
+- **Host a guest language** (JS today; deno/bun later): it imports this SDK as is and sets `RunOptions.sdk` (or extend `defaultSdkName`) so `hello` names the guest; `lang-check` requires `<id>/…`.
 - **Add a message type:** add an `Emitter` method that writes the exact JSON (keys in serde field order) through `line()`, gate it in a `Ctx` method, and add a wire-string test.
 
 ## Testing

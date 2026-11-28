@@ -53,7 +53,7 @@ flags placed before the companion's flags, which must be ignored).
 |---|---|
 | `answer` | the resolved answer (last `answer` message, else last non-empty plain line, trimmed) |
 | `success` | `true`: exit 0. `false`: non-zero exit |
-| `hello` | an `hello` message with `protocol: 1` was sent |
+| `hello` | an `hello` message with `protocol: 1` was sent, whose `sdk` starts with `<language id>/` (guests name themselves, not their host) |
 | `logs` | each string must equal the `msg` of some `log` message |
 | `values` | each `{name: value}` must appear as a `value` message |
 | `error_contains` | some `error` message's `msg` contains this text |
