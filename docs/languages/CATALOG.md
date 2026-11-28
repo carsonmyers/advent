@@ -143,7 +143,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 | id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
 |---|---|---|---|---|---|---|---|---|
 | erlang | Erlang | OTP; **host** | ●● | core:erlang (macOS ✓; Windows unverified) | `[build]` `escript <sdk_rel>/sdk/erlang/build.escript` (lock `erlang`) compiles SDK + `lib/erlang` into `.adv/erlang/lib/{adv,user}/ebin` (an OTP lib dir); `escript main.erl` with `%%! -pa ...` on line 2 | yes (OTP 27 `json`) | S–M / M / M | OTP 29.1.3 pinned, min 27. Guests load `-pa <root>/.adv/erlang/lib/adv/ebin` (or `ERL_LIBS`) and pass `%{sdk: "<guest>/0.1.0"}` to `adv:run/4`. User lib module can't be named `user` (OTP). |
-| elixir | Elixir | OTP → erlang | ●●● | core:elixir | `elixir -pa <beam cache> main.exs` | yes (1.18 `JSON`) | S / S / S | Same terms as Erlang, so the Erlang kit works directly; add a pipe-friendly `Adv.Kit` wrapper. |
+| elixir | Elixir | OTP → erlang | ●●● | core:elixir (macOS ✓; Windows unverified) | `[build]` `elixir <sdk_rel>/sdk/elixir/build.exs` (lock `erlang`; runs the host's build.escript, then compiles sdk/elixir + lib/elixir into `.adv/elixir/{sdk,user}/ebin`); `elixir -pa <erlang adv ebin> -pa <elixir sdk ebin> -pa <user ebin> main.exs` | yes (1.18 `JSON`) | S / S / S | Pin the `-otp-NN` build matching the host OTP (1.20.5-otp-29). `Adv` wraps `:adv` (sdk `elixir/0.1.0`); add a pipe-friendly `Adv.Kit` wrapper in C. |
 | gleam | Gleam | OTP → erlang | ●● | aqua:gleam-lang/gleam | `gleam.toml` path dependency; `@external` declarations to the Erlang SDK | — | M / M / L | `gleam_stdlib` comes from hex (network once). Typed externals for every kit function. |
 
 ### C family and systems
@@ -232,6 +232,8 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- elixir (A, 2026-11-28): effort S as estimated; core:elixir 1.20.5-otp-29 installs in ~1 s (macOS arm64; Windows not yet verified). Pin the `-otp-NN` build matching the host's OTP.
+- elixir (A, 2026-11-28): `[build]` holds one command, so `build.exs` runs the host's `build.escript` itself (lock `erlang`, since it writes the Erlang cache). `import Adv.Input` fails at compile time when the cache is missing, before `Adv.run` can print its hint.
 - dart (B, 2026-11-28): effort S vs. M (records + patterns keep shape normalisation short); 1M grid sets: 974 ms at v2, 2 ms at v1. Dart can't mix optional positional and named params (initial data positional, `title:` named); chaining builders need self-typed `View<V extends View<V>>`.
 - erlang (A, 2026-11-28): effort S–M vs. M; OTP 29.1.3 via core:erlang is a precompiled tarball (~5 s, macOS arm64; Windows not yet verified). Also works on OTP 27.3.
 - erlang (A, 2026-11-28): escript reads `%%!` flags only from line 2 (3 after a shebang); `-pa` silently drops missing dirs, so running before the first build fails with `undefined function adv:run/3`.
