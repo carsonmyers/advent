@@ -1158,25 +1158,16 @@ impl Inner {
             // Decide against the current merged list; the edit looks the entry up again.
             let current = self.shared.slot(&id).map(|slot| lock(&slot).session.samples.clone()).unwrap_or_default();
             let hash = s.hash();
-            let update = match current.samples.iter().find(|m| m.hash() == hash) {
-                None => Some(s),
-                Some(existing) => {
-                    let mut merged = existing.clone();
-                    for (p, a) in s.expected {
-                        let e = merged.expected.entry(p).or_default();
-                        if e.trim().is_empty() {
-                            *e = a;
-                        }
-                    }
-                    (merged.expected != existing.expected).then_some(merged)
-                }
-            };
-            let Some(sample) = update else { continue };
-            let new = !current.samples.iter().any(|m| m.hash() == hash);
-            self.edit_samples(&id, move |user, ex| {
-                let index = SampleSet::merge(ex, user).set.samples.iter().position(|m| m.hash() == sample.hash());
-                user.set_sample(ex, index, sample)
-            });
+            // An input that is already there only gets its answers updated (`set_sample` merges
+            // by input); skip the save when that would change nothing.
+            let existing = current.samples.iter().find(|m| m.hash() == hash);
+            let new = existing.is_none();
+            if let Some(e) = existing
+                && !adv_core::samples::overlay(&mut e.clone(), &s)
+            {
+                continue;
+            }
+            self.edit_samples(&id, move |user, ex| user.set_sample(ex, None, s));
             if new { added += 1 } else { extended += 1 }
         }
         let mut msg = match (added, extended) {

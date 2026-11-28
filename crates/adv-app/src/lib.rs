@@ -93,7 +93,10 @@ pub enum Command {
     /// Replace the sample at `index` of the session's merged list (`session.samples`), or add one
     /// (`index = None`). `sample.expected` lists every part it applies to (keep the entries of
     /// parts you are not editing). Editing a fetched sample hides it and stores your copy in its
-    /// place. Persisted to the user samples file; nothing is re-run: results are re-judged
+    /// place. Inputs are unique: if the input already exists (another entry), that sample's
+    /// answers are updated instead (the new ones win) and no duplicate is added; an edited
+    /// sample whose input now matches another one merges into it.
+    /// Persisted to the user samples file; nothing is re-run: results are re-judged
     /// (answer changed) or marked [`RunRecord::stale`] (input changed).
     SetSample {
         puzzle: PuzzleId,
@@ -111,8 +114,8 @@ pub enum Command {
     /// them; samples you added are kept.
     ResetSamples(PuzzleId),
     /// "Find samples": ask the `ai.command` LLM (default: the `claude` CLI) to read the
-    /// description and add the examples it finds as `ai` samples. Inputs already present only
-    /// gain the parts they lacked. Nothing is run. Reports with a `Notice` or an `Error`.
+    /// description and add the examples it finds as `ai` samples. An input already present
+    /// only gets its answers updated. Nothing is run. Reports with a `Notice` or an `Error`.
     FindSamples(PuzzleId),
     /// Create a solution from a template. On success it is remembered, and its template and
     /// parent folder become the next [`AppCore::new_solution_defaults`].

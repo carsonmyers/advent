@@ -120,6 +120,38 @@ impl Remap {
             None => Some(id.clone()),
         }
     }
+
+    /// This edit followed by `next`.
+    pub fn then(self, next: Remap) -> Remap {
+        let mut out: Vec<(EntryId, Option<EntryId>)> =
+            self.0.iter().map(|(o, n)| (o.clone(), n.as_ref().and_then(|n| next.apply(n)))).collect();
+        for (o, n) in next.0 {
+            if !self.0.iter().any(|(so, _)| *so == o) {
+                out.push((o, n));
+            }
+        }
+        Remap(out)
+    }
+}
+
+/// Fold `newer` into `base` (same input): `newer`'s parts are added and its non-empty answers
+/// replace `base`'s. Returns whether `base` changed.
+pub fn overlay(base: &mut Sample, newer: &Sample) -> bool {
+    let mut changed = false;
+    for (p, a) in &newer.expected {
+        match base.expected.get_mut(p) {
+            Some(e) if a.trim().is_empty() || e.trim() == a.trim() => {}
+            Some(e) => {
+                *e = a.clone();
+                changed = true;
+            }
+            None => {
+                base.expected.insert(*p, a.clone());
+                changed = true;
+            }
+        }
+    }
+    changed
 }
 
 /// Stable identity of a sample input: FNV-1a 64 of the input with CRLF → LF and trailing
@@ -205,10 +237,11 @@ impl SampleSet {
     }
 
     /// Fetched samples (combined by input) minus hidden parts, each followed by the user samples
-    /// replacing it, then the other user samples. User-file entries marked `extracted` that
-    /// duplicate a fetched input (copies an old version seeded the file with) are skipped, and so
-    /// are user samples that only repeat a fetched one (same input; each of their parts fetched
-    /// with the same answer, or no answer given); entries that apply to no part are skipped.
+    /// replacing it, then the other user samples. **Inputs are unique**: an entry whose input
+    /// already appeared earlier is folded into that one ([`overlay`]: its answers win, being the
+    /// later addition) and gets no index of its own. User-file entries marked `extracted` that
+    /// duplicate a fetched input (copies an old version seeded the file with) are skipped;
+    /// entries that apply to no part are skipped.
     pub fn merge(extracted: &SampleSet, user: &SampleSet) -> Merged {
         let mut fetched: Vec<(String, Sample)> = Vec::new();
         for s in &extracted.samples {
@@ -228,9 +261,20 @@ impl SampleSet {
         let hashes: HashSet<&str> = fetched.iter().map(|(h, _)| h.as_str()).collect();
         let mut out = Merged::default();
         let mut push = |s: Sample, id: EntryId| {
-            if !s.expected.is_empty() {
-                out.set.samples.push(s);
-                out.ids.push(id);
+            if s.expected.is_empty() {
+                return;
+            }
+            let h = s.hash();
+            match out.set.samples.iter_mut().find(|m| m.hash() == h) {
+                Some(m) => {
+                    if overlay(m, &s) {
+                        m.source = s.source;
+                    }
+                }
+                None => {
+                    out.set.samples.push(s);
+                    out.ids.push(id);
+                }
             }
         };
         let user_copy = |u: &Sample| Sample {
@@ -245,28 +289,48 @@ impl SampleSet {
                 push(user_copy(u), EntryId::User(j));
             }
         }
-        // A user sample that says nothing the fetched sample with the same input doesn't already
-        // say (same parts, same answers or none) is a duplicate: typed in by hand before
-        // extraction found it, or suggested again. Compared with the fetched sample as fetched,
-        // so removing that one from a part doesn't bring the duplicate back.
-        let duplicate = |u: &Sample| {
-            let h = u.hash();
-            fetched.iter().find(|(fh, _)| *fh == h).is_some_and(|(_, f)| {
-                u.expected
-                    .iter()
-                    .all(|(p, a)| f.expected.get(p).is_some_and(|fa| a.trim().is_empty() || a.trim() == fa.trim()))
-            })
-        };
         for (j, u) in user.samples.iter().enumerate() {
             if u.replaces.as_deref().is_some_and(|r| hashes.contains(r))
                 || (u.source == SampleSource::Extracted && hashes.contains(u.hash().as_str()))
-                || (u.replaces.is_none() && duplicate(u))
             {
                 continue;
             }
             push(user_copy(u), EntryId::User(j));
         }
         out
+    }
+
+    /// User entries other than `keep` whose input hashes to `hash` (duplicates folded into
+    /// another entry by [`Self::merge`]).
+    fn twins(&self, hash: &str, keep: Option<usize>) -> Vec<usize> {
+        (0..self.samples.len()).filter(|j| Some(*j) != keep && self.samples[*j].hash() == hash).collect()
+    }
+
+    /// Delete the user entries at `removed` (sorted); their ids map to `None`.
+    fn delete_user(&mut self, removed: &[usize]) -> Remap {
+        if removed.is_empty() {
+            return Remap::default();
+        }
+        let old_len = self.samples.len();
+        let mut j = 0;
+        self.samples.retain(|_| {
+            j += 1;
+            !removed.contains(&(j - 1))
+        });
+        shift_after_removal(removed, old_len, |_| None)
+    }
+
+    /// Take every part away from merged entry `index` (see [`Self::remove_sample`]).
+    fn drop_entry(&mut self, extracted: &SampleSet, index: usize) -> Result<Remap, String> {
+        let merged = Self::merge(extracted, self);
+        let s = merged.set.samples.get(index).ok_or_else(|| format!("no sample #{index}"))?.clone();
+        let mut remap = Remap::default();
+        for p in s.expected.keys() {
+            let merged = Self::merge(extracted, self);
+            let Some(i) = merged.set.samples.iter().position(|m| m.hash() == s.hash()) else { break };
+            remap = remap.then(self.remove_sample(extracted, i, *p)?);
+        }
+        Ok(remap)
     }
 
     /// Edit the **user** set: replace merged entry `index`, or add (`None`). Replacing a fetched
@@ -279,27 +343,54 @@ impl SampleSet {
         }
         let source = if sample.source == SampleSource::Ai { SampleSource::Ai } else { SampleSource::User };
         let mut sample = Sample { source, replaces: None, ..sample };
+        let merged = Self::merge(extracted, self);
+        if index.is_some_and(|i| i >= merged.set.samples.len()) {
+            return Err(format!("no sample #{}", index.unwrap_or_default()));
+        }
+        // Inputs are unique: an input that is already there only updates that sample's answers
+        // (the newer ones win); an edited sample whose input now matches another one merges
+        // into it.
+        let h = sample.hash();
+        if let Some(k) = (0..merged.set.samples.len()).find(|k| Some(*k) != index && merged.set.samples[*k].hash() == h)
+        {
+            let mut target = merged.set.samples[k].clone();
+            overlay(&mut target, &sample);
+            target.source = source;
+            let Some(i) = index else { return self.set_sample(extracted, Some(k), target) };
+            let mut remap = self.drop_entry(extracted, i)?;
+            let merged = Self::merge(extracted, self);
+            let k = merged.set.samples.iter().position(|m| m.hash() == h).ok_or("sample vanished")?;
+            remap = remap.then(self.set_sample(extracted, Some(k), target)?);
+            return Ok(remap);
+        }
         let Some(i) = index else {
             self.samples.push(sample);
             return Ok(Remap::default());
         };
-        let merged = Self::merge(extracted, self);
-        match merged.ids.get(i) {
-            None => Err(format!("no sample #{i}")),
-            Some(EntryId::User(j)) => {
+        let old_hash = merged.set.samples[i].hash();
+        let (written, remap) = match &merged.ids[i] {
+            EntryId::User(j) => {
                 sample.replaces = self.samples[*j].replaces.clone();
                 self.samples[*j] = sample;
-                Ok(Remap::default())
+                (*j, Remap::default())
             }
-            Some(EntryId::Fetched(h)) => {
+            EntryId::Fetched(fh) => {
                 for p in merged.set.samples[i].expected.keys() {
-                    self.hide(h, *p);
+                    self.hide(fh, *p);
                 }
-                sample.replaces = Some(h.clone());
+                sample.replaces = Some(fh.clone());
                 self.samples.push(sample);
-                Ok(Remap(vec![(EntryId::Fetched(h.clone()), Some(EntryId::User(self.samples.len() - 1)))]))
+                let w = self.samples.len() - 1;
+                (w, Remap(vec![(EntryId::Fetched(fh.clone()), Some(EntryId::User(w)))]))
             }
-        }
+        };
+        // The written sample is the newest word on both inputs: drop the duplicates that were
+        // folded into the old entry or would fold into the new one.
+        let mut twins = self.twins(&old_hash, Some(written));
+        twins.extend(self.twins(&h, Some(written)));
+        twins.sort_unstable();
+        twins.dedup();
+        Ok(remap.then(self.delete_user(&twins)))
     }
 
     /// Edit the **user** set: take merged entry `index` away from `part`. A user sample left with
@@ -310,21 +401,20 @@ impl SampleSet {
         if !merged.set.samples[index].applies(part) {
             return Err(format!("sample #{index} is not a part {part} sample"));
         }
-        match id {
-            EntryId::Fetched(h) => {
-                self.hide(h, part);
-                Ok(Remap::default())
-            }
-            EntryId::User(j) => {
-                let j = *j;
-                self.samples[j].expected.remove(&part);
-                if !self.samples[j].expected.is_empty() {
-                    return Ok(Remap::default());
-                }
-                self.samples.remove(j);
-                Ok(shift_after_removal(&[j], self.samples.len() + 1, |_| None))
+        if let EntryId::Fetched(h) = id {
+            self.hide(h, part);
+        }
+        // The entry and every duplicate folded into it lose the part, so none of them brings it
+        // back; user entries left with no part are deleted.
+        let h = merged.set.samples[index].hash();
+        let mut empty = Vec::new();
+        for j in self.twins(&h, None) {
+            self.samples[j].expected.remove(&part);
+            if self.samples[j].expected.is_empty() {
+                empty.push(j);
             }
         }
+        Ok(self.delete_user(&empty))
     }
 
     /// Edit the **user** set: "reset to fetched samples". Clears the hidden list and drops the
@@ -490,22 +580,62 @@ mod tests {
     }
 
     #[test]
-    fn user_duplicates_of_fetched_samples_are_not_shown_twice() {
+    fn merge_keeps_one_entry_per_input_later_answers_win() {
         let fetched = set(vec![ex("(())", &[(1, "0")]), ex(")", &[(2, "1")]), ex("((", &[(1, "2")])]);
         let mut user = set(vec![
             us("(())\n", &[(1, "0")]), // typed in before extraction found it
-            us(")", &[(2, "")]),       // no answer: nothing new
-            us("((", &[(1, "9")]),     // different answer: kept
-            us("()", &[(1, "0")]),     // not fetched: kept
-            Sample { source: SampleSource::Ai, ..us(")", &[(1, "1"), (2, "1")]) }, // adds part 1: kept
+            us(")", &[(2, "")]),       // no answer: changes nothing
+            us("((", &[(1, "9")]),     // newer answer wins
+            us("()", &[(1, "0")]),     // new input
+            Sample { source: SampleSource::Ai, ..us(")", &[(1, "1"), (2, "1")]) }, // adds part 1
+            us("()\r\n", &[(2, "7")]), // same input as "()" again: adds part 2
         ]);
-        let m = SampleSet::merged(&fetched, &user);
-        assert_eq!(inputs(&m, 1), vec!["(())", "((", "((", "()", ")"]);
-        assert_eq!(inputs(&m, 2), vec![")", ")"]);
-        // Removing the fetched sample does not bring the duplicate back.
-        let i = m.samples.iter().position(|s| s.input == "(())").unwrap();
-        user.remove_sample(&fetched, i, 1).unwrap();
+        let m = SampleSet::merge(&fetched, &user);
+        let all: Vec<&str> = m.set.samples.iter().map(|s| s.input.trim_end()).collect();
+        assert_eq!(all, vec!["(())", ")", "((", "()"]);
+        assert_eq!(m.ids.len(), 4);
+        assert_eq!(m.set.samples[0].source, SampleSource::Extracted, "nothing changed");
+        assert_eq!((m.set.samples[1].expected_for(1), m.set.samples[1].expected_for(2)), (Some("1"), Some("1")));
+        assert_eq!(m.set.samples[1].source, SampleSource::Ai);
+        assert_eq!(m.set.samples[2].expected_for(1), Some("9"));
+        assert_eq!((m.set.samples[3].expected_for(1), m.set.samples[3].expected_for(2)), (Some("0"), Some("7")));
+        // Removing a part drops it from the duplicates too, so it does not come back.
+        user.remove_sample(&fetched, 0, 1).unwrap();
         assert!(!inputs(&SampleSet::merged(&fetched, &user), 1).contains(&"(())".to_string()));
+        user.remove_sample(&fetched, 0, 1).unwrap(); // ")" part 1 (the ai answer)
+        let m = SampleSet::merged(&fetched, &user);
+        assert_eq!(inputs(&m, 1), vec!["((", "()"]);
+        assert_eq!(inputs(&m, 2), vec![")", "()"]);
+    }
+
+    #[test]
+    fn adding_or_editing_to_an_existing_input_only_updates_answers() {
+        let fetched = set(vec![ex("a", &[(1, "1")]), ex("b", &[(1, "2")])]);
+        let mut user = SampleSet::default();
+        // Add "a" again with a part-2 answer: no new entry; the fetched one gains part 2.
+        user.set_sample(&fetched, None, us("a\n", &[(2, "5")])).unwrap();
+        let m = SampleSet::merged(&fetched, &user);
+        assert_eq!(m.samples.len(), 2);
+        assert_eq!((m.samples[0].expected_for(1), m.samples[0].expected_for(2)), (Some("1"), Some("5")));
+        // Add "a" once more with a new part-1 answer: it replaces the old one.
+        user.set_sample(&fetched, None, us("a", &[(1, "9")])).unwrap();
+        let m = SampleSet::merged(&fetched, &user);
+        assert_eq!(m.samples.len(), 2);
+        assert_eq!((m.samples[0].expected_for(1), m.samples[0].expected_for(2)), (Some("9"), Some("5")));
+        assert_eq!(user.samples.len(), 1, "no duplicates piling up in the file");
+        // Edit "b"'s input to "a": the two merge (b's answer is newer), "b" is gone.
+        user.set_sample(&fetched, Some(1), us("a", &[(1, "2")])).unwrap();
+        let m = SampleSet::merged(&fetched, &user);
+        assert_eq!(m.samples.len(), 1);
+        assert_eq!((m.samples[0].input.trim(), m.samples[0].expected_for(1)), ("a", Some("2")));
+        assert_eq!(m.samples[0].expected_for(2), Some("5"));
+        // A new input is still appended.
+        user.set_sample(&fetched, None, us("c", &[(1, "3")])).unwrap();
+        assert_eq!(SampleSet::merged(&fetched, &user).samples.len(), 2);
+        // Reset brings "b" back and keeps the added "c".
+        user.reset(&fetched);
+        let all: Vec<String> = SampleSet::merged(&fetched, &user).samples.iter().map(|s| s.input.clone()).collect();
+        assert_eq!(all, vec!["a", "b", "c"]);
     }
 
     #[test]

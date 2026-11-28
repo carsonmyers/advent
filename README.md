@@ -197,7 +197,9 @@ self-modifying VM shown with the custom `asm` view.
   ```
   Your file sits on top of the fetched samples: what you add is appended, what you remove from
   a part is hidden there, and an edited fetched sample is replaced by your copy in place. A
-  re-fetch updates the fetched samples and keeps your changes.
+  re-fetch updates the fetched samples and keeps your changes. Each input appears once, whatever
+  it came from (fetched, typed in, found by the LLM): adding an input that is already there
+  only updates its answers, and the newer answers win.
 - **Part 2:** a sample applies to part 2 only when the description says so (or you add it).
 - **Find samples (LLM):** "✨ Find samples" in the GUI (`A` in the TUI Runs view) has an LLM read
   the description and add the examples it finds. By default it runs the Claude Code CLI
