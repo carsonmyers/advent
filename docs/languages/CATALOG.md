@@ -230,6 +230,8 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- csharp (B, 2026-11-28): effort S–M vs. M: the Python shadows port almost line for line; update typed shadows directly (no op dicts) so verbosity 2 stays cheap. .NET 9+ `OrderedDictionary<K,V>` gives Python's dict ordering. Don't name a helper `JsonObject` (clashes with System.Text.Json.Nodes).
+- csharp (B, 2026-11-28): guest hooks: `Emitter.SdkName` is settable (default `csharp/0.1.0`); the "(at file:line)" locator skips the SDK's own `src` frames.
 - csharp (A, 2026-11-28): effort S as estimated; .NET SDK 10.0.403 via core:dotnet installs cleanly on Windows (~50 s).
 - csharp (A, 2026-11-28): the manifest needs `dotnet run main.cs --`: without `--`, dotnet takes adv's `--verbosity` for itself.
 - csharp (A, 2026-11-28): `ArtifactsPath` only works in a `Directory.Build.props` next to each referenced .csproj, not in the .csproj.

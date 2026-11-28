@@ -6,7 +6,7 @@ input every time you save, and shows the data structures your algorithm builds, 
 When you're ready, it runs your real input and submits the answer (only after you confirm).
 
 - **One binary, two modes:** `adv` with no arguments is a terminal UI; `adv <verb>` is a plain CLI. `advent` (crate `adv-gui`) is a desktop app with the same features.
-- **SDKs for Rust, Go, Python and TypeScript**, each with a `kit` of puzzle utilities: input parsing, `Grid`, BFS/Dijkstra/A*, intervals, CRT, cycle detection and more. A cross-language test suite keeps them behaving identically. JavaScript solutions use the TypeScript SDK and kit directly (conformance-tested from plain JS). C# (.NET 10) and F# (over the C# SDK) are in progress (protocol layer only so far). Any other language works too: printing the answer is a valid solution.
+- **SDKs for Rust, Go, Python and TypeScript**, each with a `kit` of puzzle utilities: input parsing, `Grid`, BFS/Dijkstra/A*, intervals, CRT, cycle detection and more. A cross-language test suite keeps them behaving identically. JavaScript solutions use the TypeScript SDK and kit directly (conformance-tested from plain JS). C# (.NET 10) and F# (over the C# SDK) are in progress (protocol and views so far, no kit yet). Any other language works too: printing the answer is a valid solution.
 - **Visualization:**
   - Built-in views: grids, arrays, maps, trees, graphs, code listings, memory and series.
   - A timeline to scrub through your algorithm's steps.
