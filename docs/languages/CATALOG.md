@@ -230,6 +230,10 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- csharp (C, 2026-11-28): effort M as estimated; kit as static `partial class Kit` (`using static Adv.Kit;` / F# `open type Adv.Kit`), conformance 92/92 via a file-based `conformance.cs`.
+- csharp (C, 2026-11-28): several file-based apps in one dir share `ArtifactsPath` bin/obj and `dotnet run` can run the wrong build: key `ArtifactsPath` on `$(MSBuildProjectName)`.
+- csharp (C, 2026-11-28): unconstrained `T?` isn't nullable for value types: `Grid.Get` takes a fallback (+ `TryGet`), search costs are `struct, INumber<T>`. Use `StringComparer.Ordinal` for the spec's natural string order (default comparer is culture-dependent).
+- csharp (C, 2026-11-28): the encoder now writes generic `IDictionary`/`IReadOnlyDictionary` (F# `Map`, `dict`) as JSON objects (fsharp-B request).
 - csharp (B, 2026-11-28): effort S–M vs. M: the Python shadows port almost line for line; update typed shadows directly (no op dicts) so verbosity 2 stays cheap. .NET 9+ `OrderedDictionary<K,V>` gives Python's dict ordering. Don't name a helper `JsonObject` (clashes with System.Text.Json.Nodes).
 - csharp (B, 2026-11-28): guest hooks: `Emitter.SdkName` is settable (default `csharp/0.1.0`); the "(at file:line)" locator skips the SDK's own `src` frames.
 - csharp (A, 2026-11-28): effort S as estimated; .NET SDK 10.0.403 via core:dotnet installs cleanly on Windows (~50 s).
