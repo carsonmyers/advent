@@ -19,6 +19,9 @@ part1(Input, Ctx) ->
     adv:value(Ctx, lines, N),
     Lib = lists:sum([lists:sum(C) || C <- user_lib:chunks([1, 2, 3], 2)]),
     adv:log(Ctx, "lib=~b", [Lib]),
+    G = adv:grid(Ctx, probe, [<<"#..">>, <<"..#">>], <<"Probe">>),
+    adv_grid:set(G, 1, 0, $@),
+    adv:frame(Ctx, <<"f1">>),
     N.
 
 part2(_Input, Ctx) ->
