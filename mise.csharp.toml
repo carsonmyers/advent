@@ -1,0 +1,4 @@
+# MISE_ENV=csharp: toolchain for the C# SDK (see sdk/csharp/lang.toml).
+# .NET 10 SDK (C# 14). File-based apps (`dotnet run main.cs` with `#:project`) need SDK >= 10.0.100.
+[tools]
+dotnet = "10.0.403"

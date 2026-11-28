@@ -1,0 +1,10 @@
+<Project>
+  <!--
+    Build output of the C# SDK (and anything else under sdk/csharp) goes to the repo's gitignored
+    .adv/csharp/artifacts instead of sdk/csharp/bin and obj. ArtifactsPath must be set here, before
+    Microsoft.NET.Sdk is imported, which is why it is not in Adv.csproj itself.
+  -->
+  <PropertyGroup>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/csharp/artifacts</ArtifactsPath>
+  </PropertyGroup>
+</Project>

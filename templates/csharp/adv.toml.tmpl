@@ -1,0 +1,25 @@
+# adv solution manifest (generated from templates/csharp).
+name = "{{name}}"
+language = "csharp"
+
+# A .NET 10 file-based app: `dotnet run main.cs` compiles main.cs (cached: later runs skip the
+# compile until a source changes) and runs it. The SDK (sdk/csharp/Adv.csproj) and your own
+# library (lib/csharp/User.csproj) are wired in by the `#:project` directives at the top of
+# main.cs, as paths relative to this directory. Build output lives outside the solution dir:
+# the app's in dotnet's temp cache (keyed by the main.cs path), the libraries' in
+# ${ADV_ROOT}/.adv/csharp/artifacts.
+#
+# The `--` matters: without it `dotnet run` would take adv's `--verbosity` flag for itself.
+# Needs the .NET 10 SDK on PATH (`MISE_ENV=csharp mise exec -- adv ...`, or a system install).
+[run]
+command = ["dotnet", "run", "main.cs", "--"]
+env = { DOTNET_NOLOGO = "1", DOTNET_CLI_TELEMETRY_OPTOUT = "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1" }
+
+[watch]
+include = ["**/*.cs"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}
