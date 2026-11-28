@@ -101,9 +101,11 @@ description = "BFS with pruning"   # informational
 [build]                            # optional, e.g. for compiled languages
 command = ["cargo", "build", "--release", "--quiet"]
 env = { CARGO_TARGET_DIR = "${ADV_ROOT}/.adv/target" }
+lock = "cargo"                     # optional: steps with the same lock name never run at once
 
 [run]                              # working directory = this folder
-command = ["python", "main.py"]
+command = ["python", "main.py"]    # adv appends --part, --verbosity, ...: launchers such as
+                                   # `cargo run` / `dotnet run` need a final "--" (adv checks)
 env = { PYTHONPATH = "${ADV_ROOT}/sdk/python" }   # ${ADV_ROOT}, ${ADV_SOLUTION_DIR}, ${ENV:NAME}
 timeout_secs = 60                  # optional
 

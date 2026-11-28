@@ -197,6 +197,54 @@ async fn build_failure_stops_the_run() {
     assert_eq!(outcome.status, RunStatus::BuildFailed);
 }
 
+#[tokio::test]
+async fn build_lock_waits_for_the_holder() {
+    let fx = fixture();
+    let runner = Runner::new(fx.root.clone());
+    let build = format!("[build]\ncommand = {}\nlock = \"shared\"\n", cmd(&["build-ok"]));
+    let sol = solution_with_build(&fx, &build, &["answer", "7"]);
+    // Another process (here: this test) holds the lock.
+    let lock_dir = fx.root.join(".adv").join("locks");
+    std::fs::create_dir_all(&lock_dir).unwrap();
+    let held = std::fs::File::create(lock_dir.join("shared.lock")).unwrap();
+    held.lock().unwrap();
+
+    let mut handle = runner.start(request(sol.clone(), ""));
+    let waiting = RunEvent::BuildOutput("waiting for the `shared` lock (another build is running)".into());
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(30), handle.events.recv()).await.unwrap().unwrap();
+        assert!(!matches!(ev, RunEvent::BuildFinished { .. } | RunEvent::Finished(_)), "ran past the lock: {ev:?}");
+        if ev == waiting {
+            break;
+        }
+    }
+    // Still blocked a moment later; then released.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(handle.events.try_recv().is_err());
+    held.unlock().unwrap();
+    let mut events = vec![];
+    while let Some(ev) = handle.events.recv().await {
+        events.push(ev);
+    }
+    assert!(events.iter().any(|e| matches!(e, RunEvent::BuildFinished { ok: true, .. })));
+    assert!(matches!(events.last(), Some(RunEvent::Finished(o)) if o.answer.as_deref() == Some("7")));
+
+    // Cancelling while waiting ends the run.
+    held.lock().unwrap();
+    let mut handle = runner.start(request(sol, ""));
+    while let Some(ev) = handle.events.recv().await {
+        if ev == waiting {
+            break;
+        }
+    }
+    handle.cancel();
+    let mut last = None;
+    while let Some(ev) = handle.events.recv().await {
+        last = Some(ev);
+    }
+    assert!(matches!(last, Some(RunEvent::Finished(o)) if o.status == RunStatus::Cancelled));
+}
+
 fn solution_with_build(fx: &Fixture, build: &str, run_args: &[&str]) -> SolutionRef {
     let text =
         format!("name = \"fake\"\n[run]\ncommand = {}\n[[solves]]\nyear = 2025\nday = 3\n{build}", cmd(run_args));

@@ -56,6 +56,40 @@ pub struct Command {
     /// Kill after this many seconds (run default: none; build default: none).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u64>,
+    /// Hold this named cross-process lock (`${ADV_ROOT}/.adv/locks/<name>.lock`) while the step
+    /// runs, so steps sharing a name never overlap, across adv processes too. For builds that
+    /// write shared output, e.g. every .NET solution compiling `sdk/csharp` (`lock = "dotnet"`).
+    /// Letters, digits, `-` and `_` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lock: Option<String>,
+}
+
+/// Launchers that parse flags after their subcommand themselves, so a solution command built on
+/// them needs `--` before the flags adv appends (`--part`, `--verbosity`, ...).
+const LAUNCHERS: &[(&str, &str)] = &[
+    ("cargo", "run"),
+    ("dotnet", "run"),
+    ("npm", "run"),
+    ("pnpm", "run"),
+    ("cabal", "run"),
+    ("stack", "run"),
+    ("dune", "exec"),
+    ("zig", "build"),
+];
+
+/// `Some("dotnet run")` when `command` starts with a [`LAUNCHERS`] entry and has no `--`.
+pub fn launcher_without_separator(command: &[String]) -> Option<String> {
+    let program = Path::new(command.first()?).file_stem()?.to_string_lossy().to_ascii_lowercase();
+    let sub = command.get(1)?;
+    LAUNCHERS
+        .iter()
+        .find(|(p, s)| *p == program && s == sub)
+        .filter(|_| !command[2..].iter().any(|a| a == "--"))
+        .map(|(p, s)| format!("{p} {s}"))
+}
+
+fn valid_lock_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
@@ -141,6 +175,19 @@ impl Manifest {
             && (b.command.is_empty() || b.command[0].trim().is_empty())
         {
             return Err("`build.command` must not be empty (omit [build] instead)".into());
+        }
+        if let Some(launcher) = launcher_without_separator(&self.run.command) {
+            return Err(format!(
+                "`run.command` uses `{launcher}`, which would take adv's flags (--part, --verbosity, ...) for itself: \
+                 add \"--\" at the end of the command"
+            ));
+        }
+        for (step, cmd) in [("run", Some(&self.run)), ("build", self.build.as_ref())] {
+            if let Some(lock) = cmd.and_then(|c| c.lock.as_deref())
+                && !valid_lock_name(lock)
+            {
+                return Err(format!("`{step}.lock` must be letters, digits, `-` or `_` (got {lock:?})"));
+            }
         }
         if self.solves.is_empty() {
             return Err("at least one [[solves]] entry is required".into());
@@ -287,6 +334,15 @@ day = 3
         let one = "[[solves]]\nyear = 2025\nday = 3\n";
         assert!(invalid(&base(" ", "[\"x\"]", one)).contains("name"));
         assert!(invalid(&base("a", "[]", one)).contains("run.command"));
+        // Launchers that parse flags after their subcommand need `--`.
+        assert!(invalid(&base("a", "[\"dotnet\", \"run\", \"main.cs\"]", one)).contains("`dotnet run`"));
+        assert!(invalid(&base("a", "[\"cargo.exe\", \"run\", \"--release\"]", one)).contains("`cargo run`"));
+        Manifest::parse(&base("a", "[\"dotnet\", \"run\", \"main.cs\", \"--\"]", one), "p").unwrap();
+        Manifest::parse(&base("a", "[\"cargo\", \"run\", \"--\", \"--fast\"]", one), "p").unwrap();
+        Manifest::parse(&base("a", "[\"node\", \"run\"]", one), "p").unwrap();
+        assert!(invalid(&format!("{}lock = \"a/b\"\n{one}", base("a", "[\"x\"]", ""))).contains("run.lock"));
+        let locked = format!("name = \"a\"\n[build]\ncommand = [\"b\"]\nlock = \"dotnet\"\n[run]\ncommand = [\"x\"]\n{one}");
+        assert_eq!(Manifest::parse(&locked, "p").unwrap().build.unwrap().lock.as_deref(), Some("dotnet"));
         assert!(invalid("name = \"a\"\nsolves = []\n[run]\ncommand = [\"x\"]\n").contains("solves"));
         assert!(invalid(&base("a", "[\"x\"]", "[[solves]]\nyear = 2025\nday = 0\n")).contains("day"));
         assert!(invalid(&base("a", "[\"x\"]", "[[solves]]\nyear = 2025\nday = 26\n")).contains("day"));

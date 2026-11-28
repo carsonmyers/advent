@@ -188,6 +188,10 @@ impl Runner {
         let outcome = |status| RunOutcome { status, answer: None, duration: Duration::ZERO };
 
         if let Some(build) = sol.manifest.build.as_ref().filter(|_| !req.skip_build) {
+            let _lock = match self.step_lock(build.lock.as_deref(), "build", tx, cancel).await {
+                Ok(l) => l,
+                Err(LockCancelled) => return outcome(RunStatus::Cancelled),
+            };
             let started = Instant::now();
             let mut env = base_env.clone();
             env.extend(build.env.iter().map(|(k, v)| (k.clone(), expand(v, &vars))));
@@ -228,6 +232,10 @@ impl Runner {
         env.extend(base_env);
         env.extend(run.env.iter().map(|(k, v)| (k.clone(), expand(v, &vars))));
 
+        let _lock = match self.step_lock(run.lock.as_deref(), "run", tx, cancel).await {
+            Ok(l) => l,
+            Err(LockCancelled) => return outcome(RunStatus::Cancelled),
+        };
         let mut child = match spawn_tree(&argv, &sol.dir, &env, true) {
             Ok(c) => c,
             Err(e) => return outcome(RunStatus::SpawnFailed(format!("{}: {e}", argv[0]))),
@@ -276,6 +284,55 @@ impl Runner {
         RunOutcome { status, answer: collector.answer().map(str::to_string), duration }
     }
 
+    /// Take the step's named lock (`[build] lock` / `[run] lock`), waiting while another process
+    /// or run holds it. Released when the returned file is dropped. A lock file that can't be
+    /// opened (read-only checkout, ...) is reported and the step runs unlocked.
+    async fn step_lock(
+        &self,
+        name: Option<&str>,
+        step: &str,
+        tx: &Tx,
+        cancel: &mut Cancel,
+    ) -> Result<Option<std::fs::File>, LockCancelled> {
+        let Some(name) = name else { return Ok(None) };
+        let path = self.project_root.join(".adv").join("locks").join(format!("{name}.lock"));
+        let open = || -> std::io::Result<std::fs::File> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)
+        };
+        let file = match open() {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = tx.send(RunEvent::BuildOutput(format!("not locking {step} ({}: {e})", path.display())));
+                return Ok(None);
+            }
+        };
+        let mut announced = false;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Some(file)),
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    if !announced {
+                        announced = true;
+                        let _ = tx.send(RunEvent::BuildOutput(format!(
+                            "waiting for the `{name}` lock (another {step} is running)"
+                        )));
+                    }
+                }
+                Err(std::fs::TryLockError::Error(e)) => {
+                    let _ = tx.send(RunEvent::BuildOutput(format!("not locking {step} ({}: {e})", path.display())));
+                    return Ok(None);
+                }
+            }
+            tokio::select! {
+                _ = cancel.wait(tx) => return Err(LockCancelled),
+                _ = tokio::time::sleep(LOCK_POLL) => {}
+            }
+        }
+    }
+
     async fn run_build(
         &self,
         argv: &[String],
@@ -308,6 +365,12 @@ impl Runner {
 }
 
 type Tx = mpsc::UnboundedSender<RunEvent>;
+
+/// The run was cancelled while waiting for a step lock.
+struct LockCancelled;
+
+/// How often a contended step lock is retried.
+const LOCK_POLL: Duration = Duration::from_millis(100);
 
 /// After the main process exits (or is killed), how long to keep draining output from pipes
 /// that something else may still hold open.

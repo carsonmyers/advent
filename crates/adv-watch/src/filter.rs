@@ -197,7 +197,7 @@ mod tests {
             language: None,
             description: None,
             build: None,
-            run: Command { command: vec!["true".into()], env: BTreeMap::new(), timeout_secs: None },
+            run: Command { command: vec!["true".into()], env: BTreeMap::new(), timeout_secs: None, lock: None },
             watch: WatchSpec {
                 include: include.iter().map(|s| s.to_string()).collect(),
                 exclude: exclude.iter().map(|s| s.to_string()).collect(),

@@ -19,7 +19,7 @@ fn manifest(exclude: &[&str]) -> Manifest {
         language: None,
         description: None,
         build: None,
-        run: Command { command: vec!["true".into()], env: BTreeMap::new(), timeout_secs: None },
+        run: Command { command: vec!["true".into()], env: BTreeMap::new(), timeout_secs: None, lock: None },
         watch: WatchSpec { include: vec![], exclude: exclude.iter().map(|s| s.to_string()).collect() },
         solves: vec![],
     }

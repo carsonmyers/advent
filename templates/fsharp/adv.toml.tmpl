@@ -2,15 +2,24 @@
 name = "{{name}}"
 language = "fsharp"
 
-# `dotnet run` builds solution.fsproj (incrementally: an unchanged project is not recompiled) and
-# runs it. solution.fsproj references the adv SDK (sdk/fsharp/Adv.FSharp.fsproj, which wraps the
-# C# SDK in sdk/csharp) and your own library (lib/fsharp/User.fsproj) by paths relative to this
-# directory. Build output lives outside the solution dir, in ${ADV_ROOT}/.adv/fsharp/.
+# `dotnet build` builds solution.fsproj (incrementally: an unchanged project is not recompiled).
+# solution.fsproj references the adv SDK (sdk/fsharp/Adv.FSharp.fsproj, which wraps the C# SDK in
+# sdk/csharp) and your own library (lib/fsharp/User.fsproj) by paths relative to this directory.
+# Build output lives outside the solution dir, in ${ADV_ROOT}/.adv/fsharp/.
 #
-# The `--` matters: without it `dotnet run` would take adv's `--verbosity` flag for itself.
+# `lock = "dotnet"`: every C# and F# solution compiles the same SDK into the same output folder,
+# so adv runs one .NET build at a time (across adv processes too); the others wait.
+# The run then skips the build (`--no-build`). The `--` matters: without it `dotnet run` would
+# take adv's `--verbosity` flag for itself.
 # Needs the .NET 10 SDK on PATH (`MISE_ENV=fsharp mise exec -- adv ...`, or a system install).
+# By hand: dotnet run -- --part 1 < input.txt
+[build]
+command = ["dotnet", "build", "solution.fsproj", "-v", "q", "-nologo"]
+env = { DOTNET_NOLOGO = "1", DOTNET_CLI_TELEMETRY_OPTOUT = "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1" }
+lock = "dotnet"
+
 [run]
-command = ["dotnet", "run", "--project", "solution.fsproj", "--"]
+command = ["dotnet", "run", "--project", "solution.fsproj", "--no-build", "--"]
 env = { DOTNET_NOLOGO = "1", DOTNET_CLI_TELEMETRY_OPTOUT = "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1" }
 
 [watch]

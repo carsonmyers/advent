@@ -53,10 +53,15 @@ runs `dotnet run main.cs -- --event aoc --year 2025 --day 3 --part 1 --verbosity
   (`artifacts/Adv`, `artifacts/selftest.cs`, `artifacts/conformance.cs`): file-based apps in one
   directory tree otherwise share `bin/debug` and `obj/debug`, and `dotnet run` of one ran the
   other's stale build.
-- The manifest command is `["dotnet", "run", "main.cs", "--"]`. The `--` is essential: without it
-  `dotnet run` would consume adv's `--verbosity` flag as its own MSBuild verbosity. The env sets
+- The manifest builds with `[build] ["dotnet", "build", "main.cs", "-v", "q", "-nologo"]` under
+  `lock = "dotnet"`, then runs `["dotnet", "run", "main.cs", "--no-build", "--"]`. The lock makes
+  adv run one .NET build at a time, across adv processes too, because every C#/F# solution
+  compiles the SDK and `lib/csharp` into the same `.adv/csharp/artifacts`. `--no-build` keeps the
+  run from rebuilding outside the lock, and saves about 3 s per run. The `--` is essential:
+  without it `dotnet run` would consume adv's `--verbosity` flag as its own MSBuild verbosity
+  (adv rejects a `dotnet run` command without `--`). The env sets
   `DOTNET_NOLOGO`/`DOTNET_CLI_TELEMETRY_OPTOUT` so no first-run banner lands on stdout.
-- Compile errors are printed by `dotnet run` on stdout (adv shows them as log lines) with exit 1.
+- Compile errors are printed by the build step (adv shows them as build output) with exit 1.
 
 ## Module map
 | file | key items |
@@ -202,9 +207,9 @@ foreach (var rec in input.ParseLines("{name:w} can fly {speed:d}")) Use(rec!.Str
 ## Known limitations
 - A real stack overflow cannot be caught in .NET: the process dies (exit code `0xC00000FD` on
   Windows) without an `error` message. The 1 GiB stack makes this rare.
-- Several solutions *building* at once share the SDK's and lib's output directory
-  (`.adv/csharp/artifacts`). MSBuild's incremental build makes the window small (the libraries
-  rarely change), but two simultaneous first builds could collide; rerun if that happens.
+- Builds through adv are serialized by the `dotnet` lock. Building by hand (`dotnet run main.cs`)
+  while adv builds another .NET solution is not covered, and could collide in the shared
+  `.adv/csharp/artifacts`. Rerun if that happens.
 - `Ctx` is not thread-safe; log from the thread that runs the part.
 - Kit grids from `Kit.Grid` hold UTF-16 `char`s: a non-BMP character takes two cells (`Kit.Chars`
   does split per Unicode scalar). `Grid.Get` outside the grid returns a fallback (default

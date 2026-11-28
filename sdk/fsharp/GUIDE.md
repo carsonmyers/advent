@@ -64,10 +64,13 @@ and `main.fs`. [`Directory.Build.props`](Directory.Build.props) keys the output 
 (`.adv/fsharp/artifacts/Adv.FSharp`, `.adv/fsharp/artifacts/Conformance`), so the SDK and the
 conformance runner never share `bin`/`obj` (the C# SDK hit a real collision there).
 
-The manifest command is `["dotnet", "run", "--project", "solution.fsproj", "--"]`. The `--` is
-essential: without it `dotnet run` would take adv's `--verbosity` flag for its own. The env sets
+The manifest builds with `[build] ["dotnet", "build", "solution.fsproj", "-v", "q", "-nologo"]`
+under `lock = "dotnet"`, the same lock as C#, because both compile `sdk/csharp` into one shared
+output folder. It then runs `["dotnet", "run", "--project", "solution.fsproj", "--no-build", "--"]`.
+The `--` is essential: without it `dotnet run` would take adv's `--verbosity` flag for its own
+(adv rejects a `dotnet run` command without `--`). The env sets
 `DOTNET_NOLOGO`/`DOTNET_CLI_TELEMETRY_OPTOUT` so no first-run banner lands on stdout. A compile
-error is printed by `dotnet run` on stdout (adv shows it as a log line) with exit 1. More source
+error is printed by the build step (adv shows it as build output) with exit 1. More source
 files go into `solution.fsproj` *above* `main.fs` (F# compiles in order).
 
 ## Module map
@@ -209,8 +212,8 @@ let area = shoelace [ (0L, 0L); (4L, 0L); (4L, 3L) ]  // int or int64 tuples
 
 ## Known limitations
 - `ctx.Logf` formats its string even at verbosity 0; guard hot loops with `if ctx.LogsOn then`.
-- Stack overflow kills the process without an `error` message (.NET cannot catch it); concurrent
-  *first* builds of several solutions share `.adv/fsharp/artifacts` (the SDK/lib output); `Ctx` is
+- Stack overflow kills the process without an `error` message (.NET cannot catch it); builds through
+  adv are serialized by the `dotnet` lock, but a build by hand during one is not; `Ctx` is
   not thread-safe. All inherited from the host.
 - An F# record, union or `option` passed as a JSON value (`ctx.Value`, array items, custom data)
   is not encoded structurally: the host writes its invariant string (`Some(3)`). `Map`, `dict`,
