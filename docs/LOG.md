@@ -1165,3 +1165,4 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Merged lang/javascript-A: template + lib + probe over the TS host SDK, Node 25.9.0; lang-check 13/13 (tier 1). Log: docs/log/lang-javascript-A.md.
 - Merged lang/javascript-B: probe grid step, tier 2 (full, via the host), GUIDE views section, one template hint line (outside B's paths; invited). lang-check 16/16.
 - Merged lang/csharp-A: `Adv.csproj` class library (invocation, emitter, hand-rolled JSON, Ctx, Input.Lines, 1 GiB stack), file-based template, lib/csharp, probe, selftest 38/38; .NET SDK 10.0.403; lang-check 13/13 (tier 1).
+- Merged lang/javascript-C: `sdk/javascript/conformance.js` (plain JS over kit.ts, 92/92), template kit import + cheat-sheet, tier 3. lang-check 16/16, sdk-test ok.
