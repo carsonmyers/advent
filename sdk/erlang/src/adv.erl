@@ -30,6 +30,11 @@
          value/3, progress/2, progress/3, progress/4, send/2,
          verbosity/1, part/1, is_sample/1, invocation/1]).
 -export([lines/1, not_implemented/0, not_implemented/1, sdk_name/0, version/0]).
+-export([viz/1, viz_patches/1, frame/1, frame/2, layout/2, flush/1, find_view/2,
+         grid/2, grid/3, grid/4, array/2, array/3, array/4, map/2, map/3, map/4,
+         tree/2, tree/3, tree/4, graph/2, graph/3, graph/4, code/2, code/3, code/4,
+         memory/2, memory/3, memory/4, series/2, series/3, series/4, text/2, text/3, text/4,
+         custom/3, custom/4, custom/5]).
 
 -export_type([ctx/0, part_fun/0]).
 
@@ -60,7 +65,8 @@ run(Args, Part1, Part2) ->
 %% @doc Parse `Args' (escript's `main/1' argument), read stdin, run the requested part, emit
 %% its answer and halt the VM with the exit code.
 %%
-%% Options: `sdk' (binary, the name sent in `hello'; guests set `<<"elixir/0.1.0">>' etc.).
+%% Options: `sdk' (binary, the name sent in `hello'; guests set `<<"elixir/0.1.0">>' etc.) and
+%% `out' (the io device the protocol output goes to; default `standard_io'; for tests).
 -spec run([string() | binary()], part_fun(), part_fun(), map()) -> no_return().
 run(Args, Part1, Part2, Opts) ->
     adv_emit:setup_streams(),
@@ -80,7 +86,8 @@ run(Args, Part1, Part2, Opts) ->
 run_with(Inv, Input, Part1, Part2, Opts) ->
     #{verbosity := V, format := F, part := Part} = Inv,
     Sdk = adv_emit:to_text(maps:get(sdk, Opts, ?SDK_NAME)),
-    Ctx = adv_emit:new(V, F =:= ndjson, Sdk, #{'$adv_ctx' => true, invocation => Inv}),
+    Ctx = adv_emit:new(V, F =:= ndjson, Sdk, #{'$adv_ctx' => true, invocation => Inv,
+                                               out => maps:get(out, Opts, standard_io)}),
     adv_emit:hello(Ctx),
     PartS = integer_to_binary(Part),
     Fun = case Part of
@@ -157,9 +164,19 @@ where([{_M, _F, _A, Info} | _]) ->
 where(_) ->
     <<>>.
 
-report_stack(Class, Reason, Stack) ->
+%% Elixir guests get Elixir notation (`** (RuntimeError) probe failure') when Elixir is loaded.
+report_stack(Class, Reason, Stack0) ->
+    Stack = lists:sublist(Stack0, 40),
     try
-        Text = erl_error:format_exception(Class, Reason, lists:sublist(Stack, 40)),
+        Text = case code:ensure_loaded('Elixir.Exception') of
+            {module, _} ->
+                case erlang:function_exported('Elixir.Exception', format, 3) of
+                    true -> 'Elixir.Exception':format(Class, Reason, Stack);
+                    false -> erl_error:format_exception(Class, Reason, Stack)
+                end;
+            _ ->
+                erl_error:format_exception(Class, Reason, Stack)
+        end,
         adv_emit:write_err([unicode:characters_to_binary(Text), $\n])
     catch
         _:_ -> ok
@@ -280,6 +297,96 @@ strip_cr(L) ->
 
 drop_empty([<<>> | T]) -> drop_empty(T);
 drop_empty(L) -> L.
+
+%% ---------------------------------------------------------------------------- views
+
+%% @doc True when views and frames are emitted (ndjson and verbosity >= 2). View calls are free
+%% otherwise, so this is only needed to skip expensive preparation.
+-spec viz(ctx()) -> boolean().
+viz(#{views_on := On}) -> On.
+
+%% @doc True when every patch is emitted. T2-lite: the same as {@link viz/1}.
+-spec viz_patches(ctx()) -> boolean().
+viz_patches(#{patches_on := On}) -> On.
+
+%% @doc End a timeline step (no label).
+frame(Ctx) -> frame(Ctx, undefined).
+
+%% @doc End a timeline step. `Label' is text, or a `fun/0' returning text (only called at
+%% verbosity >= 2).
+frame(#{views_on := true} = Ctx, Label) ->
+    L = case Label of
+        F when is_function(F, 0) -> F();
+        _ -> Label
+    end,
+    adv_emit:frame(Ctx, adv_view:opt_text(L));
+frame(_, _) ->
+    ok.
+
+%% @doc Arrange views: a view handle or id, or a node from {@link adv_layout}
+%% (`adv_layout:row([A, B])').
+layout(#{views_on := true} = Ctx, Root) ->
+    adv_emit:layout(Ctx, adv_layout:node(Root));
+layout(_, _) ->
+    ok.
+
+%% @doc Write buffered output now.
+flush(Ctx) -> adv_emit:flush(Ctx).
+
+%% @doc The handle of a view declared earlier in this run, or `undefined' (`adv_null_view'
+%% when views are off).
+find_view(Ctx, Id) -> adv_view:find(Ctx, Id).
+
+%% @doc A `grid' view; see {@link adv_grid}. `Rows': a binary with newlines, or a list of rows
+%% (binaries, strings or cell lists). `Opts': a title or `#{title => .., props => ..}'.
+grid(Ctx, Id) -> adv_grid:new(Ctx, Id).
+grid(Ctx, Id, Rows) -> adv_grid:new(Ctx, Id, Rows).
+grid(Ctx, Id, Rows, Opts) -> adv_grid:new(Ctx, Id, Rows, Opts).
+
+%% @doc An `array' view; see {@link adv_array}.
+array(Ctx, Id) -> adv_array:new(Ctx, Id).
+array(Ctx, Id, Items) -> adv_array:new(Ctx, Id, Items).
+array(Ctx, Id, Items, Opts) -> adv_array:new(Ctx, Id, Items, Opts).
+
+%% @doc A `map' view (key/value pairs, good for registers); see {@link adv_map}.
+map(Ctx, Id) -> adv_map:new(Ctx, Id).
+map(Ctx, Id, Entries) -> adv_map:new(Ctx, Id, Entries).
+map(Ctx, Id, Entries, Opts) -> adv_map:new(Ctx, Id, Entries, Opts).
+
+%% @doc A `tree' view; see {@link adv_tree}.
+tree(Ctx, Id) -> adv_tree:new(Ctx, Id).
+tree(Ctx, Id, Nodes) -> adv_tree:new(Ctx, Id, Nodes).
+tree(Ctx, Id, Nodes, Opts) -> adv_tree:new(Ctx, Id, Nodes, Opts).
+
+%% @doc A `graph' view; see {@link adv_graph}. `Data': `{Nodes, Edges}'.
+graph(Ctx, Id) -> adv_graph:new(Ctx, Id).
+graph(Ctx, Id, Data) -> adv_graph:new(Ctx, Id, Data).
+graph(Ctx, Id, Data, Opts) -> adv_graph:new(Ctx, Id, Data, Opts).
+
+%% @doc A `code' view; see {@link adv_code}. `Opts' may hold `pc'.
+code(Ctx, Id) -> adv_code:new(Ctx, Id).
+code(Ctx, Id, Lines) -> adv_code:new(Ctx, Id, Lines).
+code(Ctx, Id, Lines, Opts) -> adv_code:new(Ctx, Id, Lines, Opts).
+
+%% @doc A `memory' view; see {@link adv_memory}. `Opts' may hold `base'.
+memory(Ctx, Id) -> adv_memory:new(Ctx, Id).
+memory(Ctx, Id, Cells) -> adv_memory:new(Ctx, Id, Cells).
+memory(Ctx, Id, Cells, Opts) -> adv_memory:new(Ctx, Id, Cells, Opts).
+
+%% @doc A `series' view; see {@link adv_series}.
+series(Ctx, Id) -> adv_series:new(Ctx, Id).
+series(Ctx, Id, Series) -> adv_series:new(Ctx, Id, Series).
+series(Ctx, Id, Series, Opts) -> adv_series:new(Ctx, Id, Series, Opts).
+
+%% @doc A `text' view; see {@link adv_text}.
+text(Ctx, Id) -> adv_text:new(Ctx, Id).
+text(Ctx, Id, Text) -> adv_text:new(Ctx, Id, Text).
+text(Ctx, Id, Text, Opts) -> adv_text:new(Ctx, Id, Text, Opts).
+
+%% @doc A custom-kind view; see {@link adv_custom}.
+custom(Ctx, Kind, Id) -> adv_custom:new(Ctx, Kind, Id).
+custom(Ctx, Kind, Id, Data) -> adv_custom:new(Ctx, Kind, Id, Data).
+custom(Ctx, Kind, Id, Data, Opts) -> adv_custom:new(Ctx, Kind, Id, Data, Opts).
 
 %% ---------------------------------------------------------------------------- misc
 

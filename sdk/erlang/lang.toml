@@ -1,7 +1,7 @@
 # Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
 name = "erlang"
 display = "Erlang"
-tier = 1
+tier = 2
 language_version = "29.1"          # Erlang/OTP 29.1.3 (erts 17)
 min_version = "27.0"              # the stdlib `json` module is new in OTP 27
 toolchain = "mise.erlang.toml"
@@ -9,4 +9,5 @@ requires = ["escript", "erl"]
 dependencies = []
 host = ""
 host_version = ""
+t2 = "lite"                       # no per-view mirrors: every patch is sent at verbosity 2 and 3
 main = "main.erl"
