@@ -1,0 +1,26 @@
+%% Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check erlang`.
+%%! -pa {{sdk_rel}}/.adv/erlang/lib/adv/ebin {{sdk_rel}}/.adv/erlang/lib/user/ebin
+-module(main).
+-export([main/1]).
+
+-define(ESCAPES, <<"tab\there \"quoted\" back\\slash ✓ é"/utf8>>).
+
+main(Args) ->
+    adv:run(Args, fun part1/2, fun part2/2).
+
+part1(Input, Ctx) ->
+    Lines = adv:lines(Input),
+    case Lines of
+        [<<"FAIL">> | _] -> error("probe failure");
+        _ -> ok
+    end,
+    N = length(Lines),
+    adv:log(Ctx, "lines=~b", [N]),
+    adv:value(Ctx, lines, N),
+    Lib = lists:sum([lists:sum(C) || C <- user_lib:chunks([1, 2, 3], 2)]),
+    adv:log(Ctx, "lib=~b", [Lib]),
+    N.
+
+part2(_Input, Ctx) ->
+    adv:log(Ctx, ?ESCAPES),
+    ?ESCAPES.
