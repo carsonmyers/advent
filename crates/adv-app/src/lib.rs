@@ -53,8 +53,14 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum Command {
-    /// Re-run discovery and refresh progress.
+    /// Re-read the configuration, re-run discovery and refresh progress.
     Refresh,
+    /// Re-read the configuration levels (after the UI edited them, or the files changed): the
+    /// solution directories, templates and verbosities follow; provider settings (`aoc.*`) need
+    /// a restart.
+    ReloadConfig,
+    /// Forget the remembered solutions at or below this directory (nothing is deleted).
+    ForgetSolution(PathBuf),
     Open(PuzzleId),
     Close(PuzzleId),
     /// Run samples for a part (all samples if `sample` is `None`). `solution = None` → the
@@ -97,7 +103,8 @@ pub enum Command {
     /// parent folder become the next [`AppCore::new_solution_defaults`].
     Scaffold(ScaffoldRequest),
     /// "Open folder": remember the solution in this directory, or every solution below it, so
-    /// it is discovered from now on wherever it lives.
+    /// it is discovered from now on wherever it lives. A folder without any solution gets
+    /// [`Event::NoSolutionsFound`].
     AddSolutions(PathBuf),
     /// Validate + save a session token typed into the UI.
     Login {
@@ -125,6 +132,9 @@ pub enum Event {
     Scaffolded {
         dir: PathBuf,
     },
+    /// [`Command::AddSolutions`] found no `adv.toml` in or below this folder (a UI may offer to
+    /// add it as a solution directory or to create a solution there).
+    NoSolutionsFound(PathBuf),
     AuthRequired,
     LoggedIn {
         user: Option<String>,
@@ -335,7 +345,6 @@ pub struct AppCore {
     shared: Arc<Shared>,
     tx: tokio::sync::mpsc::UnboundedSender<Msg>,
     thread: Option<std::thread::JoinHandle<()>>,
-    project: Project,
     kinds: adv_viz::KindRegistry,
     labels: Labels,
     parts_per_puzzle: u8,
@@ -385,7 +394,7 @@ impl AppCore {
             rt.block_on(engine::run(inner, rx));
             rt.shutdown_timeout(std::time::Duration::from_secs(2));
         })?;
-        Ok(Self { shared, tx, thread: Some(thread), project, kinds, labels, parts_per_puzzle, provider })
+        Ok(Self { shared, tx, thread: Some(thread), kinds, labels, parts_per_puzzle, provider })
     }
 
     /// Non-blocking.
@@ -415,8 +424,10 @@ impl AppCore {
         Some(f(&guard.session))
     }
 
-    pub fn project(&self) -> &Project {
-        &self.project
+    /// The project, with the configuration as loaded last (a clone; see
+    /// [`Command::ReloadConfig`]).
+    pub fn project(&self) -> Project {
+        engine::read(&self.shared.project).clone()
     }
 
     /// View-kind registry used for timelines (builtin + custom kinds).
@@ -452,7 +463,7 @@ impl AppCore {
 
     /// Template names available for [`Command::Scaffold`].
     pub fn templates(&self) -> Vec<String> {
-        adv_core::scaffold::list_templates(&self.project)
+        adv_core::scaffold::list_templates(&self.project())
     }
 
     /// Tell the engine the user is looking at `set` (e.g. it was expanded or selected in the

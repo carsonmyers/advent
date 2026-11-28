@@ -122,7 +122,8 @@ Adding another event means implementing `Provider`, plus its HTML or API parsing
 
 ```
 <project root>/            (nearest ancestor containing .adv/; created by `adv init`)
-├─ .adv/config.toml        ProjectConfig (committed): solution roots, templates dir, verbosities, AoC UA/throttle
+├─ .adv/config.toml        local configuration level (committed): overrides the user and system levels per key
+│                          (solution roots, templates dir, verbosities, AoC UA/throttle); see adv_core::config
 ├─ .adv/state.toml         State: last solution per part, CLI cursor, submissions, solved parts, open tabs
 ├─ .adv/cache/aoc/<y>/<dd>/{input.txt, description.html, samples.toml}   (never commit: AoC content)
 ├─ .adv/puzzles/aoc/<y>/<dd>/samples.toml   your sample overrides / additions (take precedence)

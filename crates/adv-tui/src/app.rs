@@ -755,6 +755,7 @@ impl App {
             }
             Event::Notice(m) => self.notice(m),
             Event::Error(m) => self.error(m),
+            Event::NoSolutionsFound(dir) => self.error(format!("no solutions (adv.toml) found in {}", dir.display())),
         }
     }
 }

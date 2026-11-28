@@ -4,11 +4,13 @@
 
 use adv_app::{AppCore, AppOptions, Services};
 use adv_auth::{AuthError, Credential, CredentialSource, CredentialStore, SaveTarget, TokenValidator};
+use adv_core::config::{ConfigLevel, ConfigSources, UserSource};
 use adv_core::doc::{Block, Doc, Inline};
 use adv_core::provider::*;
 use adv_core::samples::{Sample, SampleSet, SampleSource};
 use adv_core::{EventId, PartRef, Project, ProjectConfig, PuzzleId};
 use adv_gui::AdvApp;
+use adv_gui::modals::EmptyFolderChoice;
 use chrono::{DateTime, Utc};
 use egui::{Context, Pos2, RawInput, Rect, vec2};
 use std::collections::BTreeMap;
@@ -150,7 +152,7 @@ fn start(project: &Project, authed: bool) -> AppCore {
 }
 
 fn project(tmp: &Path) -> Project {
-    let project = Project::init(tmp, ProjectConfig::default()).unwrap();
+    let project = Project::init_with(tmp, ProjectConfig::default(), &sources(tmp)).unwrap();
     let fake = FAKE.replace('\\', "/");
     write(
         &project.root.join(SOL).join("adv.toml"),
@@ -167,6 +169,17 @@ fn project(tmp: &Path) -> Project {
         ),
     );
     project
+}
+
+/// User and system levels inside the temp dir (never the machine's real configuration).
+fn sources(tmp: &Path) -> ConfigSources {
+    ConfigSources {
+        system: Some(tmp.join("system-config").join("config.toml")),
+        user: Some(UserSource {
+            config_file: tmp.join("user-config").join("config.toml"),
+            data_dir: tmp.join("user-data"),
+        }),
+    }
 }
 
 fn input() -> RawInput {
@@ -273,6 +286,63 @@ fn setup_screen_without_solution_dirs() {
     assert!(has(&texts, "Where are your solutions?"), "{texts:?}");
     assert!(has(&texts, "Use this folder"), "{texts:?}");
     assert!(!cfg.exists(), "nothing written before the folder is chosen");
+    // The configuration window is reachable before any solution directory exists.
+    app.open_config();
+    let texts = frames_until(&ctx, &mut app, 5, |t| has(t, "Solution directories"));
+    assert!(app.config_open());
+    assert!(has(&texts, "Configuration") && has(&texts, "Solution directories"), "{texts:?}");
+    assert!(has(&texts, "not in a local project") && has(&texts, "Create"), "{texts:?}");
+    assert!(!cfg.exists(), "opening the window writes nothing");
+}
+
+#[test]
+fn config_window_and_an_empty_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = project(tmp.path());
+    let core = start(&project, true);
+    let mut app = AdvApp::with_core(core);
+    let ctx = Context::default();
+    frames_until(&ctx, &mut app, 10, |t| has(t, "fake (rust)"));
+
+    // Every level is listed with its file and the values with their origin.
+    app.open_config();
+    let texts = frames_until(&ctx, &mut app, 5, |t| has(t, "Settings in effect"));
+    assert!(app.config_open());
+    for want in ["local", "user", "system", "aoc.throttle_secs", "default", "Show in folder", "Create", "Terminal"] {
+        assert!(has(&texts, want), "missing {want:?}: {texts:?}");
+    }
+    assert!(has(&texts, &project.root.join("solutions").display().to_string()), "{texts:?}");
+
+    // "Open folder…" on a folder without solutions asks what to do instead of failing.
+    let empty = tmp.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    app.core().unwrap().send(adv_app::Command::AddSolutions(empty.clone()));
+    let texts = frames_until(&ctx, &mut app, 10, |t| has(t, "No solutions in this folder"));
+    assert!(has(&texts, "Add as solution directory") && has(&texts, "New solution here…"), "{texts:?}");
+    assert_eq!(app.empty_folder_dialog(), Some(empty.clone()));
+    app.choose_empty_folder(EmptyFolderChoice::AddAsDirectory(ConfigLevel::Local));
+    assert!(app.empty_folder_dialog().is_none());
+    let cfg = std::fs::read_to_string(project.config_path()).unwrap();
+    assert!(cfg.contains(&empty.display().to_string().replace('\\', "/")), "{cfg}");
+    // The engine reloads the configuration and searches the new directory.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.core().unwrap().project().solution_roots().contains(&empty) {
+        assert!(Instant::now() < deadline, "the engine did not reload the configuration");
+        frame(&ctx, &mut app);
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    // The original solutions stay (the local level inherited the default directory).
+    frames_until(&ctx, &mut app, 10, |t| has(t, "fake (rust)"));
+
+    // "New solution here…": an empty folder becomes the solution folder itself.
+    let blank = tmp.path().join("blank");
+    std::fs::create_dir_all(&blank).unwrap();
+    app.core().unwrap().send(adv_app::Command::AddSolutions(blank.clone()));
+    frames_until(&ctx, &mut app, 10, |t| has(t, "No solutions in this folder"));
+    app.choose_empty_folder(EmptyFolderChoice::NewSolution);
+    let d = app.scaffold_dialog().expect("scaffold dialog");
+    assert_eq!(d.location, tmp.path().display().to_string());
+    assert_eq!(d.folder, "blank");
 }
 
 /// eframe storage in memory.

@@ -9,8 +9,9 @@ samples, scaffolds new solutions from templates and sniffs input shapes. It depe
 | file | key items |
 |---|---|
 | [src/ids.rs](src/ids.rs) | `EventId`, `PuzzleId` (`aoc/2025/03`), `PartRef` (`aoc/2025/03#2`), `SolutionId` (contract, wave 0) |
-| [src/config.rs](src/config.rs) | `Project::locate` (a local project via `find`, else the per-user one via `user`/`user_at`), `find` (walk up to `.adv/`) / `open` / `init` (idempotent, writes `.adv/.gitignore`) / `save_config`, `ProjectKind`, `user_dirs` (platform config/data dirs, `ADV_CONFIG_DIR`/`ADV_DATA_DIR`), `expand_home`, `add_solution_root`/`remove_solution_root`, `default_solution_parent` / `new_solution_parent` (state-aware: the parent used last), `discovery_roots` (solution roots + remembered solutions), `ProjectConfig` (+ `user_default`, `new_solution_dir`), path helpers |
-| [src/manifest.rs](src/manifest.rs) | `Manifest::load`/`parse`/`validate`/`parts`, `expand` / `expand_with` (`${ADV_ROOT}`, `${ADV_SOLUTION_DIR}`, `${ENV:NAME}`), `path_to_slash` |
+| [src/config.rs](src/config.rs) | Layered configuration (see below). `Project::locate` (a local project via `find`, else the per-user one via `user`/`user_at`), `find` (walk up to `.adv/`) / `open` / `init` (idempotent, writes `.adv/.gitignore` and a minimal local file); `*_with` variants take explicit `ConfigSources` (tests use `ConfigSources::none()`). `ConfigLevel` (`System < User < Local`), `Layer` (path, base, exists, table, unknown keys), `Project::layers`/`layer`/`level_path`/`level_writable`/`default_level`, `origin(key)`, `value(key)`, `resolve_key`, `reload`. Edits (format-preserving, validated, then reloaded): `set_value`, `unset_value`, `create_level_file`, `add_solution_root(dir, level)`, `remove_solution_root(dir, Option<level>)`. `CONFIG_KEYS` (`KeySpec`), `config_key`, `config_template`, `display_value`. `user_dirs` (`ADV_CONFIG_DIR`/`ADV_DATA_DIR`), `system_config_dir` (`ADV_SYSTEM_CONFIG_DIR`), `expand_home`, `default_solution_parent` / `new_solution_parent` (state-aware: the parent used last), `discovery_roots` (solution roots + remembered solutions), `solution_roots_by_level`, `ProjectConfig` (+ `user_default`, `defaults_for`, `new_solution_dir`), path helpers |
+| [src/tomledit.rs](src/tomledit.rs) | format-preserving `toml_edit` helpers for dotted keys: `parse_doc`, `get`, `set` (keeps the old value's decor; creates implicit parent tables), `remove` (drops emptied parents), `ValueKind::parse` (raw CLI text → typed value); for parsed tables: `lookup`, `leaf_keys`, `deep_merge` |
+| [src/manifest.rs](src/manifest.rs) | `Manifest::load`/`parse`/`validate`/`parts`, `expand` / `expand_with` (`${ADV_ROOT}`, `${ADV_SOLUTION_DIR}`, `${ENV:NAME}`), `path_to_slash`; editing (`adv solution`): `MANIFEST_KEYS`, `manifest_key_kind` (+ `run.env.NAME`/`build.env.NAME`), `edit_manifest` (validates with `parse` before writing), `set_manifest_value`, `unset_manifest_value`, `add_solves` (merges parts into an existing entry), `remove_solves` |
 | [src/registry.rs](src/registry.rs) | `Registry::discover` (ignore-crate walk via `find_manifests`), `scan` ("open folder": the dir itself if it is a solution, else every solution below it), `from_manifests`, `candidates`, `owner_of`, `SKIP_DIRS` |
 | [src/run.rs](src/run.rs) | `Runner::start` → `RunHandle`, `run_to_end`, `RunEvent`, `RunOutcome`, `RunLimits`, `resolve_program` (PATH + PATHEXT) |
 | [src/verdict.rs](src/verdict.rs) | `Expected`, `Verdict`, `judge` |
@@ -25,6 +26,20 @@ samples, scaffolds new solutions from templates and sniffs input shapes. It depe
 
 ## Data flow & concurrency model
 Everything is synchronous and pure except the runner.
+
+- **Configuration levels.** `Project` loads up to three files (`Layer`s, least specific first): system
+  (`system_config_dir()/config.toml`), user (`user_dirs().0/config.toml`), and local (`<root>/.adv/config.toml`,
+  local projects only). Each is parsed as a `toml::Table`. They are `deep_merge`d over
+  `ProjectConfig::defaults_for(kind)` (tables per key, arrays replaced whole), then deserialized; an error names the
+  file at fault. `origin(key)` is the most specific layer containing the key (`None` = default). Relative paths
+  resolve against their origin's `base`: the project root for local, the per-user data dir for user and system,
+  the root for defaults (`resolve_key`). Missing files are empty layers; nothing is written by loading.
+- **Editing a level** (`edit_level`, private). Read the file (a missing one starts empty), apply a `toml_edit` change,
+  re-merge with the other layers and deserialize (refusing an invalid result), create the directory, `atomic_write`,
+  `reload`. A new file gets the header, the values set, then every other `CONFIG_KEYS` entry commented out.
+  `add_solution_root` on a level without its own `solution_roots` seeds the list it inherits from the less specific
+  levels (the `["solutions"]` default only for the local level), rewriting relative entries from another base as
+  absolute ones. Unknown keys are kept, reported in `Layer::unknown_keys`, and removable with `unset_value`.
 
 - **Paths.** Roots and solution dirs are absolute and *lexically* normalised (`std::path::absolute`, no symlink
   resolution, no `\\?\` prefix). `SolutionId` is the manifest dir relative to the root with `/` separators (or the
@@ -71,9 +86,14 @@ Everything is synchronous and pure except the runner.
 
 ## Testing
 `cargo test -p adv-core` (offline; it needs no network and no other languages):
-- Unit tests (32):
-  - manifest parsing, validation errors and expansion
-  - project find, init and config round-trip
+- Unit tests (44):
+  - manifest parsing, validation errors and expansion; format-preserving manifest edits (`set`/`unset`/`solves`,
+    invalid results refused)
+  - project find, init (minimal local file) and the configuration levels: per-key precedence across system/user/
+    local, origins, per-level path bases, unknown keys, validated edits that keep comments, solution-root add/remove
+    (missing dirs, the written form, inherited seeds), `CONFIG_KEYS` covering every `ProjectConfig` field, the
+    template round-trip
+  - `tomledit` set/remove keeping comments, `ValueKind` parsing, merging
   - discovery on tempfile fixture trees: arbitrary nesting, two solutions for one puzzle, a broken and an invalid
     manifest, ignored `target/`, `node_modules/`, a hidden dir and a `.gitignore`d dir, and a duplicate name
   - `owner_of`

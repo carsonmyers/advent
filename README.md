@@ -54,19 +54,41 @@ adv solve                      # run your real input; offers to submit an unknow
 adv                            # the TUI: browse years/days, open puzzles, watch runs live
 ```
 
-**Configuration:** adv reads a per-user `config.toml` from the platform's config directory and
-keeps its data (puzzle cache, state, the installed SDK and templates) in the data directory:
+**Configuration:** like git, adv reads up to three `config.toml` files and merges them **per key**.
+The most specific file that sets a key wins: **local** (`.adv/config.toml` of a local project,
+below) > **user** > **system** > built-in defaults. adv keeps its data (puzzle cache, state, the
+installed SDK and templates) in the per-user data directory:
 
-| platform | config | data |
-|---|---|---|
-| Windows | `%APPDATA%\adv\config\config.toml` | `%APPDATA%\adv\data` |
-| Linux | `~/.config/adv/config.toml` | `~/.local/share/adv` |
-| macOS | `~/Library/Application Support/adv/config.toml` | same folder |
+| platform | user config | system config | data |
+|---|---|---|---|
+| Windows | `%APPDATA%\adv\config\config.toml` | `%PROGRAMDATA%\adv\config.toml` | `%APPDATA%\adv\data` |
+| Linux | `~/.config/adv/config.toml` | `/etc/adv/config.toml` | `~/.local/share/adv` |
+| macOS | `~/Library/Application Support/adv/config.toml` | `/Library/Application Support/adv/config.toml` | same folder as the user config |
 
-`solution_roots` in it lists the directories searched for solutions. List as many as you like, in
-any layout: each solution's `adv.toml` says which puzzles it solves. `adv config` shows what's in
-use; `adv config add-dir [DIR]` / `adv config remove-dir DIR` edit the list. `ADV_CONFIG_DIR` and
-`ADV_DATA_DIR` override the two locations.
+Relative paths in the local file are relative to the project; relative paths in the user and system
+files are relative to the data directory. `ADV_CONFIG_DIR`, `ADV_DATA_DIR` and
+`ADV_SYSTEM_CONFIG_DIR` override the locations (an empty `ADV_SYSTEM_CONFIG_DIR` disables the system
+level).
+
+```sh
+adv config                                  # every file, and every value with the level it comes from
+adv config keys                             # the keys and what they do
+adv config get aoc.throttle_secs --show-origin
+adv config set aoc.user_agent "adv (contact: me@example.com)" --user
+adv config unset templates_dir --local      # fall back to the user/system value
+adv config add-dir ~/advent [--user]        # a directory searched for solutions
+adv config remove-dir ~/advent              # from every level that lists it; also forgets remembered solutions in it
+adv config edit [--local|--user|--system]   # open the file in $VISUAL/$EDITOR (created with every key commented out)
+```
+
+Writes go to the local level inside a local project, else to the user level. Pass `--local`,
+`--user` or `--system` to choose; the system level may need administrator/root rights. Edits keep the
+file's comments, and an invalid value is refused before anything is written.
+
+`solution_roots` lists the directories searched for solutions. List as many as you like, in any
+layout: each solution's `adv.toml` says which puzzles it solves. Like every other key, the list comes
+whole from one level: a local project's own list replaces the user's, and `adv config` shows the
+others as overridden.
 
 **Where solutions live:** besides the solution roots, adv remembers every solution you create and
 every one you add with **Open folder…** (GUI) or `adv add DIR` (CLI), wherever it is. Opening a
@@ -77,8 +99,22 @@ last. Without one, it defaults to `new_solution_dir` in the config, else the fir
 The template you used last is preselected too.
 
 **Local projects:** a directory containing `.adv/` (made by `adv init`) is a self-contained project.
-When you run adv at or below one, it uses that directory's `.adv/config.toml`, cache and state
-instead of the per-user ones. This repository is one, which is how the tests and `examples/` run.
+When you run adv at or below one, it uses that directory's cache and state instead of the per-user
+ones, and its `.adv/config.toml` adds the local configuration level. `adv init` writes only
+`solution_roots` there (with every other key listed, commented out), so your user settings, such as
+the User-Agent contact, keep applying. This repository is one, which is how the tests and `examples/` run.
+
+**Editing a solution:** `adv solution` shows a solution's `adv.toml` and whether adv discovers it.
+It works on the nearest `adv.toml` at or above the current directory, or the one `--dir PATH` points at:
+
+```sh
+adv solution                                # show it, and how it is discovered
+adv solution set description "BFS, part 2 reuses part 1"
+adv solution set run.command "python -O main.py"     # lists: a TOML array, or words
+adv solution set run.env.PYTHONPATH ../lib
+adv solution solves add -y 2025 -d 4 -p 1,2
+adv solution --dir solutions/fast edit      # open it in $VISUAL/$EDITOR
+```
 
 **Logging in:** AoC has no API tokens, so adv uses your browser's `session` cookie. Choose how to provide it:
 - **Paste it:** `adv auth login` opens the site and shows where to copy the cookie from (DevTools → Application/Storage → Cookies → `session`). The token is checked against the site, then stored in your OS keyring, or in a file with `--file`.
@@ -178,8 +214,11 @@ where you left off and moves on to the next part or day once a part is accepted.
 | `adv fetch` | download the description and input ahead of time |
 | `adv auth login [--browser] [--file [PATH]]` · `status` · `logout` | credentials |
 | `adv init` | create a local project (`.adv/`) in the current directory |
-| `adv config [add-dir DIR \| remove-dir DIR]` | show the configuration in use, or edit its solution directories |
+| `adv config [show \| keys \| get \| set \| unset \| add-dir \| remove-dir \| path \| init \| edit]` | show the configuration (every level, every value's origin) or edit one level (`--local`/`--user`/`--system`) |
+| `adv solution [--dir PATH] [show \| get \| set \| unset \| solves add\|remove \| path \| edit]` | show or edit a solution's `adv.toml` |
 
+- The puzzle options `-y YEAR`, `-d DAY`, `-p PART`, `-s SOLUTION` and `-v` go after the verbs that
+  use them (`adv check -y 2025 -d 3`). Without a verb, `adv -y 2025 -d 3` opens that puzzle in the TUI.
 - `-v` shows logs, and `-vv` also prints the final grid/array/map views as text.
 - `--no-color` (or `NO_COLOR`) turns off colors.
 - `ADV_OFFLINE=1` never contacts the site.
@@ -214,7 +253,14 @@ from a terminal returns right away.
 The GUI has the same model as the TUI:
 - **Tree panel:** years, days and solutions. Right-click → New solution… (template, name,
   location with **Browse…**, folder name, puzzle and parts; the template and location are remembered).
-- **Open folder…** (top bar): add the solution in a folder, or every solution below it.
+- **Open folder…** (top bar): add the solution in a folder, or every solution below it. A folder with
+  no solution in it offers to add it as a solution directory (at the level you pick) or to create a
+  new solution there.
+- **⚙ Config** (top bar, and on the first-run screen): the local, user and system files, each with
+  **Create** (written with every key listed, commented out), **Open**, **Open with…** (Windows) /
+  **Open in text editor** (macOS), **Show in folder** and **Terminal**. Below them: the values in
+  effect and the level each comes from, the solution directories of every level (add and remove), and
+  the remembered solutions (forget). Values themselves are edited in the files or with `adv config set`.
 - **Puzzle tabs:** one per open puzzle, each with:
   - a resizable description panel
   - an editable samples panel
@@ -258,6 +304,6 @@ Not yet verified:
 - **Python 3.10:** the Python SDK was tested on 3.12 and 3.14 only.
 
 ### Etiquette
-- **User-Agent:** AoC asks automated tools to identify themselves, so set `aoc.user_agent` in `.adv/config.toml` to include your contact details.
+- **User-Agent:** AoC asks automated tools to identify themselves, so set `aoc.user_agent` to include your contact details (`adv init` and the first `adv config add-dir` ask; or `adv config set aoc.user_agent "…" --user`).
 - **Request rate:** adv throttles requests (3 s apart by default), caches everything, and never re-downloads your input.
 - **Don't commit `.adv/cache`:** puzzle text and inputs must not be redistributed. The default `.gitignore` already excludes it.

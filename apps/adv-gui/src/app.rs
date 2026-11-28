@@ -4,14 +4,15 @@
 //! Per frame ([`AdvApp::show`]): drain core events → top bar → list panel → sync the dock with
 //! `open_sessions()` → dock area (tabs) → dialogs → toasts → apply the collected [`Action`]s.
 
+use crate::config_window::{ConfigWindow, add_solution_dir};
 use crate::list::{ListCtx, list_ui, list_view, year_entries, year_picker_ui};
 use crate::logic::{self, Tone};
-use crate::modals::{DialogResult, LoginDialog, ScaffoldDialog, SubmitDialog};
+use crate::modals::{DialogResult, EmptyFolderChoice, EmptyFolderDialog, LoginDialog, ScaffoldDialog, SubmitDialog};
 use crate::tab::{TabCtx, TabState, tab_title, tab_ui};
 use crate::toasts::Toasts;
 use crate::{Action, tone_color};
 use adv_app::{AppCore, Command, Event, TreeModel, days};
-use adv_core::config::ProjectKind;
+use adv_core::config::{ConfigLevel, ProjectKind};
 use adv_core::{Project, PuzzleId, SolutionId};
 use adv_viz_egui::EguiRegistry;
 use egui::{RichText, Ui};
@@ -62,6 +63,8 @@ pub struct AdvApp {
     theme_dirty: bool,
     /// The persisted year, used to pick the year when a workspace starts.
     preferred_year: Option<u32>,
+    /// The configuration window opened from the setup screen (the workspace has its own).
+    setup_config: Option<ConfigWindow>,
 }
 
 enum Screen {
@@ -86,9 +89,7 @@ fn setup_project(project: Option<Box<Project>>, dir: &str) -> Result<Project, St
     if dir.as_os_str().is_empty() || !dir.is_absolute() {
         return Err("enter an absolute folder path".into());
     }
-    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
-    project.add_solution_root(&dir);
-    project.save_config().map_err(|e| format!("could not save {}: {e}", project.config_path().display()))?;
+    add_solution_dir(&mut project, &dir, ConfigLevel::User)?;
     Ok(project)
 }
 
@@ -116,6 +117,8 @@ struct Workspace {
     submit: Option<SubmitDialog>,
     scaffold: Option<ScaffoldDialog>,
     login: Option<LoginDialog>,
+    config: Option<ConfigWindow>,
+    empty_folder: Option<EmptyFolderDialog>,
 }
 
 /// Renderer registry: builtin + custom (`asm`, …) kinds.
@@ -157,7 +160,51 @@ impl Workspace {
             submit: None,
             scaffold: None,
             login: None,
+            config: None,
+            empty_folder: None,
         }
+    }
+
+    /// Act on the empty-folder dialog's choice.
+    fn empty_folder_choice(&mut self, choice: EmptyFolderChoice, toasts: &mut Toasts) {
+        let Some(dialog) = &self.empty_folder else { return };
+        let dir = dialog.dir.clone();
+        let now = Instant::now();
+        match choice {
+            EmptyFolderChoice::Open => return,
+            EmptyFolderChoice::Cancel => {}
+            EmptyFolderChoice::AddAsDirectory(level) => {
+                let mut project = self.core.project();
+                match add_solution_dir(&mut project, &dir, level) {
+                    Ok(m) => {
+                        toasts.push(m, Tone::Good, now);
+                        self.core.send(Command::ReloadConfig);
+                        if let Some(w) = &mut self.config {
+                            w.refresh();
+                        }
+                    }
+                    Err(e) => toasts.push(e, Tone::Bad, now),
+                }
+            }
+            EmptyFolderChoice::NewSolution => {
+                let year = self.year.unwrap_or_else(|| chrono::Datelike::year(&chrono::Utc::now()) as u32);
+                let id =
+                    self.dock.find_active_focused().map(|(_, t)| t.clone()).unwrap_or_else(|| PuzzleId::aoc(year, 1));
+                let mut defaults = self.core.new_solution_defaults();
+                defaults.parent = Some(dir.clone());
+                let mut d =
+                    ScaffoldDialog::new(self.core.templates(), &id, None, self.core.parts_per_puzzle(), &defaults);
+                // An empty folder becomes the solution itself; otherwise the solution goes inside.
+                let empty = std::fs::read_dir(&dir).map(|mut r| r.next().is_none()).unwrap_or(false);
+                if empty && let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) {
+                    d.location = parent.display().to_string();
+                    d.folder = name.to_string_lossy().into_owned();
+                    d.folder_edited = true;
+                }
+                self.scaffold = Some(d);
+            }
+        }
+        self.empty_folder = None;
     }
 
     fn refresh_tree(&mut self) {
@@ -216,6 +263,9 @@ impl Workspace {
                     toasts.push(text, tone, now);
                 }
                 Event::Scaffolded { dir } => toasts.push(format!("Created {}", dir.display()), Tone::Good, now),
+                Event::NoSolutionsFound(dir) => {
+                    self.empty_folder = Some(EmptyFolderDialog::new(dir, &self.core.project()));
+                }
                 Event::SessionChanged(_) | Event::Run { .. } => {}
             }
         }
@@ -269,6 +319,13 @@ impl Workspace {
                     && let Some(dir) = rfd::FileDialog::new().set_title("Open solutions").pick_folder()
                 {
                     actions.push(Action::Send(Command::AddSolutions(dir)));
+                }
+                if ui
+                    .button("⚙ Config")
+                    .on_hover_text("configuration files, solution directories and the values in effect")
+                    .clicked()
+                {
+                    actions.push(Action::OpenConfig);
                 }
                 ui.separator();
                 let color = match self.auth {
@@ -377,6 +434,23 @@ impl Workspace {
                 }
             }
         }
+        if let Some(d) = &mut self.empty_folder {
+            let choice = d.ui(&ctx);
+            self.empty_folder_choice(choice, toasts);
+        }
+        if let Some(w) = &mut self.config {
+            let out = w.ui(&ctx);
+            if out.reload {
+                actions.push(Action::Send(Command::ReloadConfig));
+            }
+            for dir in out.forget {
+                w.forgotten(&dir);
+                actions.push(Action::Send(Command::ForgetSolution(dir)));
+            }
+            if out.closed {
+                self.config = None;
+            }
+        }
 
         self.apply(actions);
     }
@@ -407,6 +481,11 @@ impl Workspace {
                     self.scaffold = Some(ScaffoldDialog::new(templates, &id, part, ppp, &defaults));
                 }
                 Action::Submit(d) => self.submit = Some(d),
+                Action::OpenConfig => {
+                    if self.config.is_none() {
+                        self.config = Some(ConfigWindow::new(self.core.project(), true));
+                    }
+                }
                 Action::Login => {
                     if self.login.is_none() {
                         self.login = Some(LoginDialog::new(LOGIN_SERVICE));
@@ -471,6 +550,7 @@ impl AdvApp {
             dark: true,
             theme_dirty: true,
             preferred_year: None,
+            setup_config: None,
         };
         match found {
             Ok(p) if p.solution_roots().is_empty() && !matches!(p.kind, ProjectKind::Local) => {
@@ -512,6 +592,7 @@ impl AdvApp {
             dark: true,
             theme_dirty: true,
             preferred_year: None,
+            setup_config: None,
         }
     }
 
@@ -598,6 +679,46 @@ impl AdvApp {
         matches!(&self.screen, Screen::Ready(w) if w.login.is_some())
     }
 
+    /// Open the configuration window (as the ⚙ Config button does).
+    pub fn open_config(&mut self) {
+        match &mut self.screen {
+            Screen::Ready(w) => w.apply(vec![Action::OpenConfig]),
+            Screen::Setup { project: Some(p), .. } => {
+                self.setup_config.get_or_insert_with(|| ConfigWindow::new((**p).clone(), false));
+            }
+            Screen::Setup { project: None, .. } => {}
+        }
+    }
+
+    pub fn config_open(&self) -> bool {
+        match &self.screen {
+            Screen::Ready(w) => w.config.is_some(),
+            Screen::Setup { .. } => self.setup_config.is_some(),
+        }
+    }
+
+    /// The folder of the open "No solutions in this folder" dialog.
+    pub fn empty_folder_dialog(&self) -> Option<PathBuf> {
+        match &self.screen {
+            Screen::Ready(w) => w.empty_folder.as_ref().map(|d| d.dir.clone()),
+            Screen::Setup { .. } => None,
+        }
+    }
+
+    /// Answer the "No solutions in this folder" dialog (as its buttons do).
+    pub fn choose_empty_folder(&mut self, choice: EmptyFolderChoice) {
+        if let Screen::Ready(w) = &mut self.screen {
+            w.empty_folder_choice(choice, &mut self.toasts);
+        }
+    }
+
+    pub fn scaffold_dialog(&self) -> Option<&ScaffoldDialog> {
+        match &self.screen {
+            Screen::Ready(w) => w.scaffold.as_ref(),
+            Screen::Setup { .. } => None,
+        }
+    }
+
     /// Draw one frame into the root `Ui`. Never blocks.
     pub fn show(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
@@ -606,6 +727,7 @@ impl AdvApp {
             self.theme_dirty = false;
         }
         let mut start: Option<Project> = None;
+        let mut open_config = false;
         match &mut self.screen {
             Screen::Ready(w) => w.ui(ui, &mut self.toasts, &mut self.dark, &mut self.theme_dirty),
             Screen::Setup { project, dir, error } => {
@@ -617,11 +739,14 @@ impl AdvApp {
                         ui.label(
                             "adv looks for solutions (folders with an adv.toml) in the folders you list.\n\
                              Pick one to start with; new solutions are created there. Add more later\n\
-                             with `adv config add-dir <DIR>` or by editing the config file.",
+                             in ⚙ Config, with `adv config add-dir <DIR>`, or by editing the config file.",
                         );
                         if let Some(p) = project.as_ref() {
                             ui.add_space(4.0);
                             ui.weak(format!("config: {}", p.config_path().display()));
+                            if ui.button("⚙ Configuration…").clicked() {
+                                open_config = true;
+                            }
                         }
                         ui.add_space(8.0);
                         ui.add(egui::TextEdit::singleline(dir).desired_width(420.0));
@@ -639,6 +764,27 @@ impl AdvApp {
                         }
                     });
                 });
+            }
+        }
+        if open_config {
+            self.open_config();
+        }
+        // The setup screen's configuration window: a solution directory added there starts the
+        // workspace.
+        if let Some(w) = &mut self.setup_config
+            && let Screen::Setup { project, .. } = &mut self.screen
+        {
+            let out = w.ui(&ctx);
+            if out.reload {
+                let p = w.project().clone();
+                if p.solution_roots().is_empty() {
+                    *project = Some(Box::new(p));
+                } else {
+                    start = Some(p);
+                }
+            }
+            if out.closed || start.is_some() {
+                self.setup_config = None;
             }
         }
         if let Some(p) = start {

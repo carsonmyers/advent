@@ -19,6 +19,7 @@ pub mod samples;
 pub mod scaffold;
 pub mod shape;
 pub mod state;
+pub mod tomledit;
 mod util;
 pub mod verdict;
 

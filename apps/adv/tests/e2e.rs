@@ -21,14 +21,22 @@ fn repo_root() -> PathBuf {
 }
 
 fn adv(dir: &Path, args: &[&str]) -> Output {
+    adv_in(dir, dir, args)
+}
+
+/// Run in `dir` with the user and system levels under `home`.
+fn adv_in(dir: &Path, home: &Path, args: &[&str]) -> Output {
     Command::new(ADV)
         .args(args)
         .current_dir(dir)
         .env("ADV_OFFLINE", "1")
         .env("NO_COLOR", "1")
-        // Never read or write the real per-user configuration.
-        .env("ADV_CONFIG_DIR", dir.join("user-config"))
-        .env("ADV_DATA_DIR", dir.join("user-data"))
+        // Never read or write the real per-user or system configuration.
+        .env("ADV_CONFIG_DIR", home.join("user-config"))
+        .env("ADV_DATA_DIR", home.join("user-data"))
+        .env("ADV_SYSTEM_CONFIG_DIR", home.join("system-config"))
+        .env_remove("VISUAL")
+        .env_remove("EDITOR")
         .env("ADV_AOC_SESSION_FILE", dir.join("no-such-token-file"))
         .env_remove("ADV_AOC_SESSION")
         .env_remove("RUST_LOG")
@@ -169,6 +177,122 @@ fn per_user_config_outside_a_project() {
 
     assert_code(&adv(dir.path(), &["config", "remove-dir", "solutions"]), 0);
     assert_code(&adv(dir.path(), &["config", "remove-dir", "solutions"]), 1);
+}
+
+#[test]
+fn config_levels_merge_and_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    // System, then user: the more specific level wins, per key.
+    assert_code(&adv(d, &["config", "set", "aoc.throttle_secs", "5", "--system"]), 0);
+    assert_code(&adv(d, &["config", "set", "templates_dir", "sys-tpl", "--system"]), 0);
+    let o = adv(d, &["config", "set", "aoc.throttle_secs", "4", "--user"]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("aoc.throttle_secs = 4.0 [user]"), "{}", text(&o).0);
+    let o = adv(d, &["config", "get", "aoc.throttle_secs", "--show-origin"]);
+    assert_code(&o, 0);
+    assert_eq!(text(&o).0.trim(), "user\t4.0");
+    assert_eq!(text(&adv(d, &["config", "get", "aoc.throttle_secs", "--system"])).0.trim(), "5.0");
+    assert_eq!(text(&adv(d, &["config", "get", "templates_dir", "--show-origin"])).0.trim(), "system\tsys-tpl");
+    assert_code(&adv(d, &["config", "get", "aoc.base_url", "--user"]), 1);
+    // Bad keys and values are refused.
+    assert_code(&adv(d, &["config", "set", "nope", "1"]), 1);
+    assert_code(&adv(d, &["config", "set", "sample_verbosity", "999"]), 1);
+    // Puzzle flags are not config options.
+    assert_code(&adv(d, &["config", "-y", "2025"]), 2);
+
+    // Inside a local project the local level joins in; `init` only writes solution_roots, so the
+    // user and system values keep applying.
+    let proj = d.join("proj");
+    std::fs::create_dir_all(&proj).unwrap();
+    let a = |args: &[&str]| adv_in(&proj, d, args);
+    assert_code(&a(&["init"]), 0);
+    let o = a(&["config"]);
+    assert_code(&o, 0);
+    let out = text(&o).0;
+    for want in ["local ", "user ", "system ", "aoc.throttle_secs  4.0  [user]", "templates_dir", "[system]"] {
+        assert!(out.contains(want), "missing {want:?} in:\n{out}");
+    }
+    assert!(out.contains("solution_roots") && out.contains("[\"solutions\"]  [local]"), "{out}");
+    assert_code(&a(&["config", "set", "aoc.throttle_secs", "1"]), 0);
+    assert_eq!(text(&a(&["config", "get", "aoc.throttle_secs", "--show-origin"])).0.trim(), "local\t1.0");
+    let o = a(&["config", "unset", "aoc.throttle_secs"]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("now 4.0 [user]"), "{}", text(&o).0);
+    // A user-level edit made inside the project warns that the local list wins here.
+    let o = a(&["config", "add-dir", "elsewhere", "--user"]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("the local level also sets solution_roots"), "{}", text(&o).0);
+    assert!(text(&a(&["config"])).0.contains("overridden:"));
+    // Stale keys are reported and can be removed.
+    let cfg = proj.join(".adv/config.toml");
+    let before = std::fs::read_to_string(&cfg).unwrap();
+    std::fs::write(&cfg, format!("{before}\nscaffold_pattern = \"x\"\n")).unwrap();
+    assert!(text(&a(&["config"])).0.contains("unknown key `scaffold_pattern`"));
+    assert_code(&a(&["config", "unset", "scaffold_pattern", "--local"]), 0);
+    assert!(!std::fs::read_to_string(&cfg).unwrap().contains("scaffold_pattern"));
+    assert!(std::fs::read_to_string(&cfg).unwrap().contains("# adv configuration: local level"), "comments kept");
+
+    // remove-dir also forgets a remembered solution (it is listed under "remembered").
+    let far = d.join("far");
+    std::fs::create_dir_all(&far).unwrap();
+    std::fs::write(
+        far.join("adv.toml"),
+        format!("name = 'far'\n[run]\ncommand = ['{}']\n[[solves]]\nyear = 2015\nday = 4\n", slash(Path::new(ECHO))),
+    )
+    .unwrap();
+    assert_code(&a(&["add", &slash(&far)]), 0);
+    assert!(text(&a(&["config"])).0.contains("remembered"));
+    let o = a(&["config", "remove-dir", &slash(&far)]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("forgot remembered solution"), "{}", text(&o).0);
+    assert!(!text(&a(&["list"])).0.contains("far"));
+    // A configured directory that no longer exists can be removed.
+    assert_code(&a(&["config", "add-dir", "gone"]), 0);
+    std::fs::remove_dir(proj.join("gone")).unwrap();
+    assert_code(&a(&["config", "remove-dir", "gone"]), 0);
+    assert_code(&a(&["config", "remove-dir", "gone"]), 1);
+
+    // Paths and file creation.
+    let o = a(&["config", "path", "--system"]);
+    assert_eq!(text(&o).0.trim(), d.join("system-config").join("config.toml").display().to_string());
+    assert_code(&adv(d, &["config", "path", "--local"]), 1);
+}
+
+#[test]
+fn solution_show_and_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path();
+    assert_code(&adv(d, &["init"]), 0);
+    add_echo(d, "echo");
+    let sol = d.join("solutions/echo");
+    let manifest = sol.join("adv.toml");
+    let before = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("# keep this comment\n{before}")).unwrap();
+
+    let o = adv(&sol, &["solution"]);
+    assert_code(&o, 0);
+    let out = text(&o).0;
+    assert!(out.contains("name        echo") && out.contains("aoc 2015 day 1 part 1,2"), "{out}");
+    assert!(out.contains("under the solution directory"), "{out}");
+
+    assert_code(&adv(d, &["solution", "--dir", "solutions/echo", "set", "description", "my echo"]), 0);
+    assert_code(&adv(d, &["solution", "set", "run.env.X", "1", "-C", "solutions/echo"]), 0);
+    assert_eq!(text(&adv(&sol, &["solution", "get", "description"])).0.trim(), "my echo");
+    assert_code(&adv(&sol, &["solution", "solves", "add", "-y", "2015", "-d", "2", "-p", "1"]), 0);
+    let text_now = std::fs::read_to_string(&manifest).unwrap();
+    assert!(text_now.starts_with("# keep this comment\n"), "{text_now}");
+    assert!(text_now.contains("X = \"1\"") && text_now.contains("day = 2"), "{text_now}");
+    let o = adv(d, &["list"]);
+    assert!(text(&o).0.contains("day 02"), "{}", text(&o).0);
+    // Invalid edits are refused and leave the file alone.
+    assert_code(&adv(&sol, &["solution", "set", "run.command", "cargo run"]), 1);
+    assert_code(&adv(&sol, &["solution", "unset", "name"]), 1);
+    assert_code(&adv(&sol, &["solution", "set", "nope", "x"]), 1);
+    assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text_now);
+    assert_code(&adv(&sol, &["solution", "solves", "remove", "-y", "2015", "-d", "2"]), 0);
+    // Not a solution.
+    assert_code(&adv(d, &["solution", "--dir", "nowhere"]), 1);
 }
 
 #[test]

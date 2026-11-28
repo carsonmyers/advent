@@ -211,7 +211,8 @@ fn write(path: &Path, text: &str) {
 impl Fixture {
     fn new(authed: bool) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let project = Project::init(tmp.path(), ProjectConfig::default()).unwrap();
+        let project =
+            Project::init_with(tmp.path(), ProjectConfig::default(), &adv_core::config::ConfigSources::none()).unwrap();
         let root = project.root.clone();
         write(&root.join(SOL).join("adv.toml"), &manifest("fake", 1, "[1, 2]", ""));
         write(&root.join(SOL).join("main.txt"), "v1\n");
@@ -686,7 +687,7 @@ fn created_and_added_solutions_are_remembered() {
             has(a, 2, "other-a")
                 && has(a, 2, "other-b")
                 && has(a, 3, "single")
-                && evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("no solutions")))
+                && evs.iter().any(|e| matches!(e, Event::NoSolutionsFound(d) if d.ends_with("empty-folder")))
         });
         assert!(evs.iter().any(|e| matches!(e, Event::Notice(m) if m.contains("added 2 solutions"))), "{evs:?}");
     }
@@ -694,6 +695,38 @@ fn created_and_added_solutions_are_remembered() {
     let app = fx.start();
     assert!(has(&app, 1, "away") && has(&app, 2, "other-a") && has(&app, 3, "single"));
     assert_eq!(app.new_solution_defaults().template.as_deref(), Some("fake"));
+}
+
+/// A solution directory added to the configuration by the UI is picked up on `ReloadConfig`;
+/// `ForgetSolution` drops a remembered one.
+#[test]
+fn reload_config_and_forget() {
+    let fx = Fixture::new(true);
+    let has = |a: &AppCore, day_index: usize, name: &str| {
+        a.tree().sets[0].puzzles[day_index].parts[0].solutions.iter().any(|s| s.name == name)
+    };
+    write(&fx.root.join("more/x/adv.toml"), &manifest("in-more", 3, "[1]", ""));
+    write(&fx.root.join("lone/adv.toml"), &manifest("lone", 4, "[1]", ""));
+    let app = fx.start();
+    assert!(!has(&app, 2, "in-more"));
+    let mut p = app.project();
+    assert!(p.add_solution_root(&fx.root.join("more"), adv_core::config::ConfigLevel::Local).unwrap());
+    app.send(Command::ReloadConfig);
+    wait(&app, 10, |a, _| has(a, 2, "in-more"));
+    assert_eq!(app.project().solution_roots().len(), 2);
+
+    app.send(Command::AddSolutions(fx.root.join("lone")));
+    wait(&app, 10, |a, _| has(a, 3, "lone"));
+    app.send(Command::ForgetSolution(fx.root.join("lone")));
+    wait(&app, 10, |a, _| !has(a, 3, "lone"));
+    app.send(Command::ForgetSolution(fx.root.join("lone")));
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("not a remembered"))));
+
+    // A broken configuration is reported and the previous one stays in effect.
+    std::fs::write(fx.root.join(".adv/config.toml"), "solution_roots = 3").unwrap();
+    app.send(Command::ReloadConfig);
+    wait(&app, 10, |_, evs| evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("not reloaded"))));
+    assert!(has(&app, 2, "in-more"));
 }
 
 #[test]

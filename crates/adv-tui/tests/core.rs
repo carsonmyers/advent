@@ -153,7 +153,8 @@ fn wait(app: &mut App, core: &AppCore, what: &str, mut done: impl FnMut(&App) ->
 #[test]
 fn opens_puzzle_runs_samples_and_renders_pass_and_scene() {
     let tmp = tempfile::tempdir().unwrap();
-    let project = Project::init(tmp.path(), ProjectConfig::default()).unwrap();
+    let project =
+        Project::init_with(tmp.path(), ProjectConfig::default(), &adv_core::config::ConfigSources::none()).unwrap();
     let sol = "solutions/2025/day01/fake";
     write(
         &project.root.join(sol).join("adv.toml"),

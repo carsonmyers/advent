@@ -9,10 +9,12 @@
 //! hands one over), so it can be driven headlessly with `egui::Context::run_ui` in tests.
 
 pub mod app;
+pub mod config_window;
 pub mod doc;
 pub mod list;
 pub mod logic;
 pub mod modals;
+pub mod os;
 pub mod tab;
 pub mod toasts;
 
@@ -39,6 +41,8 @@ pub enum Action {
     Submit(modals::SubmitDialog),
     /// Open the login dialog.
     Login,
+    /// Open the configuration window.
+    OpenConfig,
 }
 
 /// The color of a [`Tone`] in the current theme.

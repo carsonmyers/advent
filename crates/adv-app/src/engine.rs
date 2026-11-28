@@ -67,6 +67,8 @@ pub(crate) struct Shared {
     pub registry: RwLock<Arc<Registry>>,
     /// Defaults for the next new-solution dialog (from the state).
     pub new_solution: RwLock<NewSolutionDefaults>,
+    /// The project, with the configuration as loaded last.
+    pub project: RwLock<Project>,
 }
 
 impl Shared {
@@ -130,7 +132,6 @@ struct EngineState {
 
 pub(crate) struct Inner {
     pub shared: Arc<Shared>,
-    pub project: Project,
     provider: Arc<dyn Provider>,
     validator: Arc<dyn TokenValidator>,
     store: Arc<dyn adv_auth::CredentialStore>,
@@ -181,12 +182,12 @@ impl Inner {
             sessions: RwLock::new(HashMap::new()),
             registry: RwLock::new(Arc::new(registry)),
             new_solution: RwLock::new(new_solution),
+            project: RwLock::new(project.clone()),
         });
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             shared: shared.clone(),
             runner: Runner::new(project.root.clone()),
-            project,
             provider: services.provider,
             validator: services.validator,
             store: services.store,
@@ -248,13 +249,21 @@ impl Inner {
         read(&self.shared.registry).clone()
     }
 
+    /// The project as loaded last ([`Command::ReloadConfig`] re-reads its configuration; the
+    /// root and kind never change).
+    pub fn project(&self) -> Project {
+        read(&self.shared.project).clone()
+    }
+
     fn user_samples_path(&self, id: &PuzzleId) -> PathBuf {
-        self.project.puzzle_dir(&self.project.puzzles_dir(), id).join("samples.toml")
+        let p = self.project();
+        p.puzzle_dir(&p.puzzles_dir(), id).join("samples.toml")
     }
 
     /// The provider cache's input file (`.adv/cache/<event>/<set>/<puzzle:02>/input.txt`).
     fn input_path(&self, id: &PuzzleId) -> PathBuf {
-        self.project.puzzle_dir(&self.project.cache_dir(), id).join("input.txt")
+        let p = self.project();
+        p.puzzle_dir(&p.cache_dir(), id).join("input.txt")
     }
 
     fn service(&self) -> String {
@@ -281,7 +290,7 @@ impl Inner {
             st.dirty = false;
             st.state.clone()
         };
-        if let Err(e) = snapshot.save(&self.project.state_path()) {
+        if let Err(e) = snapshot.save(&self.project().state_path()) {
             self.emit(Event::Error(format!("saving state: {e}")));
         }
     }
@@ -383,8 +392,14 @@ impl Inner {
 
     fn command(self: &Arc<Self>, cmd: Command) {
         match cmd {
+            Command::ReloadConfig => {
+                self.reload_config();
+            }
+            Command::ForgetSolution(dir) => self.forget_solutions(&dir),
             Command::Refresh => {
-                self.rediscover();
+                if !self.reload_config() {
+                    self.rediscover();
+                }
                 for set in self.open_ids().iter().map(|id| id.set).collect::<BTreeSet<_>>() {
                     self.request_progress(set, true);
                 }
@@ -885,7 +900,7 @@ impl Inner {
                 expected: Some(Expected { correct: samples[i].expected.clone(), ..Default::default() }),
             })
             .collect();
-        self.start_batch(part.clone(), sol, items, self.project.config.sample_verbosity);
+        self.start_batch(part.clone(), sol, items, self.project().config.sample_verbosity);
     }
 
     fn run_real(self: &Arc<Self>, part: PartRef, solution: Option<SolutionId>) {
@@ -894,7 +909,7 @@ impl Inner {
         tokio::spawn(async move {
             let Some(text) = me.get_input(&part.puzzle).await else { return };
             let key = RunKey { solution: sol.id.clone(), input: InputKindKey::Real };
-            let verbosity = me.project.config.real_verbosity;
+            let verbosity = me.project().config.real_verbosity;
             me.start_batch(part, sol, vec![RunItem { key, text, expected: None }], verbosity);
         });
     }
@@ -1086,7 +1101,7 @@ impl Inner {
     }
 
     async fn scaffold(self: Arc<Self>, req: ScaffoldRequest) {
-        let project = self.project.clone();
+        let project = self.project();
         let template = req.template.clone();
         let res = tokio::task::spawn_blocking(move || adv_core::scaffold::scaffold(&project, &req)).await;
         match res {
@@ -1105,7 +1120,7 @@ impl Inner {
         let scan_dir = dir.clone();
         let found = tokio::task::spawn_blocking(move || adv_core::registry::scan(&scan_dir)).await.unwrap_or_default();
         if found.is_empty() {
-            return self.emit(Event::Error(format!("no solutions (adv.toml) found in {}", dir.display())));
+            return self.emit(Event::NoSolutionsFound(dir));
         }
         let added = self.with_state(|s| found.iter().filter(|d| s.remember_solution(d)).count());
         let msg = match (found.len(), added) {
@@ -1120,10 +1135,48 @@ impl Inner {
         }
     }
 
+    /// Re-read the configuration levels. On success the new-solution defaults, the watcher and
+    /// discovery follow the new configuration (returns `true`); on failure an error is emitted
+    /// and the previous configuration stays. Provider settings (`aoc.*`) are fixed at start.
+    fn reload_config(&self) -> bool {
+        let mut project = self.project();
+        let before = project.config.clone();
+        if let Err(e) = project.reload() {
+            self.emit(Event::Error(format!("configuration not reloaded: {e}")));
+            return false;
+        }
+        let aoc_changed = project.config.aoc != before.aoc;
+        *write(&self.shared.project) = project;
+        if aoc_changed {
+            self.emit(Event::Notice("Advent of Code settings (aoc.*) take effect after a restart".into()));
+        }
+        self.known_solutions_changed();
+        true
+    }
+
+    /// Forget the remembered solutions at or below `dir` (nothing is deleted).
+    fn forget_solutions(&self, dir: &std::path::Path) {
+        let forgot = self.with_state(|s| {
+            let gone: Vec<PathBuf> = s.known_solutions.iter().filter(|k| k.starts_with(dir)).cloned().collect();
+            for k in &gone {
+                s.forget_solution(k);
+            }
+            gone.len()
+        });
+        if forgot == 0 {
+            return self.emit(Event::Error(format!("{} is not a remembered solution", dir.display())));
+        }
+        self.emit(Event::Notice(match forgot {
+            1 => format!("forgot {}", dir.display()),
+            n => format!("forgot {n} solutions in {}", dir.display()),
+        }));
+        self.known_solutions_changed();
+    }
+
     /// The remembered solutions or new-solution defaults changed: refresh the defaults, watch the
     /// new directories and rediscover.
     fn known_solutions_changed(&self) {
-        let defaults = NewSolutionDefaults::from_state(&self.project, &lock(&self.st).state);
+        let defaults = NewSolutionDefaults::from_state(&self.project(), &lock(&self.st).state);
         *write(&self.shared.new_solution) = defaults;
         self.start_watcher();
         self.rediscover();
@@ -1132,7 +1185,8 @@ impl Inner {
     /// (Re)start the file watcher on [`Project::discovery_roots`].
     fn start_watcher(&self) {
         let Some(tx) = lock(&self.watch_tx).clone() else { return };
-        let roots = self.project.discovery_roots(&lock(&self.st).state);
+        let project = self.project();
+        let roots = project.discovery_roots(&lock(&self.st).state);
         let config = WatchConfig { roots, ..Default::default() };
         // Drop the old watcher first so two never report the same change.
         lock(&self.watcher).take();
@@ -1183,8 +1237,9 @@ impl Inner {
     // ---------------------------------------------------------------- discovery & watcher
 
     fn rediscover(&self) {
-        let roots = self.project.discovery_roots(&lock(&self.st).state);
-        let reg = Registry::discover(&self.project.root, &roots);
+        let project = self.project();
+        let roots = project.discovery_roots(&lock(&self.st).state);
+        let reg = Registry::discover(&project.root, &roots);
         let new_errors: Vec<String> = {
             let mut st = lock(&self.st);
             let current: HashSet<String> = reg.errors.iter().map(|(p, e)| format!("{}: {e}", p.display())).collect();

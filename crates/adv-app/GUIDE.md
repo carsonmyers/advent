@@ -79,9 +79,11 @@ events each tick; the waker is optional.
 | `PickSolution { part, solution }` | updates the selection and `state.last_solution`, re-runs the samples |
 | `SetSample` / `RemoveSample` | edits `.adv/puzzles/<event>/<set>/<dd>/samples.toml`. When that part has no user samples yet, it is first seeded from the session's merged samples, so extracted ones are kept. Set samples get `source = user`. Then the session samples are re-merged and re-run. Removing the last user sample of a part falls back to the extracted ones (`SampleSet::merged` rules) |
 | `Scaffold(req)` | `adv_core::scaffold::scaffold`, `Scaffolded`; the dir is remembered (`State::record_scaffold`: `known_solutions`, `last_template`, `last_solution_parent`), `new_solution_defaults` refreshed, watcher restarted, rediscovery |
-| `AddSolutions(dir)` | `adv_core::registry::scan` (the dir itself if it is a solution, else every solution below it); each is remembered in `known_solutions`; a `Notice` (or `Error` when none), watcher restart, rediscovery |
+| `AddSolutions(dir)` | `adv_core::registry::scan` (the dir itself if it is a solution, else every solution below it); each is remembered in `known_solutions`; a `Notice` (or `NoSolutionsFound(dir)` when none, which the GUI turns into a dialog and the TUI into an error), watcher restart, rediscovery |
+| `ForgetSolution(dir)` | drops the remembered solutions at or below `dir` from `known_solutions`; a `Notice` (or `Error` when none), watcher restart, rediscovery |
+| `ReloadConfig` | `Project::reload` into `Shared::project` (root and kind never change); new-solution defaults, watcher and discovery follow the new solution roots. A changed `aoc.*` gives a `Notice` (the provider keeps its settings until restart). A broken file gives an `Error` and the previous configuration stays |
 | `Login { token }` | `adv_auth::login_with_token` (keyring; if the keyring is unavailable, the default token file), then forced progress of the open sets, the startup fetches that needed a token (missing sets, the daily check) and missing descriptions |
-| `Refresh` | rediscovery + forced progress re-fetch (`refresh_progress`) for the sets of open puzzles |
+| `Refresh` | `ReloadConfig` (or, if the configuration does not load, plain rediscovery) + forced progress re-fetch (`refresh_progress`) for the sets of open puzzles |
 | `RefreshSet(set)` | manual per-set refresh: `Loading` at once (cached stars stay visible), a forced `refresh_progress` at the front of the fetch queue, then `Known` (new `fetched_at`) or `Failed(msg)`. The rebuild re-derives the set list (`provider.sets(now)`) and `locked` (`is_unlocked(now)`), so newly released puzzles appear. Offline: a `Notice`, nothing fetched |
 
 A new run in the same `(part, RunKey)` slot cancels the batch that owned the slot. Because a batch
@@ -170,7 +172,7 @@ solved twice elsewhere) and break "unknown ≠ 0". Once data exists, local solve
 
 ## Testing
 `cargo test -p adv-app` (offline, ~1 s), `cargo clippy -p adv-app --all-targets` (clean).
-* `tests/app.rs` (23 tests) uses a fake `Provider` (days 1–3 unlocked, canned description with
+* `tests/app.rs` (25 tests) uses a fake `Provider` (days 1–3 unlocked, canned description with
   samples written as a cached `description.html`, canned input written to the cache, scripted submit
   outcomes, authenticated iff the in-memory store holds a token; configurable sets, an in-memory
   progress cache, counters for `progress`/`refresh_progress`, a fetch log, max concurrency, a delay and
@@ -186,6 +188,9 @@ solved twice elsewhere) and break "unknown ≠ 0". Once data exists, local solve
     already rejected), RateLimited recorded
   * SetSample/RemoveSample persisting overrides (seeded) and re-running, with a Fail badge
   * Scaffold from a fixture template
+  * AddSolutions (one folder, many, none → `NoSolutionsFound`) remembered across restarts;
+    `ReloadConfig` picking up a solution root added through `Project::add_solution_root`, a broken file
+    reported with the old configuration kept; `ForgetSolution`
   * AuthRequired emitted once with the fake provider, and with the real `AocProvider` without a
     token (no request is made), then Login (bad → Error, good → LoggedIn, descriptions reload)
   * offline mode makes no provider calls

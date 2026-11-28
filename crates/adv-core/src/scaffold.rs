@@ -231,7 +231,8 @@ mod tests {
 
     fn project() -> (tempfile::TempDir, Project) {
         let tmp = tempfile::tempdir().unwrap();
-        let p = Project::init(tmp.path(), ProjectConfig::default()).unwrap();
+        let p =
+            Project::init_with(tmp.path(), ProjectConfig::default(), &crate::config::ConfigSources::none()).unwrap();
         let t = p.root.join("templates").join("py");
         std::fs::create_dir_all(t.join("src")).unwrap();
         std::fs::create_dir_all(t.join("target")).unwrap();

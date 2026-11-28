@@ -1186,3 +1186,25 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - Manifest validation rejects launcher run commands without `--` (`cargo run`, `dotnet run`, `npm run`, `pnpm run`,
   `cabal run`, `stack run`, `dune exec`, `zig build`). Every shipped template already passes; documented in README and
   the agent brief.
+
+## 2026-11-28 · main (configuration)
+- Layered configuration like git: system (`%PROGRAMDATA%\adv`, `/etc/adv`, `/Library/Application Support/adv`;
+  `ADV_SYSTEM_CONFIG_DIR`) < user < local (`.adv/config.toml`) < nothing, merged per key (arrays whole). Previously a
+  local project ignored the user file entirely. Relative paths resolve against their level's base. Format-preserving
+  edits through `toml_edit` (new workspace dependency, `adv_core::tomledit`), validated before writing. `adv init` now
+  writes only `solution_roots` (the other keys commented out), so user settings apply inside new projects. Existing
+  full local files still shadow everything; `adv config` shows that, and stale keys (e.g. `scaffold_pattern` in this
+  repo's file) are reported as unknown.
+- CLI: `adv config show|keys|get|set|unset|add-dir|remove-dir|path|init|edit` with `--local/--user/--system`.
+  `remove-dir` now also forgets remembered solutions, so the listed "remembered" entries can be removed (it used to fail
+  for them), and it works for directories that no longer exist. `-y/-d/-p/-s/-v` are no longer global: only puzzle
+  verbs take them (`adv config -y 1` is an error). The contact prompt saves the User-Agent at the user level.
+- New `adv solution [--dir PATH] show|keys|get|set|unset|solves add|remove|path|edit` for a solution's `adv.toml`.
+- Engine: `Command::ReloadConfig` (also done by `Refresh`), `Command::ForgetSolution`, `Event::NoSolutionsFound`
+  (was an `Error`); the project lives in `Shared::project` and `AppCore::project()` returns a clone.
+- GUI: ⚙ Config window (per-level Create/Open/Open with…/Show in folder/Terminal, values with origins, solution
+  directories add/remove per level, remembered solutions forget), reachable from the first-run screen too; "No
+  solutions in this folder" dialog (add as solution directory at a level, or new solution there); `os.rs` desktop
+  helpers with tested command builders. TUI: only shows the new event as before.
+- Tests isolate the machine's configuration (`ConfigSources::none()` / temp user+system dirs, and
+  `ADV_SYSTEM_CONFIG_DIR` in the e2e harness). The scaffold unit tests had been picking up the real user config.

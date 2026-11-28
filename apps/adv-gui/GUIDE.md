@@ -9,8 +9,30 @@ The crate is a library plus a binary: `src/main.rs` only creates the window, and
 in the library so the headless smoke test can drive it.
 
 ## UI tour
-- **Top bar:** `adv` with the provider's name, **⟳ Refresh** (`Command::Refresh`), **📂 Open folder…** (an `rfd` folder picker, then `Command::AddSolutions`), the auth status
-  (token found / logged in as … / not logged in), **Login…**, and a theme toggle (persisted).
+- **Top bar:** `adv` with the provider's name, **⟳ Refresh** (`Command::Refresh`, which also reloads the
+  configuration), **📂 Open folder…** (an `rfd` folder picker, then `Command::AddSolutions`), **⚙ Config**
+  (the configuration window), the auth status (token found / logged in as … / not logged in), **Login…**,
+  and a theme toggle (persisted).
+- **Configuration window** ([`config_window.rs`](src/config_window.rs), a resizable, scrolling `egui::Window`).
+  It holds its own `Project` clone, re-read after each edit and on **⟳ Reload**.
+  - **Files:** one block per level (local, user, system). Each shows its path, whether the file exists or is
+    read-only, and buttons: **Create** (`create_level_file`: header plus every key commented out) for a missing
+    file, otherwise **Open** (`open::that_detached`), **Open with…** (Windows) / **Open in text editor** (macOS),
+    **Show in folder**, then **Terminal** (in the file's folder, when it exists). Unknown keys are warned about.
+  - **Settings in effect:** every `CONFIG_KEYS` entry with its origin level and value (read-only).
+  - **Solution directories:** every level's `solution_roots` entries (`[level, overridden, missing]`) with
+    **Remove**, and **Add folder…** (`rfd`) with a level combo (writable levels only).
+  - **Remembered solutions** (workspace only) with **Forget** (`Command::ForgetSolution`).
+  - An edit is written at once through the adv-core API, and the workspace then sends `Command::ReloadConfig`.
+- **"No solutions in this folder"** (`EmptyFolderDialog`, on `Event::NoSolutionsFound`):
+  **Add as solution directory** in a chosen level (`add_solution_dir`, then `ReloadConfig`), **New solution
+  here…** (the scaffold dialog with this location; an empty folder becomes the solution folder itself), or
+  **Cancel**.
+- **Desktop integration** ([`os.rs`](src/os.rs)): pure builders return candidate `Launch`es per `Platform`, and
+  `run_first` starts the first that works. Open with: `rundll32 shell32.dll,OpenAs_RunDLL` (Windows), `open -t`
+  (macOS), none on Linux. Show in folder: `explorer /select,"…"`, `open -R`, or `dbus-send … FileManager1.ShowItems`
+  falling back to `xdg-open <parent>`. Terminal: `wt -d`, then PowerShell or cmd in a new console (Windows);
+  `open -a Terminal` (macOS); `$TERMINAL`, then the usual emulators with the folder as working directory (Unix).
 - **Left panel, the puzzle list** (built from the shared view-model
   [`adv_app::days`](../../crates/adv-app/GUIDE.md), one year at a time):
   - **Year picker** at the top: **◀** (older year), a combo showing `2024 · 11★` whose entries read
@@ -76,7 +98,8 @@ in the library so the headless smoke test can drive it.
 - **Setup:** `AdvApp::new` opens `Project::locate(cwd)` (a local `.adv/` project, else the per-user
   configuration). A per-user configuration with no `solution_roots` shows a setup screen instead of
   the workspace: a folder field (default `~/advent`) and **Use this folder**, which creates the
-  folder, adds it with `Project::add_solution_root`, saves the config and starts the engine. If the
+  folder, adds it to the user level (`add_solution_dir`) and starts the engine. **⚙ Configuration…**
+  opens the configuration window there too; adding a solution directory in it starts the workspace. If the
   config fails to load, the screen shows the error and a **Retry** button.
   `AdvApp::with_located` takes the lookup result directly (tests).
 
@@ -86,6 +109,8 @@ in the library so the headless smoke test can drive it.
 | [src/main.rs](src/main.rs) | `main` of the `advent` binary (a GUI-subsystem exe in release builds on Windows): `NativeOptions` (title "adv", `persist_window`), starts in the directory given as the first argument, else the current directory, and the creation callback that stores the `egui::Context` in a `OnceLock` read by the waker, starts `AppCore::start` with `kinds` = builtin + custom, restores the theme and checks the credential store once |
 | [src/lib.rs](src/lib.rs) | `Action` ([:27](src/lib.rs:27)), `tone_color`, `badge_ui`, `shape_texts` (test helper) |
 | [src/app.rs](src/app.rs) | `AdvApp` ([:56](src/app.rs:56)) with `new`, `with_core`, `load_settings`/`save_settings` ([:447](src/app.rs:447)), `year`/`set_year`, `show` ([:530](src/app.rs:530)); `THEME_KEY`, `YEAR_KEY` and the `eframe::App` impl; `CoreStarter`; `AuthStatus`; `egui_registry`/`kind_registry`; the private `Workspace` (`handle_events` [:150](src/app.rs:150), `sync_dock` [:198](src/app.rs:198), `ui` [:223](src/app.rs:223), `apply` [:349](src/app.rs:349); `year`, `fix_year`); `Viewer` (the `TabViewer`) |
+| [src/config_window.rs](src/config_window.rs) | `ConfigWindow` (`new`, `refresh`, `ui` → `ConfigOutput { reload, forget, closed }`, `forgotten`), `add_solution_dir`, `file_buttons` |
+| [src/os.rs](src/os.rs) | `Platform`, `Launch`, pure `open_with_commands`/`reveal_commands`/`terminal_commands`/`open_with_label`, `run_first`, `open_default`/`open_with`/`reveal`/`open_terminal` |
 | [src/list.rs](src/list.rs) | pure `year_entries(tree, now)`/`neighbours` → `YearEntry` (`short`/`long`, `loading`, `failed`, `refresh_hint`), `total_stars_text`, `relative_time`; `year_picker_ui` → `Vec<Action>` (`SelectSet`, `Send(RefreshSet)`); pure `list_view` → `RowView` (`stars: StarsView::{Glyphs, Unknown, Loading}`, `unread`) + `RowBody::{None, Single, Many}`, `stars_view`, `stars_text`; `list_ui` |
 | [src/tab.rs](src/tab.rs) | `TabState` ([:43](src/tab.rs:43), `list_part`), `SampleEditor`, `tab_ui` ([:154](src/tab.rs:154)), `samples_ui`, `output_ui` ([:404](src/tab.rs:404)), `log_ui`, `tab_title` |
 | [src/doc.rs](src/doc.rs) | `segments` (pure grouping of inlines), `doc_ui` ([:99](src/doc.rs:99)), `em_color` |
@@ -145,7 +170,7 @@ in the library so the headless smoke test can drive it.
 
 ## Testing
 `cargo test -p adv-gui` (about 1 s after the build) and `cargo clippy -p adv-gui --all-targets` (clean).
-- **Unit tests (27):**
+- **Unit tests (31):**
   - badges and durations
   - submit enablement for every verdict, running, no answer and solved
   - submit outcome texts
@@ -163,7 +188,9 @@ in the library so the headless smoke test can drive it.
   - scaffold dialog defaults and validation, the submit and login commands
   - toast expiry, cap and dismiss
   - the sample editor
-- **`tests/smoke.rs` (4):** a real `AppCore::start_with_services` over a temp project, with a fake provider,
+  - the setup form adding a folder to the user level
+  - `os.rs` command builders for Windows, macOS and Unix (quoting, raw args, fallbacks, `$TERMINAL`, file URIs)
+- **`tests/smoke.rs` (5):** a real `AppCore::start_with_services` over a temp project, with a fake provider,
   an in-memory credential store and the `adv-gui-fake-solution` process. It draws frames with
   `Context::run_ui` + `RawInput` (1400×900) and asserts on painted text shapes:
   - the list (year `2025 · 0★`, `Day 1`, `part 1`, the inline solution, `no solution`, no 2024 days) and the "No puzzle open" screen
@@ -171,7 +198,11 @@ in the library so the headless smoke test can drive it.
     solution, the log (stdout and stderr), and a real run's answer in the output area
   - the submit modal ("Submit answer?" / "Confirm submit")
   - `AuthRequired` → the login modal opens by itself
-  - the no-project screen
+  - the no-project screen, and the configuration window opened from it (nothing written)
+  - the configuration window (levels, values with origins, file buttons) over a project with temp user/system
+    levels; `AddSolutions` of an empty folder → the "No solutions in this folder" dialog → **Add as solution
+    directory** writes the local file and the engine reloads it; **New solution here…** prefills the scaffold
+    dialog (the empty folder becomes the solution folder)
   - the year picker: a persisted `adv.year` is restored (only 2024's days drawn), `set_year` switches
     and `save_settings` writes it back, and an unknown persisted year falls back to the default
 

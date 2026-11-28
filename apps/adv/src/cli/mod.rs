@@ -9,6 +9,7 @@ mod auth;
 mod challenge;
 mod check;
 mod config;
+mod editor;
 mod fetch;
 mod init;
 mod list;
@@ -16,6 +17,7 @@ mod new;
 mod output;
 mod progress;
 mod render;
+mod solution;
 mod solve;
 mod style;
 mod target;
@@ -33,6 +35,7 @@ use style::{Tone, paint};
 #[derive(Debug, Parser)]
 #[command(name = "adv", version, about = "Puzzle-solving companion (Advent of Code). Run without a verb for the TUI.")]
 pub struct Cli {
+    /// Without a verb: the puzzle the TUI opens (`-y` and `-d`).
     #[command(flatten)]
     pub target: TargetArgs,
     /// Disable colored output (also: a non-empty NO_COLOR env var, or stdout not a terminal).
@@ -42,23 +45,50 @@ pub struct Cli {
     pub command: Option<Verb>,
 }
 
-/// Puzzle selection shared by all verbs; missing values are resolved by `adv_core::cursor`.
+impl Cli {
+    /// Parse the command line; puzzle flags before a verb are an error (they go after the verbs
+    /// that take them: `adv check -y 2025`).
+    pub fn parse_args() -> Self {
+        Self::try_parse_args(std::env::args_os()).unwrap_or_else(|e| e.exit())
+    }
+
+    pub fn try_parse_args<I, T>(args: I) -> Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let cli = Self::try_parse_from(args)?;
+        let t = &cli.target;
+        let has_target =
+            t.year.is_some() || t.day.is_some() || t.part.is_some() || t.solution.is_some() || t.verbose > 0;
+        if cli.command.is_some() && has_target {
+            use clap::CommandFactory;
+            return Err(Self::command().error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "puzzle options (-y, -d, -p, -s, -v) go after the verb that uses them, e.g. `adv check -y 2025 -d 1`",
+            ));
+        }
+        Ok(cli)
+    }
+}
+
+/// Puzzle selection of the puzzle verbs; missing values are resolved by `adv_core::cursor`.
 #[derive(Debug, Clone, Args, Default)]
 pub struct TargetArgs {
     /// Year (AoC) / puzzle set.
-    #[arg(short = 'y', long, global = true)]
+    #[arg(short = 'y', long)]
     pub year: Option<u32>,
     /// Day / puzzle number.
-    #[arg(short = 'd', long, global = true)]
+    #[arg(short = 'd', long)]
     pub day: Option<u32>,
     /// Part (1 or 2).
-    #[arg(short = 'p', long, global = true)]
+    #[arg(short = 'p', long)]
     pub part: Option<u8>,
     /// Solution name (when a puzzle has several).
-    #[arg(short = 's', long, global = true)]
+    #[arg(short = 's', long)]
     pub solution: Option<String>,
     /// Increase solution verbosity (-v logs, -vv frame snapshots, -vvv all patches).
-    #[arg(short = 'v', long, action = clap::ArgAction::Count, global = true)]
+    #[arg(short = 'v', long, action = clap::ArgAction::Count)]
     pub verbose: u8,
 }
 
@@ -69,18 +99,24 @@ pub enum Verb {
         /// Re-run whenever the solution changes.
         #[arg(long)]
         watch: bool,
+        #[command(flatten)]
+        target: TargetArgs,
     },
     /// Run the real input (offers to submit an unknown answer).
     Solve {
         /// Submit without asking.
         #[arg(long)]
         submit: bool,
+        #[command(flatten)]
+        target: TargetArgs,
     },
     /// Show the puzzle description.
     Challenge {
         /// Only print extracted samples and expected answers.
         #[arg(long)]
         sample: bool,
+        #[command(flatten)]
+        target: TargetArgs,
     },
     /// Submit an answer (default: the last real-run answer).
     Submit {
@@ -88,11 +124,17 @@ pub enum Verb {
         /// Do not ask for confirmation.
         #[arg(long)]
         yes: bool,
+        #[command(flatten)]
+        target: TargetArgs,
     },
     /// List discovered solutions as a tree.
     List,
     /// Show stars for a year.
-    Progress,
+    Progress {
+        /// Year (default: the current puzzle's, else the latest).
+        #[arg(short = 'y', long)]
+        year: Option<u32>,
+    },
     /// Scaffold a new solution from a template.
     New {
         /// Template (rust, go, python, typescript, ...).
@@ -103,11 +145,20 @@ pub enum Verb {
         /// Parent folder (default: the one used last, else the configured default).
         #[arg(long)]
         location: Option<std::path::PathBuf>,
+        /// Year of the puzzle it solves.
+        #[arg(short = 'y', long)]
+        year: Option<u32>,
+        /// Day of the puzzle it solves.
+        #[arg(short = 'd', long)]
+        day: Option<u32>,
     },
     /// Remember the solution in DIR, or every solution below it, wherever it lives.
     Add { dir: std::path::PathBuf },
     /// Download description and input ahead of time.
-    Fetch,
+    Fetch {
+        #[command(flatten)]
+        target: TargetArgs,
+    },
     /// Manage provider credentials.
     Auth {
         #[command(subcommand)]
@@ -115,11 +166,13 @@ pub enum Verb {
     },
     /// Initialize a local adv project (`.adv/`) in the current directory.
     Init,
-    /// Show the configuration in use, or edit its solution directories.
+    /// Show or edit the configuration (local, user and system levels).
     Config {
         #[command(subcommand)]
         action: Option<config::ConfigAction>,
     },
+    /// Show or edit a solution's adv.toml.
+    Solution(solution::SolutionArgs),
 }
 
 #[derive(Debug, Subcommand)]
@@ -176,25 +229,24 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
     let Some(verb) = cli.command else {
         anyhow::bail!("no verb given");
     };
+    let load = Ctx::load;
     match verb {
         Verb::Init => init::run(),
         Verb::Config { action } => config::run(action),
+        Verb::Solution(args) => solution::run(args),
         Verb::Auth { action } => auth::run(action),
-        verb => {
-            let mut ctx = Ctx::load(cli.target)?;
-            match verb {
-                Verb::Check { watch } => check::run(&mut ctx, watch),
-                Verb::Solve { submit } => solve::run(&mut ctx, submit),
-                Verb::Submit { answer, yes } => solve::submit_verb(&mut ctx, answer, yes),
-                Verb::Challenge { sample } => challenge::run(&mut ctx, sample),
-                Verb::List => list::run(&ctx),
-                Verb::Progress => progress::run(&mut ctx),
-                Verb::New { template, name, location } => new::run(&mut ctx, template, name, location).map(|_| ()),
-                Verb::Add { dir } => add(&mut ctx, &dir),
-                Verb::Fetch => fetch::run(&mut ctx),
-                Verb::Init | Verb::Auth { .. } | Verb::Config { .. } => unreachable!(),
-            }
+        Verb::Check { watch, target } => check::run(&mut load(target)?, watch),
+        Verb::Solve { submit, target } => solve::run(&mut load(target)?, submit),
+        Verb::Submit { answer, yes, target } => solve::submit_verb(&mut load(target)?, answer, yes),
+        Verb::Challenge { sample, target } => challenge::run(&mut load(target)?, sample),
+        Verb::List => list::run(&load(TargetArgs::default())?),
+        Verb::Progress { year } => progress::run(&mut load(TargetArgs { year, ..Default::default() })?),
+        Verb::New { template, name, location, year, day } => {
+            let mut ctx = load(TargetArgs { year, day, ..Default::default() })?;
+            new::run(&mut ctx, template, name, location).map(|_| ())
         }
+        Verb::Add { dir } => add(&mut load(TargetArgs::default())?, &dir),
+        Verb::Fetch { target } => fetch::run(&mut load(target)?),
     }
 }
 
@@ -350,10 +402,21 @@ mod tests {
     #[test]
     fn cli_parses() {
         let c = Cli::try_parse_from(["adv", "check", "-y", "2015", "-d", "1", "-vv", "--no-color"]).unwrap();
-        assert_eq!(c.target.year, Some(2015));
-        assert_eq!(c.target.verbose, 2);
         assert!(c.no_color);
+        assert!(
+            matches!(c.command, Some(Verb::Check { ref target, .. }) if target.year == Some(2015) && target.verbose == 2)
+        );
         let c = Cli::try_parse_from(["adv", "submit", "123", "--yes"]).unwrap();
         assert!(matches!(c.command, Some(Verb::Submit { yes: true, .. })));
+        // Puzzle flags only where they mean something; the top-level ones are for the TUI.
+        let c = Cli::try_parse_from(["adv", "-y", "2025", "-d", "3"]).unwrap();
+        assert!(c.command.is_none() && c.target.day == Some(3));
+        assert!(Cli::try_parse_from(["adv", "config", "-y", "2025"]).is_err());
+        assert!(Cli::try_parse_args(["adv", "-y", "2025", "config"]).is_err());
+        assert!(Cli::try_parse_from(["adv", "init", "-d", "1"]).is_err());
+        assert!(Cli::try_parse_from(["adv", "--no-color", "config", "--no-color"]).is_ok());
+        assert!(Cli::try_parse_from(["adv", "config", "set", "aoc.throttle_secs", "4", "--user"]).is_ok());
+        assert!(Cli::try_parse_from(["adv", "config", "set", "k", "v", "--user", "--local"]).is_err());
+        assert!(Cli::try_parse_from(["adv", "solution", "set", "description", "x", "--dir", "a"]).is_ok());
     }
 }

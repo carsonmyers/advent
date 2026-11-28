@@ -18,6 +18,8 @@ eframe = { workspace = true, features = ["persistence"] }
 egui.workspace = true
 egui_dock.workspace = true
 rfd.workspace = true
+# "Open" / "Show in folder" for configuration files.
+open.workspace = true
 anyhow.workspace = true
 # Relative "updated … ago" times in the year picker.
 chrono.workspace = true

@@ -236,6 +236,126 @@ impl Manifest {
     }
 }
 
+/// Keys of `adv.toml` that [`set_manifest_value`] knows, with how a raw value is parsed. Also
+/// `run.env.<NAME>` and `build.env.<NAME>` (strings). `[[solves]]` is edited with
+/// [`add_solves`] / [`remove_solves`].
+pub const MANIFEST_KEYS: &[(&str, crate::tomledit::ValueKind, &str)] = {
+    use crate::tomledit::ValueKind::*;
+    &[
+        ("name", Str, "display name, unique among the solutions of one puzzle part"),
+        ("language", Str, "informational"),
+        ("description", Str, "informational"),
+        ("run.command", StrList, "argv of the run step (PATH lookup; cwd = the solution dir)"),
+        ("run.timeout_secs", Int, "kill the run after this many seconds"),
+        ("run.lock", Str, "named cross-process lock held while running"),
+        ("build.command", StrList, "argv of the build step"),
+        ("build.timeout_secs", Int, "kill the build after this many seconds"),
+        ("build.lock", Str, "named cross-process lock held while building"),
+        ("watch.include", StrList, "globs (relative to the solution dir) that trigger re-runs; empty = all"),
+        ("watch.exclude", StrList, "globs excluded from watching"),
+    ]
+};
+
+/// How a raw value for `key` is parsed (`None`: not a known manifest key).
+pub fn manifest_key_kind(key: &str) -> Option<crate::tomledit::ValueKind> {
+    let key = key.trim();
+    if let Some((_, k, _)) = MANIFEST_KEYS.iter().find(|(name, _, _)| *name == key) {
+        return Some(*k);
+    }
+    let env_name = key.strip_prefix("run.env.").or_else(|| key.strip_prefix("build.env."));
+    env_name.filter(|n| !n.is_empty() && !n.contains('.')).map(|_| crate::tomledit::ValueKind::Str)
+}
+
+/// Edit the manifest at `path` keeping its layout; the result must still be a valid manifest
+/// ([`Manifest::parse`]) or nothing is written. Returns `f`'s result and the new manifest.
+pub fn edit_manifest<T>(
+    path: &Path,
+    f: impl FnOnce(&mut toml_edit::DocumentMut) -> Result<T, String>,
+) -> Result<(T, Manifest), ManifestError> {
+    let shown = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|source| ManifestError::Io { path: shown.clone(), source })?;
+    let invalid = |message: String| ManifestError::Invalid { path: shown.clone(), message };
+    let mut doc = crate::tomledit::parse_doc(&text, &shown).map_err(invalid)?;
+    let out = f(&mut doc).map_err(invalid)?;
+    let new_text = doc.to_string();
+    let m = Manifest::parse(&new_text, &shown)?;
+    crate::util::atomic_write(path, new_text.as_bytes()).map_err(|source| ManifestError::Io { path: shown, source })?;
+    Ok((out, m))
+}
+
+/// Set a [`MANIFEST_KEYS`] key (or an env var) from its textual form.
+pub fn set_manifest_value(path: &Path, key: &str, raw: &str) -> Result<Manifest, ManifestError> {
+    let kind = manifest_key_kind(key).ok_or_else(|| unknown_manifest_key(path, key))?;
+    let value =
+        kind.parse(raw).map_err(|message| ManifestError::Invalid { path: path.display().to_string(), message })?;
+    Ok(edit_manifest(path, |doc| crate::tomledit::set(doc, key.trim(), value))?.1)
+}
+
+/// Remove a key; returns whether it was there. Required keys (`name`, `run.command`) cannot be
+/// removed (the manifest would be invalid).
+pub fn unset_manifest_value(path: &Path, key: &str) -> Result<(bool, Manifest), ManifestError> {
+    edit_manifest(path, |doc| crate::tomledit::remove(doc, key.trim()))
+}
+
+fn unknown_manifest_key(path: &Path, key: &str) -> ManifestError {
+    let keys: Vec<&str> = MANIFEST_KEYS.iter().map(|(k, _, _)| *k).collect();
+    ManifestError::Invalid {
+        path: path.display().to_string(),
+        message: format!("unknown key {key:?} (known: {}, run.env.NAME, build.env.NAME)", keys.join(", ")),
+    }
+}
+
+/// Add a `[[solves]]` entry; an entry for the same puzzle gets the parts added instead.
+pub fn add_solves(path: &Path, solves: &Solves) -> Result<Manifest, ManifestError> {
+    Ok(edit_manifest(path, |doc| {
+        let item = doc.entry("solves").or_insert(toml_edit::Item::ArrayOfTables(Default::default()));
+        let arr = item.as_array_of_tables_mut().ok_or("`solves` is not an array of tables")?;
+        for t in arr.iter_mut() {
+            if solves_matches(t, &solves.event, solves.year, solves.day) {
+                let mut parts: Vec<i64> = t
+                    .get("parts")
+                    .and_then(|p| p.as_array())
+                    .map(|a| a.iter().filter_map(|v| v.as_integer()).collect())
+                    .unwrap_or_else(|| default_parts().into_iter().map(i64::from).collect());
+                for p in &solves.parts {
+                    if !parts.contains(&i64::from(*p)) {
+                        parts.push(i64::from(*p));
+                    }
+                }
+                parts.sort();
+                t.insert("parts", toml_edit::value(toml_edit::Array::from_iter(parts)));
+                return Ok(());
+            }
+        }
+        let mut t = toml_edit::Table::new();
+        t.insert("event", toml_edit::value(solves.event.as_str()));
+        t.insert("year", toml_edit::value(i64::from(solves.year)));
+        t.insert("day", toml_edit::value(i64::from(solves.day)));
+        t.insert("parts", toml_edit::value(solves.parts.iter().map(|p| i64::from(*p)).collect::<toml_edit::Array>()));
+        arr.push(t);
+        Ok(())
+    })?
+    .1)
+}
+
+/// Remove the `[[solves]]` entries for a puzzle; returns how many were removed. The last entry
+/// cannot be removed (a manifest needs one).
+pub fn remove_solves(path: &Path, event: &EventId, year: u32, day: u32) -> Result<(usize, Manifest), ManifestError> {
+    edit_manifest(path, |doc| {
+        let Some(arr) = doc.get_mut("solves").and_then(|i| i.as_array_of_tables_mut()) else { return Ok(0) };
+        let before = arr.len();
+        arr.retain(|t| !solves_matches(t, event, year, day));
+        Ok(before - arr.len())
+    })
+}
+
+fn solves_matches(t: &toml_edit::Table, event: &EventId, year: u32, day: u32) -> bool {
+    let ev = t.get("event").and_then(|v| v.as_str()).unwrap_or(EventId::AOC);
+    ev == event.as_str()
+        && t.get("year").and_then(|v| v.as_integer()) == Some(i64::from(year))
+        && t.get("day").and_then(|v| v.as_integer()) == Some(i64::from(day))
+}
+
 /// Render a path for use inside expanded strings: forward slashes, no `\\?\` verbatim prefix.
 pub fn path_to_slash(p: &Path) -> String {
     let s = p.to_string_lossy();
@@ -341,7 +461,8 @@ day = 3
         Manifest::parse(&base("a", "[\"cargo\", \"run\", \"--\", \"--fast\"]", one), "p").unwrap();
         Manifest::parse(&base("a", "[\"node\", \"run\"]", one), "p").unwrap();
         assert!(invalid(&format!("{}lock = \"a/b\"\n{one}", base("a", "[\"x\"]", ""))).contains("run.lock"));
-        let locked = format!("name = \"a\"\n[build]\ncommand = [\"b\"]\nlock = \"dotnet\"\n[run]\ncommand = [\"x\"]\n{one}");
+        let locked =
+            format!("name = \"a\"\n[build]\ncommand = [\"b\"]\nlock = \"dotnet\"\n[run]\ncommand = [\"x\"]\n{one}");
         assert_eq!(Manifest::parse(&locked, "p").unwrap().build.unwrap().lock.as_deref(), Some("dotnet"));
         assert!(invalid("name = \"a\"\nsolves = []\n[run]\ncommand = [\"x\"]\n").contains("solves"));
         assert!(invalid(&base("a", "[\"x\"]", "[[solves]]\nyear = 2025\nday = 0\n")).contains("day"));
@@ -376,5 +497,52 @@ day = 3
         assert_eq!(expand_with("${ADV_ROOT}${ADV_ROOT}", &vars, env), "C:/proj/xC:/proj/x");
         assert_eq!(path_to_slash(Path::new(r"\\?\C:\a\b")), "C:/a/b");
         assert_eq!(expand("plain", &vars), "plain");
+    }
+
+    #[test]
+    fn editing_keeps_layout_and_validates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("adv.toml");
+        std::fs::write(
+            &path,
+            format!(
+                "# my solution
+{GOOD}"
+            ),
+        )
+        .unwrap();
+        let m = set_manifest_value(&path, "description", "fast one").unwrap();
+        assert_eq!(m.description.as_deref(), Some("fast one"));
+        let m = set_manifest_value(&path, "run.command", "python -O main.py").unwrap();
+        assert_eq!(m.run.command, ["python", "-O", "main.py"]);
+        let m = set_manifest_value(&path, "run.env.X", "1").unwrap();
+        assert_eq!(m.run.env["X"], "1");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with(
+                "# my solution
+"
+            ),
+            "{text}"
+        );
+        // Invalid results are refused and nothing is written.
+        assert!(set_manifest_value(&path, "run.command", "cargo run").is_err());
+        assert!(set_manifest_value(&path, "run.lock", "a b").is_err());
+        assert!(set_manifest_value(&path, "bogus", "1").is_err());
+        assert!(unset_manifest_value(&path, "name").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        let (removed, m) = unset_manifest_value(&path, "description").unwrap();
+        assert!(removed && m.description.is_none());
+        // solves
+        let s = Solves { event: EventId::default(), year: 2025, day: 4, parts: vec![1] };
+        let m = add_solves(&path, &s).unwrap();
+        assert_eq!(m.solves.len(), 2);
+        let m = add_solves(&path, &Solves { parts: vec![2], ..s.clone() }).unwrap();
+        assert_eq!(m.solves[1].parts, vec![1, 2]);
+        let (n, m) = remove_solves(&path, &EventId::default(), 2025, 3).unwrap();
+        assert_eq!((n, m.solves.len()), (1, 1));
+        assert!(remove_solves(&path, &EventId::default(), 2025, 4).is_err(), "the last entry stays");
+        assert_eq!(manifest_key_kind("build.env.A"), Some(crate::tomledit::ValueKind::Str));
+        assert_eq!(manifest_key_kind("run.env."), None);
     }
 }

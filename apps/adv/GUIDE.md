@@ -8,7 +8,7 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
 ## Module map
 | file | key items |
 |---|---|
-| [src/cli/mod.rs](src/cli/mod.rs) | `Cli`/`TargetArgs`/`Verb`/`AuthAction` (clap), `run` (error printing and exit codes), `dispatch`, `Ctx` (runtime, project, registry, state, provider, flags), `make_provider` (token from `DefaultStore` on demand), `Exit`, `OFFLINE_ENV`, `hint_for`/`provider_hint`, `interactive`, `part_label` |
+| [src/cli/mod.rs](src/cli/mod.rs) | `Cli`/`TargetArgs`/`Verb`/`AuthAction` (clap; `TargetArgs` is flattened into the puzzle verbs only, and the top-level copy is for the TUI: `Cli::parse_args`/`try_parse_args` reject it before a verb), `run` (error printing and exit codes), `dispatch`, `Ctx` (runtime, project, registry, state, provider, flags), `make_provider` (token from `DefaultStore` on demand), `Exit`, `OFFLINE_ENV`, `hint_for`/`provider_hint`, `interactive`, `part_label` |
 | [src/cli/style.rs](src/cli/style.rs) | global color switch (`init`, `enabled`), `Tone`, `paint`, `paint_with` (pure) |
 | [src/cli/target.rs](src/cli/target.rs) | `query` (flags → `TargetQuery`), `resolve_run` (Run / Choose prompt / NoSolution → scaffold offer), `resolve_part`, `remember` (cursor + last solution) |
 | [src/cli/check.rs](src/cli/check.rs) | `extracted_samples` (provider, with an offline fallback hint), `merged_samples`, `user_samples_path`, `no_samples_help`, `run_samples`, the `--watch` loop (`watch_loop`, `on_event`, `prepare`) |
@@ -22,7 +22,9 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
 | [src/cli/fetch.rs](src/cli/fetch.rs) | `samples_summary` |
 | [src/cli/auth.rs](src/cli/auth.rs) | `AocValidator` (the `TokenValidator` adapter), `map_validation_error`, login/status/logout |
 | [src/cli/init.rs](src/cli/init.rs) | `adv init` (a local `.adv/` project), `user_agent_with_contact`, `ask_contact` |
-| [src/cli/config.rs](src/cli/config.rs) | `adv config` (show the config in use), `add-dir`, `remove-dir` |
+| [src/cli/config.rs](src/cli/config.rs) | `adv config`: `LevelArgs` (`--local`/`--user`/`--system`, default `Project::default_level`); `show` (levels, every key with its origin, unknown keys, templates, solution roots in effect and overridden ones, remembered solutions), `keys`, `get [--show-origin]` (exit 1 when unset), `set`, `unset`, `add-dir` (warns when a more specific level's list applies), `remove-dir` (every level that lists it, plus remembered solutions at or below it), `path`, `init`, `edit` |
+| [src/cli/solution.rs](src/cli/solution.rs) | `adv solution [--dir PATH]`: `manifest_path` (a dir, the file, or the nearest `adv.toml` at or above the cwd); `show` (fields, and how the project discovers it: under a root, remembered, not loaded, or not discovered), `keys`, `get`, `set`, `unset`, `solves add\|remove`, `path`, `edit` |
+| [src/cli/editor.rs](src/cli/editor.rs) | `open_for_editing`: `$VISUAL`, else `$EDITOR` (waited for), else `open::that_detached` |
 | [tests/e2e.rs](tests/e2e.rs), [tests/bin/echo.rs](tests/bin/echo.rs) | e2e tests and the `adv-e2e-echo` helper solution |
 
 ## Data flow & concurrency model
@@ -100,14 +102,18 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
 
 ## Testing
 - `cargo test -p adv` runs:
-  - **22 unit tests:** doc rendering (wrapping, tones, glued punctuation, code blocks, lists, links, rules),
+  - **25 unit tests:** doc rendering (wrapping, tones, glued punctuation, code blocks, lists, links, rules),
     verdict and event lines, durations, the scene render, the star table (25/12), the list tree with registry
     errors, sample and description rendering (including the part 2 locked note), submit outcome text, the
     known-wrong guard, the `cli-last.toml` round-trip, part parsing, the validator error mapping, the UA
     contact, hints, and clap parsing.
-  - **13 e2e tests** (`tests/e2e.rs`) that run the real binary in temp projects with `ADV_OFFLINE=1`,
+  - **19 e2e tests** (`tests/e2e.rs`) that run the real binary in temp projects with `ADV_OFFLINE=1`,
     `NO_COLOR=1`, a null stdin (non-interactive), and `aoc.base_url = http://127.0.0.1:9`:
-    - `init` (idempotent), `list` (with a broken manifest), the per-user config outside a project (`config add-dir`/`remove-dir`, isolated with `ADV_CONFIG_DIR`/`ADV_DATA_DIR`);
+    - `init` (idempotent), `list` (with a broken manifest), the per-user config outside a project (`config add-dir`/`remove-dir`; every run is isolated with `ADV_CONFIG_DIR`/`ADV_DATA_DIR`/`ADV_SYSTEM_CONFIG_DIR`);
+    - configuration levels: system < user < local precedence, `get --show-origin`, `set`/`unset` per level, refused
+      keys/values, `-y` on `config` rejected, `show` (levels, origins, overridden roots, unknown keys), comments kept,
+      `remove-dir` of a remembered solution and of a missing directory, `path`;
+    - `adv solution`: show and discovery, `set`/`get`/`solves add|remove` keeping comments, invalid edits refused;
     - `check` pass/fail exit codes, the cursor saved and reused, `-vv` logs and the grid render, no samples
       (exit 2), several candidates (needs `-s`), no solution (`adv new` hint);
     - `solve` with no input, then from a cached input (no submit without a terminal), `submit` using the

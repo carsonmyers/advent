@@ -72,6 +72,87 @@ impl SubmitDialog {
     }
 }
 
+// ------------------------------------------------------------------ empty folder
+
+/// "Open folder…" found no solution in a folder: add it as a solution directory (at a level),
+/// create a new solution in it, or cancel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmptyFolderDialog {
+    pub dir: PathBuf,
+    /// Writable levels, most specific first.
+    pub levels: Vec<adv_core::config::ConfigLevel>,
+    pub level: adv_core::config::ConfigLevel,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum EmptyFolderChoice {
+    Open,
+    Cancel,
+    AddAsDirectory(adv_core::config::ConfigLevel),
+    NewSolution,
+}
+
+impl EmptyFolderDialog {
+    pub fn new(dir: PathBuf, project: &adv_core::Project) -> Self {
+        let levels: Vec<_> = project.levels().into_iter().rev().filter(|l| project.level_writable(*l)).collect();
+        let level = if levels.contains(&project.default_level()) {
+            project.default_level()
+        } else {
+            levels.first().copied().unwrap_or(project.default_level())
+        };
+        Self { dir, levels, level }
+    }
+
+    pub fn ui(&mut self, ctx: &egui::Context) -> EmptyFolderChoice {
+        let mut result = EmptyFolderChoice::Open;
+        let resp = Modal::new(Id::unique("adv-empty-folder-modal")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("No solutions in this folder");
+            ui.label(RichText::new(self.dir.display().to_string()).monospace());
+            ui.add_space(6.0);
+            ui.label("There is no adv.toml in it or below it.");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let add = ui
+                    .add_enabled(
+                        !self.levels.is_empty(),
+                        egui::Button::new(RichText::new("Add as solution directory").strong()),
+                    )
+                    .on_hover_text("search it for solutions from now on; new solutions can go there");
+                if add.clicked() {
+                    result = EmptyFolderChoice::AddAsDirectory(self.level);
+                }
+                ui.label("in the");
+                egui::ComboBox::from_id_salt("adv-empty-folder-level").selected_text(self.level.name()).show_ui(
+                    ui,
+                    |ui| {
+                        for l in &self.levels {
+                            ui.selectable_value(&mut self.level, *l, l.name());
+                        }
+                    },
+                );
+                ui.label("configuration");
+            });
+            ui.add_space(4.0);
+            if ui
+                .button("New solution here…")
+                .on_hover_text("create a solution from a template in this folder")
+                .clicked()
+            {
+                result = EmptyFolderChoice::NewSolution;
+            }
+            ui.add_space(8.0);
+            if ui.button("Cancel").clicked() {
+                result = EmptyFolderChoice::Cancel;
+            }
+        });
+        if result == EmptyFolderChoice::Open && resp.should_close() {
+            result = EmptyFolderChoice::Cancel;
+        }
+        result
+    }
+}
+
 // ------------------------------------------------------------------ scaffold
 
 /// The new-solution dialog, laid out like an IDE's "new project": a template (language), a name,

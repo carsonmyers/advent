@@ -2,10 +2,8 @@
 
 mod cli;
 
-use clap::Parser;
-
 fn main() -> anyhow::Result<()> {
-    let args = cli::Cli::parse();
+    let args = cli::Cli::parse_args();
     match args.command {
         Some(_) => cli::run(args),
         None => {

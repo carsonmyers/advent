@@ -2,7 +2,7 @@
 
 use super::interactive;
 use super::style::{Tone, paint};
-use adv_core::config::{ADV_DIR, CONFIG_FILE};
+use adv_core::config::{ADV_DIR, CONFIG_FILE, ConfigLevel};
 use adv_core::{Project, ProjectConfig};
 
 /// The User-Agent sent to adventofcode.com, with the user's contact appended.
@@ -15,20 +15,24 @@ pub fn user_agent_with_contact(contact: &str) -> String {
     }
 }
 
-/// Explain and prompt for the User-Agent contact; returns whether `project.config` changed (the
-/// caller saves it).
-pub fn ask_contact(project: &mut Project) -> bool {
+/// Explain and prompt for the User-Agent contact, and save it at `level`. Returns whether it was
+/// set.
+pub fn ask_contact(project: &mut Project, level: ConfigLevel) -> anyhow::Result<bool> {
     println!(
         "Advent of Code asks automated tools to identify themselves, so adv adds a contact to its\n\
          User-Agent (an email address or a repository URL). It is only sent to adventofcode.com."
     );
     let contact = inquire::Text::new("Contact for the User-Agent (empty to skip):").prompt().unwrap_or_default();
     if contact.trim().is_empty() {
-        return false;
+        return Ok(false);
     }
-    project.config.aoc.user_agent = user_agent_with_contact(&contact);
-    println!("User-Agent: {}", project.config.aoc.user_agent);
-    true
+    project.set_value(level, "aoc.user_agent", &user_agent_with_contact(&contact))?;
+    println!(
+        "User-Agent: {} (saved at the {level} level, {})",
+        project.config.aoc.user_agent,
+        project.level_path(level).map(|p| p.display().to_string()).unwrap_or_default()
+    );
+    Ok(true)
 }
 
 pub fn run() -> anyhow::Result<()> {
@@ -39,16 +43,19 @@ pub fn run() -> anyhow::Result<()> {
         println!("{} already initialized at {}", paint(Tone::Dim, "note:"), project.root.display());
     } else {
         println!("{} {}", paint(Tone::Good, "created"), project.adv_dir().display());
-        if interactive() {
-            if ask_contact(&mut project) {
-                project.save_config()?;
+        // The contact is personal, so it goes to the user level (shared by every project), and
+        // is only asked for when no level sets one yet.
+        let level = if project.layer(ConfigLevel::User).is_some() { ConfigLevel::User } else { ConfigLevel::Local };
+        if project.origin("aoc.user_agent").is_none() {
+            if interactive() {
+                ask_contact(&mut project, level)?;
+            } else {
+                println!(
+                    "{} run `adv config set aoc.user_agent \"adv (contact: <email or repo URL>)\" --{level}` \
+                     (AoC asks tools to identify themselves).",
+                    paint(Tone::Info, "hint:"),
+                );
             }
-        } else {
-            println!(
-                "{} set `aoc.user_agent` in {} to include your contact (AoC asks tools to identify themselves).",
-                paint(Tone::Info, "hint:"),
-                project.config_path().display()
-            );
         }
     }
     for root in project.solution_roots() {
