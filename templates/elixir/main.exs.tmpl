@@ -1,27 +1,31 @@
 # {{name}}: {{event}} {{year}} day {{day}}. Run by the companion, or by hand (see adv.toml).
 #
-# A script. The -pa flags of adv.toml's [run] command put the SDK (`Adv`, `Adv.Input`, over the
-# Erlang SDK `:adv`) and your own library (lib/elixir, e.g. `User`) on the code path; its
-# [build] step compiles them into {{sdk_rel}}/.adv/{elixir,erlang}.
+# A script. The -pa flags of adv.toml's [run] command put the SDK (`Adv`, the kit `Adv.Kit`,
+# over the Erlang SDK `:adv`) and your own library (lib/elixir, e.g. `User`) on the code path;
+# its [build] step compiles them into {{sdk_rel}}/.adv/{elixir,erlang}.
 #
-# The companion sniffed this input as: `{{parse_hint}}`. What the SDK offers so far (input is
-# the puzzle input as a string):
-#   lines        lines = lines(input)                     # [String.t()], kit semantics
+# The companion sniffed this input as: `{{parse_hint}}`. Matching kit calls (`use Adv.Kit`
+# imports Adv.Kit and aliases Grid2D, Point, Dir, Counter, Interval, IntervalSet, UnionFind,
+# Search; input is the puzzle input as a string; "no result" is nil):
+#   lines        lines = lines(input)                     # [String.t()]
+#   grid         g = grid(input)                          # Grid2D.get(g, {x, y}) -> "#"
+#   digit_grid   g = digit_grid(input)                    # cells 0..9 (-1 for non-digits)
+#   int_rows     rows = int_rows(input)                   # [[integer()]]
 #   ints         nums = ints(input)                       # [integer()], signs handled
-#   int_rows     rows = int_rows(input)                   # [[integer()]], one list per line
-#   grid         rows = lines(input) |> Enum.map(&String.graphemes/1)
-#   words        lines(input) |> Enum.map(&String.split/1)
+#   sections     secs = sections(input)                   # [String.t()], blank-line separated
+#   parse_lines  recs = parse_lines(input, "{name:w} {n:d}")  # [%{name:, n:} | nil]
+# Also: Search.bfs/dijkstra/astar/flood_fill/regions/topo_sort, Point, Dir, Counter,
+# Interval(Set), UnionFind, memoize/crt/find_cycle/nth_state (see sdk/elixir/GUIDE.md "Kit").
 #
 # Report while solving (sent at verbosity >= 1, free otherwise):
 #   Adv.log(ctx, "#{n} lines"), Adv.value(ctx, :best, n), Adv.progress(ctx, i, total).
-# Views (sent at verbosity >= 2, free otherwise; see sdk/elixir/GUIDE.md "Views"):
-#   g = Adv.grid(ctx, :map, lines, title: "Map")
-#   Adv.Grid.set(g, {x, y}, ?#); Adv.Grid.highlight(g, [{x, y}], :frontier)
-#   Adv.frame(ctx, "step #{i}")
+# Visualize (verbosity >= 2, free otherwise): g = Grid2D.show(g, ctx, :map, "Map") (later
+#   Grid2D.set(g, {x, y}, "#") patches the view), Adv.frame(ctx, "step #{i}"),
+#   Search.bfs(start, nbrs, goal, viz: {ctx, g}).
 # Recursion depth is not limited: BEAM process stacks grow on the heap.
 
 defmodule Main do
-  import Adv.Input
+  use Adv.Kit
   # import User   # your own helpers in lib/elixir
 
   def part1(input, ctx) do

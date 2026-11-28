@@ -6,7 +6,7 @@
 #
 #   1. Runs `escript <root>/sdk/erlang/build.escript`: the Erlang SDK (module :adv, which speaks
 #      the protocol) into <root>/.adv/erlang/lib/adv/ebin (and lib/erlang into .../user/ebin).
-#   2. Compiles this SDK (sdk/elixir/lib/**/*.ex: Adv, Adv.Input) into <root>/.adv/elixir/sdk/ebin.
+#   2. Compiles this SDK (sdk/elixir/lib/**/*.ex: Adv, Adv.Kit, ...) into <root>/.adv/elixir/sdk/ebin.
 #   3. Compiles your library (lib/elixir/**/*.ex) into <root>/.adv/elixir/user/ebin.
 #
 # A solution's [run] command puts those three ebin dirs on the code path with `elixir -pa`.
