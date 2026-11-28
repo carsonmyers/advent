@@ -27,9 +27,9 @@ everything there applies here, minus the type annotations.
 ## Module map
 | file | contents |
 |---|---|
-| [`lang.toml`](lang.toml) | harness metadata (`host = "typescript"`, `main = "main.js"`) |
-| [`probe/main.js.tmpl`](probe/main.js.tmpl) | the protocol probe ([`sdk/spec/PROBE.md`](../spec/PROBE.md)), tier 1 steps |
-| `../typescript/adv.ts` | `run`, `todo`, `Ctx`, `Input` (host) |
+| [`lang.toml`](lang.toml) | harness metadata (`host = "typescript"`, `tier = 2`, `t2 = "full"`, `main = "main.js"`) |
+| [`probe/main.js.tmpl`](probe/main.js.tmpl) | the protocol probe ([`sdk/spec/PROBE.md`](../spec/PROBE.md)), tier 1 and 2 steps |
+| `../typescript/adv.ts` | `run`, `todo`, `Ctx` (with the view constructors), `Input`, `layout`, view handles (host) |
 | `../typescript/kit.ts` | the kit (host) |
 | [`../../templates/javascript/`](../../templates/javascript) | `adv.toml`, `main.js`, `package.json`, `jsconfig.json` |
 | [`../../lib/javascript/`](../../lib/javascript) | the user's own helpers (`sum`) |
@@ -49,6 +49,32 @@ function part1(input, ctx) {
 run(part1, null);          // or return todo() from an unsolved part
 ```
 The companion runs `node main.js --event aoc --year 2025 --day 3 --part 1 --verbosity 2 --format ndjson --input sample`.
+
+## Views (tier 2, `t2 = "full"`)
+The host's view API works from JavaScript unchanged; there is no facade. Everything in the
+TypeScript guide's view sections applies: every view kind and op, the builders, lazy declaration,
+patch coalescing, the 50 ms flush, the progress throttle, and the per-kind shadows (verbosity 2
+sends one snapshot per frame; verbosity 3 sends every patch). View constructors hang off `ctx`,
+and `layout` is a named export of `adv.ts`.
+```js
+import { run, layout } from "../../../../sdk/typescript/adv.ts";
+
+function part1(input, ctx) {
+  const g = ctx.grid("map", input.lines(), { title: "Map", palette: { "#": "#666666" } });
+  g.set(1, 0, "@");                       // (x, y, value)
+  const regs = ctx.map("regs", {}, { sorted: true });
+  regs.set("a", 1);
+  ctx.layout(layout.row("map", "regs"));
+  ctx.frame("step 1");                    // or ctx.frame(() => label), built only when frames are on
+  return 0;
+}
+```
+- Options are plain objects (`{ title, palette, ... }`, the host's `ViewOptions`); there are no
+  type annotations to drop beyond that.
+- Below verbosity 2 the constructors return inert handles, so view calls cost one null check.
+  Guard expensive label or data construction with `ctx.viz` (a boolean).
+- Kit structures visualize themselves: `input.grid().show(ctx, "map")` makes later `g.set(p, v)`
+  calls patch the view, and `bfs`/`dijkstra`/`astar`/`floodFill` take `{ viz: [ctx, "map"] }`.
 
 ## Testing
 - `MISE_ENV=javascript mise exec -- cargo xtask lang-check javascript` scaffolds the template at

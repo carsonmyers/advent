@@ -1,7 +1,7 @@
 # Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
 name = "javascript"
 display = "JavaScript"
-tier = 1
+tier = 2
 language_version = "node 25.9"
 min_version = "node 23.6"
 toolchain = "mise.javascript.toml"
@@ -9,4 +9,5 @@ requires = ["node"]
 dependencies = []
 host = "typescript"
 host_version = "node 25"
+t2 = "full"
 main = "main.js"
