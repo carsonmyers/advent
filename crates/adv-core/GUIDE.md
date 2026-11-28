@@ -9,12 +9,12 @@ samples, scaffolds new solutions from templates and sniffs input shapes. It depe
 | file | key items |
 |---|---|
 | [src/ids.rs](src/ids.rs) | `EventId`, `PuzzleId` (`aoc/2025/03`), `PartRef` (`aoc/2025/03#2`), `SolutionId` (contract, wave 0) |
-| [src/config.rs](src/config.rs) | `Project::find` (walk up to `.adv/`) / `open` / `init` (idempotent, writes `.adv/.gitignore`) / `save_config`, `ProjectConfig`, path helpers |
+| [src/config.rs](src/config.rs) | `Project::locate` (a local project via `find`, else the per-user one via `user`/`user_at`), `find` (walk up to `.adv/`) / `open` / `init` (idempotent, writes `.adv/.gitignore`) / `save_config`, `ProjectKind`, `user_dirs` (platform config/data dirs, `ADV_CONFIG_DIR`/`ADV_DATA_DIR`), `expand_home`, `add_solution_root`/`remove_solution_root`, `default_solution_parent` / `new_solution_parent` (state-aware: the parent used last), `discovery_roots` (solution roots + remembered solutions), `ProjectConfig` (+ `user_default`, `new_solution_dir`), path helpers |
 | [src/manifest.rs](src/manifest.rs) | `Manifest::load`/`parse`/`validate`/`parts`, `expand` / `expand_with` (`${ADV_ROOT}`, `${ADV_SOLUTION_DIR}`, `${ENV:NAME}`), `path_to_slash` |
-| [src/registry.rs](src/registry.rs) | `Registry::discover` (ignore-crate walk), `from_manifests`, `candidates`, `owner_of`, `SKIP_DIRS` |
+| [src/registry.rs](src/registry.rs) | `Registry::discover` (ignore-crate walk via `find_manifests`), `scan` ("open folder": the dir itself if it is a solution, else every solution below it), `from_manifests`, `candidates`, `owner_of`, `SKIP_DIRS` |
 | [src/run.rs](src/run.rs) | `Runner::start` → `RunHandle`, `run_to_end`, `RunEvent`, `RunOutcome`, `RunLimits`, `resolve_program` (PATH + PATHEXT) |
 | [src/verdict.rs](src/verdict.rs) | `Expected`, `Verdict`, `judge` |
-| [src/state.rs](src/state.rs) | `State::load`/`save` (atomic), `record_submission`, `expected_real`, `set_last_solution`/`last_solution_for` |
+| [src/state.rs](src/state.rs) | `State::load`/`save` (atomic), `record_submission`, `expected_real`, `set_last_solution`/`last_solution_for`, `remember_solution`/`forget_solution`/`record_scaffold` (`known_solutions`, `last_template`, `last_solution_parent`) |
 | [src/cursor.rs](src/cursor.rs) | `resolve` (rules 1–4), `next_part`, `TargetQuery`, `CursorContext`, `Resolution` |
 | [src/samples.rs](src/samples.rs) | `SampleSet::merged` / `load` / `save` |
 | [src/scaffold.rs](src/scaffold.rs) | `list_templates`, `destination`, `variables`, `scaffold`, `render` |

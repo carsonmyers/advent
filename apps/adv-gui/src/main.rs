@@ -1,13 +1,22 @@
-//! `adv-gui` — the egui desktop front end. See `GUIDE.md`.
+//! `advent` — the egui desktop front end (crate `adv-gui`). See `GUIDE.md`.
+//!
+//! The project is the local one (`.adv/`) at or above the first argument (`advent C:/aoc`) or the
+//! current directory, else the per-user configuration (see `adv_core::config`).
+
+// Release builds are GUI-subsystem programs on Windows: no console window, and a shell that
+// starts one returns at once. Debug builds keep the console for `eprintln!`.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use adv_app::{AppCore, AppOptions};
 use adv_auth::CredentialStore;
 use adv_gui::app::kind_registry;
 use adv_gui::{AdvApp, AuthStatus};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 fn main() -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
+    let arg = std::env::args_os().nth(1).map(PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("adv").with_inner_size([1400.0, 900.0]),
         persist_window: true,
@@ -30,7 +39,7 @@ fn main() -> anyhow::Result<()> {
                 });
                 AppCore::start(project, AppOptions { waker: Some(waker), kinds: Some(kind_registry()), offline: false })
             });
-            let mut app = AdvApp::new(cwd, starter);
+            let mut app = AdvApp::new(arg.unwrap_or(cwd), starter);
             if let Some(storage) = cc.storage {
                 app.load_settings(storage);
             }

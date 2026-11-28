@@ -9,7 +9,7 @@ The crate is a library plus a binary: `src/main.rs` only creates the window, and
 in the library so the headless smoke test can drive it.
 
 ## UI tour
-- **Top bar:** `adv` with the provider's name, **⟳ Refresh** (`Command::Refresh`), the auth status
+- **Top bar:** `adv` with the provider's name, **⟳ Refresh** (`Command::Refresh`), **📂 Open folder…** (an `rfd` folder picker, then `Command::AddSolutions`), the auth status
   (token found / logged in as … / not logged in), **Login…**, and a theme toggle (persisted).
 - **Left panel, the puzzle list** (built from the shared view-model
   [`adv_app::days`](../../crates/adv-app/GUIDE.md), one year at a time):
@@ -73,19 +73,23 @@ in the library so the headless smoke test can drive it.
     spinner while the token is validated and the error if validation fails.
 - **Toasts:** bottom-right, for `Notice`, `Error`, submit outcomes, scaffolding and login. They expire after 5 s
   (errors after 10 s) and have a ✕ to dismiss.
-- **No project:** if no `.adv/` is found at or above the cwd, a screen explains `adv init` and offers
-  **Initialize project here** (`Project::init` with defaults, after which the engine starts).
+- **Setup:** `AdvApp::new` opens `Project::locate(cwd)` (a local `.adv/` project, else the per-user
+  configuration). A per-user configuration with no `solution_roots` shows a setup screen instead of
+  the workspace: a folder field (default `~/advent`) and **Use this folder**, which creates the
+  folder, adds it with `Project::add_solution_root`, saves the config and starts the engine. If the
+  config fails to load, the screen shows the error and a **Retry** button.
+  `AdvApp::with_located` takes the lookup result directly (tests).
 
 ## Module map
 | file | key items |
 |---|---|
-| [src/main.rs](src/main.rs) | `main`: `NativeOptions` (title "adv", `persist_window`), and the creation callback that stores the `egui::Context` in a `OnceLock` read by the waker, starts `AppCore::start` with `kinds` = builtin + custom, restores the theme and checks the credential store once |
+| [src/main.rs](src/main.rs) | `main` of the `advent` binary (a GUI-subsystem exe in release builds on Windows): `NativeOptions` (title "adv", `persist_window`), starts in the directory given as the first argument, else the current directory, and the creation callback that stores the `egui::Context` in a `OnceLock` read by the waker, starts `AppCore::start` with `kinds` = builtin + custom, restores the theme and checks the credential store once |
 | [src/lib.rs](src/lib.rs) | `Action` ([:27](src/lib.rs:27)), `tone_color`, `badge_ui`, `shape_texts` (test helper) |
 | [src/app.rs](src/app.rs) | `AdvApp` ([:56](src/app.rs:56)) with `new`, `with_core`, `load_settings`/`save_settings` ([:447](src/app.rs:447)), `year`/`set_year`, `show` ([:530](src/app.rs:530)); `THEME_KEY`, `YEAR_KEY` and the `eframe::App` impl; `CoreStarter`; `AuthStatus`; `egui_registry`/`kind_registry`; the private `Workspace` (`handle_events` [:150](src/app.rs:150), `sync_dock` [:198](src/app.rs:198), `ui` [:223](src/app.rs:223), `apply` [:349](src/app.rs:349); `year`, `fix_year`); `Viewer` (the `TabViewer`) |
 | [src/list.rs](src/list.rs) | pure `year_entries(tree, now)`/`neighbours` → `YearEntry` (`short`/`long`, `loading`, `failed`, `refresh_hint`), `total_stars_text`, `relative_time`; `year_picker_ui` → `Vec<Action>` (`SelectSet`, `Send(RefreshSet)`); pure `list_view` → `RowView` (`stars: StarsView::{Glyphs, Unknown, Loading}`, `unread`) + `RowBody::{None, Single, Many}`, `stars_view`, `stars_text`; `list_ui` |
 | [src/tab.rs](src/tab.rs) | `TabState` ([:43](src/tab.rs:43), `list_part`), `SampleEditor`, `tab_ui` ([:154](src/tab.rs:154)), `samples_ui`, `output_ui` ([:404](src/tab.rs:404)), `log_ui`, `tab_title` |
 | [src/doc.rs](src/doc.rs) | `segments` (pure grouping of inlines), `doc_ui` ([:99](src/doc.rs:99)), `em_color` |
-| [src/modals.rs](src/modals.rs) | `SubmitDialog`, `ScaffoldDialog` (`request()` validation), `LoginDialog`, `DialogResult` |
+| [src/modals.rs](src/modals.rs) | `SubmitDialog`, `ScaffoldDialog` (IDE-style: template, name, location + **Browse…** (`rfd`), folder name that follows the name until edited, year/day/parts; starts from `AppCore::new_solution_defaults`; `request()` validation sends `dest = location/folder`), `LoginDialog`, `DialogResult` |
 | [src/toasts.rs](src/toasts.rs) | `Toasts` (`push`, `prune` → time until the next expiry, `ui`) |
 | [src/logic.rs](src/logic.rs) | pure logic: `verdict_badge`/`run_badge`, `submit_state` ([:120](src/logic.rs:120)), `choose_run` ([:176](src/logic.rs:176)), `Playback` ([:219](src/logic.rs:219)), `sync_tabs`, `selectable_parts`, `log_row`, `submit_outcome_text`, `format_duration` |
 | [tests/smoke.rs](tests/smoke.rs), [tests/bin/fake.rs](tests/bin/fake.rs) | the headless smoke test and its helper solution binary (`adv-gui-fake-solution`) |

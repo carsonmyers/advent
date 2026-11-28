@@ -93,7 +93,12 @@ pub enum Command {
         part: PartRef,
         index: usize,
     },
+    /// Create a solution from a template. On success it is remembered, and its template and
+    /// parent folder become the next [`AppCore::new_solution_defaults`].
     Scaffold(ScaffoldRequest),
+    /// "Open folder": remember the solution in this directory, or every solution below it, so
+    /// it is discovered from now on wherever it lives.
+    AddSolutions(PathBuf),
     /// Validate + save a session token typed into the UI.
     Login {
         token: String,
@@ -264,6 +269,27 @@ mod runs;
 mod tree;
 
 pub use adv_core::provider::Labels;
+
+/// What a new-solution dialog starts with ([`AppCore::new_solution_defaults`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewSolutionDefaults {
+    /// The template used last, if any (it may no longer exist).
+    pub template: Option<String>,
+    /// The parent folder: the one used last while it exists, else the configured default
+    /// (`new_solution_dir`, else the first solution root). `None`: nothing configured.
+    pub parent: Option<PathBuf>,
+}
+
+impl NewSolutionDefaults {
+    pub fn from_state(project: &Project, state: &adv_core::state::State) -> Self {
+        Self { template: state.last_template.clone(), parent: project.new_solution_parent(state) }
+    }
+
+    /// Index of the remembered template in `templates`, else 0.
+    pub fn template_index(&self, templates: &[String]) -> usize {
+        self.template.as_ref().and_then(|t| templates.iter().position(|x| x == t)).unwrap_or(0)
+    }
+}
 pub use adv_viz::Scene;
 
 use adv_auth::{CredentialStore, DefaultStore, TokenValidator};
@@ -416,6 +442,12 @@ impl AppCore {
     /// The current solution registry (cheap `Arc` clone), e.g. for a solution picker.
     pub fn registry(&self) -> Arc<Registry> {
         read(&self.shared.registry).clone()
+    }
+
+    /// Defaults for a new-solution dialog: the template and parent folder used last (or the
+    /// configured default folder).
+    pub fn new_solution_defaults(&self) -> NewSolutionDefaults {
+        read(&self.shared.new_solution).clone()
     }
 
     /// Template names available for [`Command::Scaffold`].

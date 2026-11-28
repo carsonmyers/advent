@@ -8,6 +8,7 @@
 mod auth;
 mod challenge;
 mod check;
+mod config;
 mod fetch;
 mod init;
 mod list;
@@ -96,10 +97,15 @@ pub enum Verb {
     New {
         /// Template (rust, go, python, typescript, ...).
         template: Option<String>,
-        /// Solution name.
+        /// Solution name (also its folder name).
         #[arg(long)]
         name: Option<String>,
+        /// Parent folder (default: the one used last, else the configured default).
+        #[arg(long)]
+        location: Option<std::path::PathBuf>,
     },
+    /// Remember the solution in DIR, or every solution below it, wherever it lives.
+    Add { dir: std::path::PathBuf },
     /// Download description and input ahead of time.
     Fetch,
     /// Manage provider credentials.
@@ -107,8 +113,13 @@ pub enum Verb {
         #[command(subcommand)]
         action: AuthAction,
     },
-    /// Initialize an adv project in the current directory.
+    /// Initialize a local adv project (`.adv/`) in the current directory.
     Init,
+    /// Show the configuration in use, or edit its solution directories.
+    Config {
+        #[command(subcommand)]
+        action: Option<config::ConfigAction>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -167,6 +178,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
     };
     match verb {
         Verb::Init => init::run(),
+        Verb::Config { action } => config::run(action),
         Verb::Auth { action } => auth::run(action),
         verb => {
             let mut ctx = Ctx::load(cli.target)?;
@@ -177,12 +189,29 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
                 Verb::Challenge { sample } => challenge::run(&mut ctx, sample),
                 Verb::List => list::run(&ctx),
                 Verb::Progress => progress::run(&mut ctx),
-                Verb::New { template, name } => new::run(&mut ctx, template, name).map(|_| ()),
+                Verb::New { template, name, location } => new::run(&mut ctx, template, name, location).map(|_| ()),
+                Verb::Add { dir } => add(&mut ctx, &dir),
                 Verb::Fetch => fetch::run(&mut ctx),
-                Verb::Init | Verb::Auth { .. } => unreachable!(),
+                Verb::Init | Verb::Auth { .. } | Verb::Config { .. } => unreachable!(),
             }
         }
     }
+}
+
+/// `adv add DIR`: remember the solutions found in `dir` (see `State::known_solutions`).
+fn add(ctx: &mut Ctx, dir: &std::path::Path) -> anyhow::Result<()> {
+    let dir = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir()?.join(dir) };
+    let found = adv_core::registry::scan(&dir);
+    if found.is_empty() {
+        anyhow::bail!("no solutions (adv.toml) found in {}", dir.display());
+    }
+    for d in &found {
+        let what = if ctx.state.remember_solution(d) { paint(Tone::Good, "added") } else { paint(Tone::Dim, "known") };
+        println!("{what} {}", d.display());
+    }
+    ctx.save_state()?;
+    ctx.rediscover();
+    Ok(())
 }
 
 /// Print an error with its cause chain and a hint for well-known failures.
@@ -264,10 +293,10 @@ pub struct Ctx {
 impl Ctx {
     pub fn load(target: TargetArgs) -> anyhow::Result<Self> {
         let cwd = std::env::current_dir()?;
-        let project = Project::find(&cwd)?;
+        let project = Project::locate(&cwd)?;
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-        let registry = Registry::discover(&project.root, &project.solution_roots());
         let state = State::load(&project.state_path())?;
+        let registry = Registry::discover(&project.root, &project.discovery_roots(&state));
         let provider = make_provider(project.config.aoc.clone(), project.cache_dir());
         Ok(Self { rt, project, registry, state, provider, target })
     }
@@ -286,7 +315,7 @@ impl Ctx {
     }
 
     pub fn rediscover(&mut self) {
-        self.registry = Registry::discover(&self.project.root, &self.project.solution_roots());
+        self.registry = Registry::discover(&self.project.root, &self.project.discovery_roots(&self.state));
     }
 
     /// Explicitly requested `-v` count wins over a configured verbosity when higher.

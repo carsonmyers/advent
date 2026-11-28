@@ -17,9 +17,15 @@ adv-viz-custom = { workspace = true, features = ["egui"] }
 eframe = { workspace = true, features = ["persistence"] }
 egui.workspace = true
 egui_dock.workspace = true
+rfd.workspace = true
 anyhow.workspace = true
 # Relative "updated … ago" times in the year picker.
 chrono.workspace = true
+
+# The desktop app is installed as `advent` (`cargo xtask install-gui` also adds a Start-menu entry).
+[[bin]]
+name = "advent"
+path = "src/main.rs"
 
 # Helper child process for the headless smoke test (tests/smoke.rs). Not shipped.
 [[bin]]

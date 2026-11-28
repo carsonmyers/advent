@@ -26,6 +26,9 @@ fn adv(dir: &Path, args: &[&str]) -> Output {
         .current_dir(dir)
         .env("ADV_OFFLINE", "1")
         .env("NO_COLOR", "1")
+        // Never read or write the real per-user configuration.
+        .env("ADV_CONFIG_DIR", dir.join("user-config"))
+        .env("ADV_DATA_DIR", dir.join("user-data"))
         .env("ADV_AOC_SESSION_FILE", dir.join("no-such-token-file"))
         .env_remove("ADV_AOC_SESSION")
         .env_remove("RUST_LOG")
@@ -139,11 +142,79 @@ fn init_then_list() {
 }
 
 #[test]
-fn no_project_hints_init() {
+fn per_user_config_outside_a_project() {
     let dir = tempfile::tempdir().unwrap();
+    // No `.adv/` here: the per-user configuration applies, with no solution directories yet.
     let o = adv(dir.path(), &["list"]);
-    assert_code(&o, 1);
-    assert!(text(&o).1.contains("adv init"), "{}", text(&o).1);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("adv config add-dir"), "{}", text(&o).0);
+
+    let sols = dir.path().join("solutions");
+    let o = adv(dir.path(), &["config", "add-dir", "solutions"]);
+    assert_code(&o, 0);
+    assert!(sols.is_dir());
+    let cfg = std::fs::read_to_string(dir.path().join("user-config/config.toml")).unwrap();
+    assert!(cfg.contains(&slash(&sols)), "{cfg}");
+    assert!(!dir.path().join(".adv").exists(), "no local project created");
+    assert_code(&adv(dir.path(), &["config", "add-dir", "solutions"]), 0);
+
+    // Solutions are found there, and `adv config` lists the directory.
+    add_echo(dir.path(), "echo");
+    let o = adv(dir.path(), &["list"]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("echo"), "{}", text(&o).0);
+    let o = adv(dir.path(), &["config"]);
+    assert_code(&o, 0);
+    assert!(text(&o).0.contains("solutions") && text(&o).0.contains("per-user"), "{}", text(&o).0);
+
+    assert_code(&adv(dir.path(), &["config", "remove-dir", "solutions"]), 0);
+    assert_code(&adv(dir.path(), &["config", "remove-dir", "solutions"]), 1);
+}
+
+#[test]
+fn new_goes_to_name_in_location_and_add_remembers() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_code(&adv(dir.path(), &["init"]), 0);
+    let tpl = dir.path().join("templates/echo");
+    std::fs::create_dir_all(&tpl).unwrap();
+    std::fs::write(
+        tpl.join("adv.toml.tmpl"),
+        format!(
+            "name = \"{{{{name}}}}\"\n[run]\ncommand = ['{}']\n[[solves]]\nyear = {{{{year}}}}\nday = {{{{day}}}}\nparts = {{{{parts}}}}\n",
+            slash(Path::new(ECHO))
+        ),
+    )
+    .unwrap();
+
+    // Default location (the first solution root), default name from the puzzle.
+    let o = adv(dir.path(), &["new", "echo", "-y", "2015", "-d", "1"]);
+    assert_code(&o, 0);
+    assert!(dir.path().join("solutions/2015-day01/adv.toml").is_file(), "{}", text(&o).0);
+
+    // Elsewhere: remembered, so it is listed although it is outside every solution root, and the
+    // next `adv new` defaults to that location (and template).
+    let away = dir.path().join("away");
+    let o = adv(dir.path(), &["new", "--name", "far", "--location", "away", "-y", "2015", "-d", "2"]);
+    assert_code(&o, 0);
+    assert!(away.join("far/adv.toml").is_file());
+    let o = adv(dir.path(), &["new", "--name", "next", "-y", "2015", "-d", "3"]);
+    assert_code(&o, 0);
+    assert!(away.join("next/adv.toml").is_file(), "{}", text(&o).0);
+    let out = text(&adv(dir.path(), &["list"])).0;
+    assert!(out.contains("far") && out.contains("next") && out.contains("2015-day01"), "{out}");
+
+    // `adv add` of a folder with one solution, and of an empty one.
+    let other = dir.path().join("other/one");
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(
+        other.join("adv.toml"),
+        format!("name = 'one'\n[run]\ncommand = ['{}']\n[[solves]]\nyear = 2015\nday = 4\n", slash(Path::new(ECHO))),
+    )
+    .unwrap();
+    assert_code(&adv(dir.path(), &["add", "other"]), 0);
+    assert!(text(&adv(dir.path(), &["list"])).0.contains("one"));
+    std::fs::create_dir_all(dir.path().join("empty")).unwrap();
+    assert_code(&adv(dir.path(), &["add", "empty"]), 1);
 }
 
 #[test]
@@ -314,7 +385,7 @@ fn new_scaffolds_from_a_template() {
     std::fs::write(cache.join("input.txt"), "1 2\n3 4\n").unwrap();
     let o = adv(p.path(), &["new", "plain", "--name", "first", "-y", "2015", "-d", "2"]);
     assert_code(&o, 0);
-    let dir = p.path().join("solutions/2015/day02/first");
+    let dir = p.path().join("solutions/first");
     assert!(dir.join("adv.toml").is_file(), "{}", text(&o).0);
     assert_eq!(std::fs::read_to_string(dir.join("main.py")).unwrap(), "# hint: int_rows\n");
     let o = adv(p.path(), &["list"]);

@@ -4,7 +4,7 @@ use crate::ids::{PartRef, PuzzleId, SolutionId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -22,6 +22,16 @@ pub struct State {
     /// Local date of the last automatic "check for new challenges" (done once per day at startup).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_new_challenge_check: Option<chrono::NaiveDate>,
+    /// Solution directories the user created or added ("open folder"). They are discovered in
+    /// addition to the configured `solution_roots`, wherever they are. Absolute.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub known_solutions: Vec<PathBuf>,
+    /// New-solution dialog: the template used last (the next dialog's default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_template: Option<String>,
+    /// New-solution dialog: the parent folder used last (the next dialog's default location).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_solution_parent: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -65,6 +75,32 @@ impl State {
         crate::util::atomic_write(path, text.as_bytes())?;
         Ok(())
     }
+    /// Remember a solution directory (see `known_solutions`). Returns whether it was new.
+    pub fn remember_solution(&mut self, dir: &Path) -> bool {
+        let dir = crate::util::absolute(dir);
+        if self.known_solutions.iter().any(|k| crate::util::same_path(k, &dir)) {
+            return false;
+        }
+        self.known_solutions.push(dir);
+        true
+    }
+
+    /// Forget a remembered solution directory. Returns whether it was there.
+    pub fn forget_solution(&mut self, dir: &Path) -> bool {
+        let dir = crate::util::absolute(dir);
+        let before = self.known_solutions.len();
+        self.known_solutions.retain(|k| !crate::util::same_path(k, &dir));
+        self.known_solutions.len() != before
+    }
+
+    /// Record a created solution: remembered, and its template and parent folder become the
+    /// next new-solution defaults.
+    pub fn record_scaffold(&mut self, template: &str, dir: &Path) {
+        self.remember_solution(dir);
+        self.last_template = Some(template.to_string());
+        self.last_solution_parent = crate::util::absolute(dir).parent().map(Path::to_path_buf);
+    }
+
     /// Record a submission; also updates `solved` on Correct. **WP 1a.**
     pub fn record_submission(&mut self, part: &PartRef, sub: Submission) {
         let key = part.to_string();

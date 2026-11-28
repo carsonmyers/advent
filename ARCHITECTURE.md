@@ -12,7 +12,7 @@ extension recipes; links are at the end.
 
 ```
                     ┌──────────────────────────────────────────────────────────┐
-  binaries          │  apps/adv  (bin adv)            apps/adv-gui (bin adv-gui) │
+  binaries          │  apps/adv  (bin adv)            apps/adv-gui (bin advent)  │
                     │   ├─ no verb → adv-tui           eframe + egui_dock        │
                     │   └─ verb    → cli/*                                       │
                     └──────┬───────────────┬──────────────────────┬─────────────┘

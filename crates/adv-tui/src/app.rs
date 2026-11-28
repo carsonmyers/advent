@@ -465,6 +465,8 @@ pub struct App {
     /// Title of the tree pane (provider event label).
     pub event_label: String,
     pub templates: Vec<String>,
+    /// Remembered new-solution template and folder.
+    pub new_solution: adv_app::NewSolutionDefaults,
     /// `$VISUAL`/`$EDITOR` for sample editing; `None` = the in-app editor.
     pub editor: Option<String>,
     pub tui: TuiRegistry,
@@ -512,6 +514,7 @@ impl App {
             event: adv_core::EventId::AOC.to_string(),
             event_label: "Advent of Code".into(),
             templates: Vec::new(),
+            new_solution: Default::default(),
             editor: None,
             tui,
             state: None,
@@ -656,6 +659,7 @@ impl App {
             self.tree_dirty = false;
             self.set_tree(core.tree());
             self.templates = core.templates();
+            self.new_solution = core.new_solution_defaults();
         }
         if self.tabs_dirty {
             self.tabs_dirty = false;
@@ -1398,17 +1402,22 @@ fn new_solution(app: &mut App) {
         .or_else(|| app.list.set.map(|s| (s, None)))
         .unwrap_or((0, None));
     let parts: Vec<String> = (1..=app.parts_per_puzzle.max(1)).map(|p| p.to_string()).collect();
-    app.modal = Some(Modal::Scaffold(ScaffoldForm {
+    let mut form = ScaffoldForm {
         templates: app.templates.clone(),
-        template: 0,
+        template: app.new_solution.template_index(&app.templates),
         name: String::new(),
+        location: app.new_solution.parent.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
         event: app.event.clone(),
         year: if year == 0 { String::new() } else { year.to_string() },
         day: day.map(|d| d.to_string()).unwrap_or_default(),
         parts: parts.join(","),
+        parts_per_puzzle: app.parts_per_puzzle.max(1),
+        name_auto: true,
         field: 1,
         error: None,
-    }));
+    };
+    form.suggest_name();
+    app.modal = Some(Modal::Scaffold(form));
 }
 
 fn edit_sample(app: &mut App, add: bool) {
@@ -2142,6 +2151,7 @@ mod tests {
         update(&mut app, key(KeyCode::Char('n')));
         let Some(Modal::Scaffold(f)) = &app.modal else { panic!() };
         assert_eq!((f.year.as_str(), f.day.as_str(), f.parts.as_str()), ("2025", "2", "1,2"));
+        assert_eq!(f.name, "2025-day02");
         for c in "mine".chars() {
             update(&mut app, key(KeyCode::Char(c)));
         }

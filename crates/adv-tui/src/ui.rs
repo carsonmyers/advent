@@ -997,7 +997,8 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &mut App) {
                 Some(t) => format!("◂ {t} ▸  ({}/{})", f.template + 1, f.templates.len()),
                 None => "(none)".into(),
             };
-            let values = [template, f.name.clone(), f.year.clone(), f.day.clone(), f.parts.clone()];
+            let location = if f.location.trim().is_empty() { "(default)".to_string() } else { f.location.clone() };
+            let values = [template, f.name.clone(), location, f.year.clone(), f.day.clone(), f.parts.clone()];
             let mut l: Vec<Line> = SCAFFOLD_FIELDS
                 .iter()
                 .zip(values)
@@ -1005,12 +1006,15 @@ fn draw_modal(frame: &mut Frame, area: Rect, app: &mut App) {
                 .map(|(i, (label, v))| field_line(label, v, i == f.field))
                 .collect();
             l.push(Line::from(""));
+            if let Some(t) = f.target() {
+                l.push(Line::styled(format!("creates {}", t.display()), dim()));
+            }
             if let Some(e) = &f.error {
                 l.push(Line::styled(e.clone(), Style::new().fg(Color::Red)));
             }
             l.push(Line::styled("Tab/↑↓ field · ←→ template · Enter create · Esc cancel", dim()));
             let h = l.len() as u16 + 2;
-            ("New solution", l, 64, h)
+            ("New solution", l, 80, h)
         }
         Modal::Login { instructions, token } => {
             let mut l: Vec<Line> = instructions.lines().map(|s| Line::raw(s.to_string())).collect();

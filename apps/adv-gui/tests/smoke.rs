@@ -262,14 +262,17 @@ fn login_dialog_on_auth_required() {
 }
 
 #[test]
-fn no_project_screen() {
+fn setup_screen_without_solution_dirs() {
     let tmp = tempfile::tempdir().unwrap();
-    let mut app = AdvApp::new(tmp.path().to_path_buf(), Box::new(|_| anyhow::bail!("not used")));
+    let cfg = tmp.path().join("cfg").join("config.toml");
+    let user = Project::user_at(&cfg, &tmp.path().join("data"));
+    let mut app = AdvApp::with_located(user, Box::new(|_| anyhow::bail!("not used")));
     assert!(!app.has_project());
     let ctx = Context::default();
     let texts = frame(&ctx, &mut app);
-    assert!(has(&texts, "No adv project here"), "{texts:?}");
-    assert!(has(&texts, "Initialize project here"), "{texts:?}");
+    assert!(has(&texts, "Where are your solutions?"), "{texts:?}");
+    assert!(has(&texts, "Use this folder"), "{texts:?}");
+    assert!(!cfg.exists(), "nothing written before the folder is chosen");
 }
 
 /// eframe storage in memory.

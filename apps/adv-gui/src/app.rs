@@ -11,7 +11,8 @@ use crate::tab::{TabCtx, TabState, tab_title, tab_ui};
 use crate::toasts::Toasts;
 use crate::{Action, tone_color};
 use adv_app::{AppCore, Command, Event, TreeModel, days};
-use adv_core::{Project, ProjectConfig, PuzzleId, SolutionId};
+use adv_core::config::ProjectKind;
+use adv_core::{Project, PuzzleId, SolutionId};
 use adv_viz_egui::EguiRegistry;
 use egui::{RichText, Ui};
 use egui_dock::tab_viewer::OnCloseResponse;
@@ -64,8 +65,36 @@ pub struct AdvApp {
 }
 
 enum Screen {
-    NoProject { cwd: PathBuf, error: Option<String> },
+    /// No engine yet: the per-user configuration has no solution directory (or could not be
+    /// loaded, then `project` is `None`). `dir` is the folder typed into the setup form.
+    Setup {
+        project: Option<Box<Project>>,
+        dir: String,
+        error: Option<String>,
+    },
     Ready(Box<Workspace>),
+}
+
+/// Add the typed folder (created if missing) to the per-user configuration and save it. With no
+/// loaded configuration (it failed to load), only retry loading it.
+fn setup_project(project: Option<Box<Project>>, dir: &str) -> Result<Project, String> {
+    let mut project = match project {
+        Some(p) => *p,
+        None => return Project::user().map_err(|e| e.to_string()),
+    };
+    let dir = adv_core::config::expand_home(dir.trim());
+    if dir.as_os_str().is_empty() || !dir.is_absolute() {
+        return Err("enter an absolute folder path".into());
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    project.add_solution_root(&dir);
+    project.save_config().map_err(|e| format!("could not save {}: {e}", project.config_path().display()))?;
+    Ok(project)
+}
+
+/// The folder the setup form suggests: `~/advent`.
+fn suggested_solution_dir() -> String {
+    adv_core::config::expand_home("~/advent").display().to_string()
 }
 
 struct Workspace {
@@ -233,6 +262,14 @@ impl Workspace {
                 if ui.button("⟳ Refresh").on_hover_text("rediscover solutions and refresh progress").clicked() {
                     actions.push(Action::Send(Command::Refresh));
                 }
+                let open = ui.button("📂 Open folder…").on_hover_text(
+                    "add the solution in a folder, or every solution below it; it is remembered wherever it lives",
+                );
+                if open.clicked()
+                    && let Some(dir) = rfd::FileDialog::new().set_title("Open solutions").pick_folder()
+                {
+                    actions.push(Action::Send(Command::AddSolutions(dir)));
+                }
                 ui.separator();
                 let color = match self.auth {
                     AuthStatus::Required => tone_color(ui, Tone::Warn),
@@ -364,8 +401,10 @@ impl Workspace {
                     }
                 }
                 Action::Scaffold { id, part } => {
-                    self.scaffold =
-                        Some(ScaffoldDialog::new(self.core.templates(), &id, part, self.core.parts_per_puzzle()));
+                    let defaults = self.core.new_solution_defaults();
+                    let templates = self.core.templates();
+                    let ppp = self.core.parts_per_puzzle();
+                    self.scaffold = Some(ScaffoldDialog::new(templates, &id, part, ppp, &defaults));
                 }
                 Action::Submit(d) => self.submit = Some(d),
                 Action::Login => {
@@ -416,17 +455,52 @@ impl TabViewer for Viewer<'_, '_> {
 }
 
 impl AdvApp {
-    /// Find the project at or above `cwd` and start the engine with `starter`; without a project
-    /// the app shows the "adv init" screen.
-    pub fn new(cwd: PathBuf, mut starter: CoreStarter) -> Self {
-        let screen = match Project::find(&cwd) {
-            Ok(p) => match starter(p) {
-                Ok(core) => Screen::Ready(Box::new(Workspace::new(core, None))),
-                Err(e) => Screen::NoProject { cwd, error: Some(format!("could not start: {e:#}")) },
-            },
-            Err(_) => Screen::NoProject { cwd, error: None },
+    /// Open the project for `cwd` ([`Project::locate`]: a local `.adv/` project at or above it,
+    /// else the per-user one) and start the engine with `starter`. A per-user configuration
+    /// without solution directories shows the setup screen instead.
+    pub fn new(cwd: PathBuf, starter: CoreStarter) -> Self {
+        Self::with_located(Project::locate(&cwd), starter)
+    }
+
+    /// [`new`](Self::new) with the project already looked up (tests use a temporary per-user one).
+    pub fn with_located(found: Result<Project, adv_core::config::ProjectError>, starter: CoreStarter) -> Self {
+        let mut app = Self {
+            screen: Screen::Setup { project: None, dir: suggested_solution_dir(), error: None },
+            starter,
+            toasts: Toasts::default(),
+            dark: true,
+            theme_dirty: true,
+            preferred_year: None,
         };
-        Self { screen, starter, toasts: Toasts::default(), dark: true, theme_dirty: true, preferred_year: None }
+        match found {
+            Ok(p) if p.solution_roots().is_empty() && !matches!(p.kind, ProjectKind::Local) => {
+                app.screen = Screen::Setup { project: Some(Box::new(p)), dir: suggested_solution_dir(), error: None };
+            }
+            Ok(p) => app.start(p),
+            Err(e) => {
+                app.screen = Screen::Setup { project: None, dir: suggested_solution_dir(), error: Some(e.to_string()) }
+            }
+        }
+        app
+    }
+
+    /// Start the engine for `project`; on failure stay on (or go to) the setup screen.
+    fn start(&mut self, project: Project) {
+        let keep = project.clone();
+        match (self.starter)(project) {
+            Ok(core) => self.screen = Screen::Ready(Box::new(Workspace::new(core, self.preferred_year))),
+            Err(e) => {
+                let dir = match &self.screen {
+                    Screen::Setup { dir, .. } => dir.clone(),
+                    Screen::Ready(_) => suggested_solution_dir(),
+                };
+                self.screen = Screen::Setup {
+                    project: Some(Box::new(keep)),
+                    dir,
+                    error: Some(format!("could not start: {e:#}")),
+                };
+            }
+        }
     }
 
     /// Wrap an already started engine (tests).
@@ -463,7 +537,7 @@ impl AdvApp {
     pub fn year(&self) -> Option<u32> {
         match &self.screen {
             Screen::Ready(w) => w.year,
-            Screen::NoProject { .. } => self.preferred_year,
+            Screen::Setup { .. } => self.preferred_year,
         }
     }
 
@@ -479,7 +553,7 @@ impl AdvApp {
     pub fn core(&self) -> Option<&AppCore> {
         match &self.screen {
             Screen::Ready(w) => Some(&w.core),
-            Screen::NoProject { .. } => None,
+            Screen::Setup { .. } => None,
         }
     }
 
@@ -534,23 +608,29 @@ impl AdvApp {
         let mut start: Option<Project> = None;
         match &mut self.screen {
             Screen::Ready(w) => w.ui(ui, &mut self.toasts, &mut self.dark, &mut self.theme_dirty),
-            Screen::NoProject { cwd, error } => {
+            Screen::Setup { project, dir, error } => {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.add_space(60.0);
-                        ui.heading("No adv project here");
-                        ui.add_space(8.0);
-                        ui.label(format!("adv looks for a `.adv/` directory at or above\n{}", cwd.display()));
+                        ui.heading("Where are your solutions?");
                         ui.add_space(8.0);
                         ui.label(
-                            "Run `adv init` in your puzzle repository (it also sets up lib/<lang>/ helpers),\n\
-                             or initialize a minimal project in this directory now:",
+                            "adv looks for solutions (folders with an adv.toml) in the folders you list.\n\
+                             Pick one to start with; new solutions are created there. Add more later\n\
+                             with `adv config add-dir <DIR>` or by editing the config file.",
                         );
+                        if let Some(p) = project.as_ref() {
+                            ui.add_space(4.0);
+                            ui.weak(format!("config: {}", p.config_path().display()));
+                        }
                         ui.add_space(8.0);
-                        if ui.button(RichText::new("Initialize project here").strong()).clicked() {
-                            match Project::init(cwd, ProjectConfig::default()) {
+                        ui.add(egui::TextEdit::singleline(dir).desired_width(420.0));
+                        ui.add_space(4.0);
+                        let label = if project.is_some() { "Use this folder" } else { "Retry" };
+                        if ui.button(RichText::new(label).strong()).clicked() {
+                            match setup_project(project.take(), dir) {
                                 Ok(p) => start = Some(p),
-                                Err(e) => *error = Some(format!("adv init failed: {e}")),
+                                Err(e) => *error = Some(e),
                             }
                         }
                         if let Some(e) = error {
@@ -562,14 +642,7 @@ impl AdvApp {
             }
         }
         if let Some(p) = start {
-            match (self.starter)(p) {
-                Ok(core) => self.screen = Screen::Ready(Box::new(Workspace::new(core, self.preferred_year))),
-                Err(e) => {
-                    if let Screen::NoProject { error, .. } = &mut self.screen {
-                        *error = Some(format!("could not start: {e:#}"));
-                    }
-                }
-            }
+            self.start(p);
         }
         self.toasts.ui(&ctx);
     }
@@ -582,5 +655,23 @@ impl eframe::App for AdvApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         self.save_settings(storage);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn setup_adds_and_saves_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg").join("config.toml");
+        let user = || Some(Box::new(Project::user_at(&cfg, &tmp.path().join("data")).unwrap()));
+        assert!(setup_project(user(), "relative/dir").unwrap_err().contains("absolute"));
+        let dir = tmp.path().join("sols");
+        let p = setup_project(user(), &dir.display().to_string()).unwrap();
+        assert!(dir.is_dir() && cfg.is_file());
+        assert_eq!(p.solution_roots().len(), 1);
+        assert_eq!(Project::user_at(&cfg, &tmp.path().join("data")).unwrap().solution_roots(), p.solution_roots());
     }
 }

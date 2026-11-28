@@ -4,7 +4,7 @@
 //! are rendered (placeholders substituted) and written without the suffix. Placeholders:
 //! `{{name}}`, `{{name_snake}}`, `{{year}}`, `{{day}}`, `{{day2}}` (zero-padded), `{{parts}}`
 //! (TOML array), `{{event}}`, `{{adv_root}}` (absolute, `/` separators), `{{sdk_rel}}` (relative path
-//! from the new solution dir to the project root, `/` separators, e.g. `../../../..`),
+//! from the new solution dir to the project root, `/` separators, e.g. `../..`),
 //! `{{parse_hint}}` (a language-neutral hint id from [`crate::shape::InputShape::hint`], or empty).
 //! A template must contain `adv.toml.tmpl`.
 
@@ -18,7 +18,8 @@ pub struct ScaffoldRequest {
     pub year: u32,
     pub day: u32,
     pub parts: Vec<u8>,
-    /// Target dir (absolute or relative to root). `None` = `ProjectConfig::scaffold_pattern`.
+    /// The new solution's directory (absolute or relative to the root). `None` =
+    /// `<default parent>/<name>` (see [`destination`]).
     pub dest: Option<PathBuf>,
     pub parse_hint: Option<String>,
 }
@@ -29,6 +30,8 @@ pub enum ScaffoldError {
     NoTemplate(String),
     #[error("destination {0} already exists and is not empty")]
     Exists(PathBuf),
+    #[error("no solution directory configured: run `adv config add-dir <DIR>` or add one to `solution_roots` in {0}")]
+    NoSolutionRoot(PathBuf),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -56,22 +59,20 @@ pub const TEMPLATE_MANIFEST: &str = "adv.toml.tmpl";
 /// Directories inside a template that are never copied (build output of trying the template).
 const SKIP_COPY: &[&str] = &["target", "node_modules", ".git", "__pycache__"];
 
-/// Where `req` would be scaffolded: `req.dest` (relative = relative to the root) or the
-/// project's `scaffold_pattern`. Absolute and normalized.
-pub fn destination(project: &crate::Project, req: &ScaffoldRequest) -> PathBuf {
-    let rel = match &req.dest {
-        Some(d) => d.clone(),
-        None => PathBuf::from(
-            project
-                .config
-                .scaffold_pattern
-                .replace("{year}", &req.year.to_string())
-                .replace("{day}", &format!("{:02}", req.day))
-                .replace("{name}", &req.name)
-                .replace("{event}", &req.event),
-        ),
-    };
-    crate::util::absolute(&if rel.is_absolute() { rel } else { project.root.join(rel) })
+/// Where `req` would be scaffolded: `req.dest` (absolute, `~/...`, or relative to the root),
+/// else `<project default parent>/<name>` ([`crate::Project::default_solution_parent`]; front
+/// ends normally pass `dest`, using the state-aware [`crate::Project::new_solution_parent`]).
+/// Absolute and normalized.
+pub fn destination(project: &crate::Project, req: &ScaffoldRequest) -> Result<PathBuf, ScaffoldError> {
+    match &req.dest {
+        Some(d) => Ok(project.resolve(&d.to_string_lossy())),
+        None => {
+            let parent = project
+                .default_solution_parent()
+                .ok_or_else(|| ScaffoldError::NoSolutionRoot(project.config_path()))?;
+            Ok(crate::util::absolute(&parent.join(&req.name)))
+        }
+    }
 }
 
 /// Render the template; returns the created solution directory. **WP 1a.**
@@ -85,7 +86,7 @@ pub fn scaffold(project: &crate::Project, req: &ScaffoldRequest) -> Result<PathB
     if !plain_name || !template_dir.join(TEMPLATE_MANIFEST).is_file() {
         return Err(ScaffoldError::NoTemplate(req.template.clone()));
     }
-    let dest = destination(project, req);
+    let dest = destination(project, req)?;
     if dest.exists() && (!dest.is_dir() || std::fs::read_dir(&dest)?.next().is_some()) {
         return Err(ScaffoldError::Exists(dest));
     }
@@ -120,6 +121,23 @@ pub fn variables(
         ("sdk_rel", sdk_rel),
         ("parse_hint", req.parse_hint.clone().unwrap_or_default()),
     ]
+}
+
+/// The suggested solution name (and folder name) for `year`/`day` and the selected `parts`:
+/// `2025-day01` when every one of the puzzle's `parts_per_puzzle` parts is selected (or none,
+/// which is invalid anyway), otherwise `2025-day01part1`, `2025-day03part1_3`, ... The year keeps
+/// names unique when solutions of several years share one folder.
+pub fn default_name(year: u32, day: u32, parts: &[u8], parts_per_puzzle: u8) -> String {
+    let mut sel: Vec<u8> = parts.to_vec();
+    sel.sort_unstable();
+    sel.dedup();
+    let all = sel.is_empty() || (1..=parts_per_puzzle.max(1)).all(|p| sel.contains(&p));
+    if all {
+        format!("{year}-day{day:02}")
+    } else {
+        let list = sel.iter().map(u8::to_string).collect::<Vec<_>>().join("_");
+        format!("{year}-day{day:02}part{list}")
+    }
 }
 
 /// `"BFS flood-fill"` → `"bfs_flood_fill"`.
@@ -188,6 +206,16 @@ mod tests {
     use super::*;
     use crate::{Manifest, Project, ProjectConfig};
 
+    #[test]
+    fn default_names() {
+        assert_eq!(default_name(2025, 1, &[1, 2], 2), "2025-day01");
+        assert_eq!(default_name(2025, 1, &[2, 1, 2], 2), "2025-day01");
+        assert_eq!(default_name(2025, 1, &[1], 2), "2025-day01part1");
+        assert_eq!(default_name(2024, 12, &[2], 2), "2024-day12part2");
+        assert_eq!(default_name(1, 3, &[3, 1], 3), "1-day03part1_3");
+        assert_eq!(default_name(2025, 3, &[], 2), "2025-day03");
+    }
+
     fn req(dest: Option<PathBuf>) -> ScaffoldRequest {
         ScaffoldRequest {
             template: "py".into(),
@@ -234,11 +262,11 @@ mod tests {
         let (_tmp, p) = project();
         assert_eq!(list_templates(&p), vec!["py".to_string()]);
         let dest = scaffold(&p, &req(None)).unwrap();
-        assert_eq!(dest, p.root.join("solutions").join("2025").join("day03").join("Fast BFS"));
+        assert_eq!(dest, p.root.join("solutions").join("Fast BFS"));
         let m = Manifest::load(&dest.join("adv.toml")).unwrap();
         assert_eq!(m.name, "Fast BFS");
         assert_eq!(m.solves[0].parts, vec![1, 2]);
-        assert_eq!(m.run.env["PYTHONPATH"], "../../../../sdk/python");
+        assert_eq!(m.run.env["PYTHONPATH"], "../../sdk/python");
         let main = std::fs::read_to_string(dest.join("src").join("main.py")).unwrap();
         assert_eq!(main, "# fast_bfs day03 grid {{unknown}}\n");
         assert_eq!(

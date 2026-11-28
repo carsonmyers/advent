@@ -56,8 +56,15 @@ pub fn run(ctx: &Ctx) -> anyhow::Result<()> {
         println!("{l}");
     }
     if ctx.registry.by_part.is_empty() {
-        let roots: Vec<String> = ctx.project.config.solution_roots.clone();
-        println!("Searched: {}. Create one with `adv new`.", roots.join(", "));
+        let roots: Vec<String> = ctx.project.solution_roots().iter().map(|r| r.display().to_string()).collect();
+        if roots.is_empty() {
+            println!(
+                "No solution directories configured ({}). Add one with `adv config add-dir <DIR>`.",
+                ctx.project.config_path().display()
+            );
+        } else {
+            println!("Searched: {}. Create one with `adv new`.", roots.join(", "));
+        }
     }
     Ok(())
 }

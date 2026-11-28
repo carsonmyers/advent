@@ -83,6 +83,8 @@ eframe = "0.37.0"
 egui = "0.37.0"
 egui_extras = "0.37.0"
 egui_dock = "0.22.0"
+# Native folder picker (GUI "Browse…" / "Open folder…").
+rfd = "0.18.0"
 
 # --- testing ---
 httpmock = "0.9.0"

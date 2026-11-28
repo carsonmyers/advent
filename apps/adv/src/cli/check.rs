@@ -127,8 +127,10 @@ pub fn run(ctx: &mut Ctx, watch: bool) -> anyhow::Result<()> {
         return if summary.failed > 0 { Err(Exit(1).into()) } else { Ok(()) };
     }
 
+    let roots = ctx.project.discovery_roots(&ctx.state);
     let Ctx { rt, project, registry, .. } = ctx;
-    rt.block_on(watch_loop(project, registry, runner, part, solution.id, extracted, verbosity, render))
+    let w = Watch { project, roots: &roots, solution_id: solution.id };
+    rt.block_on(watch_loop(w, registry, runner, part, extracted, verbosity, render))
 }
 
 enum Next {
@@ -137,20 +139,21 @@ enum Next {
     Quit,
 }
 
+/// What `check --watch` watches: the solution, and where discovery looks when manifests change.
+struct Watch<'a> {
+    project: &'a Project,
+    roots: &'a [std::path::PathBuf],
+    solution_id: SolutionId,
+}
+
 /// React to one watcher event (re-discovering on manifest changes).
-fn on_event(
-    ev: Option<WatchEvent>,
-    solution_id: &SolutionId,
-    project: &Project,
-    registry: &mut Registry,
-    watcher: &Watcher,
-) -> Next {
+fn on_event(ev: Option<WatchEvent>, w: &Watch, registry: &mut Registry, watcher: &Watcher) -> Next {
     match ev {
         None => Next::Quit,
-        Some(WatchEvent::SolutionsChanged(ids)) if ids.contains(solution_id) => Next::Rerun,
+        Some(WatchEvent::SolutionsChanged(ids)) if ids.contains(&w.solution_id) => Next::Rerun,
         Some(WatchEvent::SolutionsChanged(_)) => Next::Ignore,
         Some(WatchEvent::ManifestsChanged) => {
-            *registry = Registry::discover(&project.root, &project.solution_roots());
+            *registry = Registry::discover(&w.project.root, w.roots);
             watcher.set_registry(registry.clone());
             Next::Rerun
         }
@@ -166,17 +169,16 @@ fn on_event(
 /// the process tree). Ctrl-C exits cleanly with code 0.
 #[allow(clippy::too_many_arguments)]
 async fn watch_loop(
-    project: &Project,
+    w: Watch<'_>,
     registry: &mut Registry,
     runner: Runner,
     part: PartRef,
-    solution_id: SolutionId,
     extracted: Option<SampleSet>,
     verbosity: u8,
     render: bool,
 ) -> anyhow::Result<()> {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let config = WatchConfig { roots: project.solution_roots(), ..Default::default() };
+    let config = WatchConfig { roots: w.roots.to_vec(), ..Default::default() };
     let watcher = Watcher::start(config, registry.clone(), tx)?;
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
@@ -186,13 +188,13 @@ async fn watch_loop(
         if pending {
             pending = false;
             clear_screen();
-            if let Some((solution, samples)) = prepare(project, registry, &solution_id, &part, extracted.as_ref()) {
+            if let Some((solution, samples)) = prepare(w.project, registry, &w.solution_id, &part, extracted.as_ref()) {
                 let fut = run_samples(runner.clone(), solution, part.clone(), samples, verbosity, render);
                 tokio::pin!(fut);
                 loop {
                     tokio::select! {
                         _ = &mut fut => break,
-                        ev = rx.recv() => match on_event(ev, &solution_id, project, registry, &watcher) {
+                        ev = rx.recv() => match on_event(ev, &w, registry, &watcher) {
                             Next::Quit => return Ok(()),
                             Next::Rerun => {
                                 pending = true;
@@ -211,7 +213,7 @@ async fn watch_loop(
             println!("{}", paint(Tone::Dim, "watching for changes (Ctrl-C to exit)…"));
         }
         tokio::select! {
-            ev = rx.recv() => match on_event(ev, &solution_id, project, registry, &watcher) {
+            ev = rx.recv() => match on_event(ev, &w, registry, &watcher) {
                 Next::Quit => return Ok(()),
                 Next::Rerun => pending = true,
                 Next::Ignore => {}

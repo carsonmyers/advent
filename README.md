@@ -5,7 +5,7 @@ independent program in **any language**. adv finds those programs, runs them aga
 input every time you save, and shows the data structures your algorithm builds, frame by frame.
 When you're ready, it runs your real input and submits the answer (only after you confirm).
 
-- **One binary, two modes:** `adv` with no arguments is a terminal UI; `adv <verb>` is a plain CLI. `adv-gui` is a desktop app with the same features.
+- **One binary, two modes:** `adv` with no arguments is a terminal UI; `adv <verb>` is a plain CLI. `advent` (crate `adv-gui`) is a desktop app with the same features.
 - **SDKs for Rust, Go, Python and TypeScript**, each with a `kit` of puzzle utilities: input parsing, `Grid`, BFS/Dijkstra/A*, intervals, CRT, cycle detection and more. A cross-language test suite keeps them behaving identically. Any other language works too: printing the answer is a valid solution.
 - **Visualization:**
   - Built-in views: grids, arrays, maps, trees, graphs, code listings, memory and series.
@@ -28,16 +28,25 @@ The tools you need:
 - **Linux only:** browser login needs the webkit2gtk/gtk development packages. Without them, build with `--no-default-features`.
 
 ```sh
-cargo build --release            # target/release/adv and target/release/adv-gui
-# or install them onto your PATH:
-cargo install --path apps/adv
-cargo install --path apps/adv-gui
+cargo xtask install              # install adv + advent, the SDK and templates (see below)
+# or just build them:
+cargo build --release            # target/release/adv (CLI/TUI) and target/release/advent (GUI)
 ```
+
+`cargo xtask install`:
+- installs `adv` (CLI and TUI) and `advent` (GUI) into cargo's bin directory
+  (`~/.cargo/bin`, which rustup puts on PATH; it warns if that directory is not on PATH);
+- copies the SDKs, the Rust SDK crates and the templates into your per-user data directory
+  (below), and `lib/<lang>/` the first time only, so your own helper edits are never overwritten;
+- on Windows, adds an **Advent** entry to the Start menu.
+
+Re-run it after pulling changes to update everything. Close `advent` first: Windows can't replace a
+running exe. The Start-menu entry points at the installed exe, so it keeps working.
 
 ## Quick start
 
 ```sh
-adv init                       # creates .adv/ and asks for a contact string for the AoC User-Agent
+adv config add-dir ~/advent    # where your solutions live (asks for a contact for the AoC User-Agent)
 adv auth login                 # paste your adventofcode.com `session` cookie (or: adv auth login --browser)
 adv new rust --name fast       # scaffold a solution for the current puzzle (templates: rust, go, python, typescript)
 adv check --watch              # run the samples now and on every save
@@ -45,7 +54,31 @@ adv solve                      # run your real input; offers to submit an unknow
 adv                            # the TUI: browse years/days, open puzzles, watch runs live
 ```
 
-**Where your project lives:** a project is any directory containing `.adv/`, and adv looks for it upward from the current directory. Templates refer to the SDKs relative to the project root, so the simplest setup is to use this repository itself as your project and keep your solutions in `solutions/`.
+**Configuration:** adv reads a per-user `config.toml` from the platform's config directory and
+keeps its data (puzzle cache, state, the installed SDK and templates) in the data directory:
+
+| platform | config | data |
+|---|---|---|
+| Windows | `%APPDATA%\adv\config\config.toml` | `%APPDATA%\adv\data` |
+| Linux | `~/.config/adv/config.toml` | `~/.local/share/adv` |
+| macOS | `~/Library/Application Support/adv/config.toml` | same folder |
+
+`solution_roots` in it lists the directories searched for solutions. List as many as you like, in
+any layout: each solution's `adv.toml` says which puzzles it solves. `adv config` shows what's in
+use; `adv config add-dir [DIR]` / `adv config remove-dir DIR` edit the list. `ADV_CONFIG_DIR` and
+`ADV_DATA_DIR` override the two locations.
+
+**Where solutions live:** besides the solution roots, adv remembers every solution you create and
+every one you add with **Open folder…** (GUI) or `adv add DIR` (CLI), wherever it is. Opening a
+folder that is itself a solution adds just that one; any other folder adds every solution below it.
+A new solution is created in `<location>/<name>`, like a new project in an IDE: the folder name
+is the solution's name unless you change it, and the location defaults to the folder you used
+last. Without one, it defaults to `new_solution_dir` in the config, else the first solution root.
+The template you used last is preselected too.
+
+**Local projects:** a directory containing `.adv/` (made by `adv init`) is a self-contained project.
+When you run adv at or below one, it uses that directory's `.adv/config.toml`, cache and state
+instead of the per-user ones. This repository is one, which is how the tests and `examples/` run.
 
 **Logging in:** AoC has no API tokens, so adv uses your browser's `session` cookie. Choose how to provide it:
 - **Paste it:** `adv auth login` opens the site and shows where to copy the cookie from (DevTools → Application/Storage → Cookies → `session`). The token is checked against the site, then stored in your OS keyring, or in a file with `--file`.
@@ -56,8 +89,8 @@ adv                            # the TUI: browse years/days, open puzzles, watch
 
 ## Solutions
 
-A solution is a directory with an `adv.toml`, placed anywhere under `solutions/` in any structure
-you like. A puzzle can have any number of solutions. If it has only one, adv uses it without
+A solution is a directory with an `adv.toml`, placed anywhere under one of your solution
+directories, in any structure you like. A puzzle can have any number of solutions. If it has only one, adv uses it without
 asking; with several, it remembers which one you used last.
 
 ```toml
@@ -138,10 +171,12 @@ where you left off and moves on to the next part or day once a part is accepted.
 | `adv submit [ANSWER] [--yes]` | submit the given answer, or the last real-run answer |
 | `adv challenge [--sample]` | the puzzle description, rendered for the terminal |
 | `adv list` · `adv progress` | your solutions as a tree · stars for a year |
-| `adv new [TEMPLATE] [--name N]` | scaffold a solution (the parse hint is chosen from your input's shape) |
+| `adv new [TEMPLATE] [--name N] [--location DIR]` | create a solution in `DIR/N` (defaults: the template and location used last; the parse hint is chosen from your input's shape) |
+| `adv add DIR` | remember the solution in `DIR`, or every solution below it |
 | `adv fetch` | download the description and input ahead of time |
 | `adv auth login [--browser] [--file [PATH]]` · `status` · `logout` | credentials |
-| `adv init` | set up the project |
+| `adv init` | create a local project (`.adv/`) in the current directory |
+| `adv config [add-dir DIR \| remove-dir DIR]` | show the configuration in use, or edit its solution directories |
 
 - `-v` shows logs, and `-vv` also prints the final grid/array/map views as text.
 - `--no-color` (or `NO_COLOR`) turns off colors.
@@ -167,10 +202,17 @@ last sample result. The right pane has one tab per open puzzle, each with four v
 
 The full key map is in [crates/adv-tui/GUIDE.md](crates/adv-tui/GUIDE.md).
 
-## GUI (`adv-gui`)
+## GUI (`advent`)
+
+Run `advent` (or pick **Advent** in the Start menu). It uses the local project at or above the
+folder given as its argument (or the current directory), otherwise your per-user configuration. The
+first time, it asks for a solution folder. Release builds have no console window, so starting it
+from a terminal returns right away.
 
 The GUI has the same model as the TUI:
-- **Tree panel:** years, days and solutions. Right-click → New solution….
+- **Tree panel:** years, days and solutions. Right-click → New solution… (template, name,
+  location with **Browse…**, folder name, puzzle and parts; the template and location are remembered).
+- **Open folder…** (top bar): add the solution in a folder, or every solution below it.
 - **Puzzle tabs:** one per open puzzle, each with:
   - a resizable description panel
   - an editable samples panel

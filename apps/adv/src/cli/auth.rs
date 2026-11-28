@@ -40,7 +40,7 @@ pub fn source_label(s: &CredentialSource) -> String {
 pub fn run(action: AuthAction) -> anyhow::Result<()> {
     // A project is optional here: use its AoC config (User-Agent, base URL) when there is one.
     let cwd = std::env::current_dir()?;
-    let (config, cache) = match Project::find(&cwd) {
+    let (config, cache) = match Project::locate(&cwd) {
         Ok(p) => (p.config.aoc.clone(), p.cache_dir()),
         Err(_) => (Default::default(), std::env::temp_dir().join("adv-cache")),
     };

@@ -78,7 +78,8 @@ events each tick; the waker is optional.
 | `Fetch(id)` | force-refreshes the description and fetches the input |
 | `PickSolution { part, solution }` | updates the selection and `state.last_solution`, re-runs the samples |
 | `SetSample` / `RemoveSample` | edits `.adv/puzzles/<event>/<set>/<dd>/samples.toml`. When that part has no user samples yet, it is first seeded from the session's merged samples, so extracted ones are kept. Set samples get `source = user`. Then the session samples are re-merged and re-run. Removing the last user sample of a part falls back to the extracted ones (`SampleSet::merged` rules) |
-| `Scaffold(req)` | `adv_core::scaffold::scaffold`, `Scaffolded`, immediate rediscovery |
+| `Scaffold(req)` | `adv_core::scaffold::scaffold`, `Scaffolded`; the dir is remembered (`State::record_scaffold`: `known_solutions`, `last_template`, `last_solution_parent`), `new_solution_defaults` refreshed, watcher restarted, rediscovery |
+| `AddSolutions(dir)` | `adv_core::registry::scan` (the dir itself if it is a solution, else every solution below it); each is remembered in `known_solutions`; a `Notice` (or `Error` when none), watcher restart, rediscovery |
 | `Login { token }` | `adv_auth::login_with_token` (keyring; if the keyring is unavailable, the default token file), then forced progress of the open sets, the startup fetches that needed a token (missing sets, the daily check) and missing descriptions |
 | `Refresh` | rediscovery + forced progress re-fetch (`refresh_progress`) for the sets of open puzzles |
 | `RefreshSet(set)` | manual per-set refresh: `Loading` at once (cached stars stay visible), a forced `refresh_progress` at the front of the fetch queue, then `Known` (new `fetched_at`) or `Failed(msg)`. The rebuild re-derives the set list (`provider.sets(now)`) and `locked` (`is_unlocked(now)`), so newly released puzzles appear. Offline: a `Notice`, nothing fetched |

@@ -3,10 +3,12 @@
 //! Each dialog is plain data plus a `ui` function returning [`DialogResult`]; the app decides
 //! what to send. Only the submit dialog's **Confirm** produces a `Command::Submit`.
 
-use adv_app::Command;
-use adv_core::scaffold::ScaffoldRequest;
+use adv_app::{Command, NewSolutionDefaults};
+use adv_core::config::expand_home;
+use adv_core::scaffold::{ScaffoldRequest, default_name};
 use adv_core::{PartRef, PuzzleId};
 use egui::{Id, Modal, RichText};
+use std::path::PathBuf;
 
 /// Page opened by "Open login page".
 pub const AOC_LOGIN_URL: &str = "https://adventofcode.com/auth/login";
@@ -72,13 +74,23 @@ impl SubmitDialog {
 
 // ------------------------------------------------------------------ scaffold
 
+/// The new-solution dialog, laid out like an IDE's "new project": a template (language), a name,
+/// and a location (parent folder). The solution is created in `<location>/<folder>`, where the
+/// folder name follows the name unless edited. The engine remembers the template and location
+/// for the next dialog ([`adv_app::AppCore::new_solution_defaults`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScaffoldDialog {
     pub templates: Vec<String>,
     pub template: usize,
     pub name: String,
-    /// Whether the user edited the name (otherwise it follows the template).
+    /// Whether the user edited the name (otherwise it follows the year, day and parts).
     pub name_edited: bool,
+    /// Folder name inside `location`.
+    pub folder: String,
+    /// Whether the user edited the folder name (otherwise it follows the name).
+    pub folder_edited: bool,
+    /// Parent folder (absolute; `~/` allowed).
+    pub location: String,
     pub event: String,
     pub year: u32,
     pub day: u32,
@@ -88,21 +100,58 @@ pub struct ScaffoldDialog {
 }
 
 impl ScaffoldDialog {
-    /// Defaults: the first template, its name, year/day of `id`, all parts (or only `part`).
-    pub fn new(templates: Vec<String>, id: &PuzzleId, part: Option<u8>, parts_per_puzzle: u8) -> Self {
-        let name = templates.first().cloned().unwrap_or_default();
+    /// Defaults: the remembered template (else the first), the remembered location, year/day of
+    /// `id`, all parts (or only `part`), and a name from [`default_name`] (`2025-day03`,
+    /// `2025-day03part2`).
+    pub fn new(
+        templates: Vec<String>,
+        id: &PuzzleId,
+        part: Option<u8>,
+        parts_per_puzzle: u8,
+        defaults: &NewSolutionDefaults,
+    ) -> Self {
         let parts = (1..=parts_per_puzzle.max(1)).map(|p| part.is_none_or(|x| x == p)).collect();
-        Self {
+        let mut d = Self {
+            template: defaults.template_index(&templates),
             templates,
-            template: 0,
-            name,
+            name: String::new(),
             name_edited: false,
+            folder: String::new(),
+            folder_edited: false,
+            location: defaults.parent.as_ref().map(|p| p.display().to_string()).unwrap_or_default(),
             event: id.event.as_str().to_string(),
             year: id.set,
             day: id.puzzle,
             parts,
             error: None,
+        };
+        d.suggest_name();
+        d
+    }
+
+    fn selected_parts(&self) -> Vec<u8> {
+        self.parts.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i as u8 + 1).collect()
+    }
+
+    /// Re-derive the name from the year, day and parts unless the user typed one (and the
+    /// folder from the name unless the user typed one).
+    fn suggest_name(&mut self) {
+        if !self.name_edited {
+            self.name = default_name(self.year, self.day, &self.selected_parts(), self.parts.len() as u8);
         }
+        self.follow_name();
+    }
+
+    fn follow_name(&mut self) {
+        if !self.folder_edited {
+            self.folder = self.name.trim().to_string();
+        }
+    }
+
+    /// The directory the solution would be created in (`None` without a location).
+    pub fn target(&self) -> Option<PathBuf> {
+        let loc = self.location.trim();
+        (!loc.is_empty()).then(|| expand_home(loc).join(self.folder.trim()))
     }
 
     /// The request to send, or a validation message.
@@ -112,10 +161,18 @@ impl ScaffoldDialog {
         if name.is_empty() {
             return Err("the name must not be empty".into());
         }
-        if name.contains(['/', '\\']) {
-            return Err("the name must not contain path separators".into());
+        let folder = self.folder.trim();
+        if folder.is_empty() || folder.contains(['/', '\\']) || folder == "." || folder == ".." {
+            return Err("the folder name must be a single, non-empty folder name".into());
         }
-        let parts: Vec<u8> = self.parts.iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i as u8 + 1).collect();
+        let dest = self.target().ok_or("choose a location (the folder to create the solution in)")?;
+        if !dest.is_absolute() {
+            return Err("the location must be an absolute path".into());
+        }
+        if dest.read_dir().is_ok_and(|mut d| d.next().is_some()) {
+            return Err(format!("{} already exists and is not empty", dest.display()));
+        }
+        let parts = self.selected_parts();
         if parts.is_empty() {
             return Err("select at least one part".into());
         }
@@ -129,7 +186,7 @@ impl ScaffoldDialog {
             year: self.year,
             day: self.day,
             parts,
-            dest: None,
+            dest: Some(dest),
             parse_hint: None,
         })
     }
@@ -137,7 +194,7 @@ impl ScaffoldDialog {
     pub fn ui(&mut self, ctx: &egui::Context) -> DialogResult {
         let mut result = DialogResult::Open;
         let resp = Modal::new(Id::unique("adv-scaffold-modal")).show(ctx, |ui| {
-            ui.set_width(380.0);
+            ui.set_width(520.0);
             ui.heading("New solution");
             ui.add_space(4.0);
             egui::Grid::new("scaffold-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
@@ -145,31 +202,70 @@ impl ScaffoldDialog {
                 let current = self.templates.get(self.template).cloned().unwrap_or_else(|| "(none)".into());
                 egui::ComboBox::from_id_salt("scaffold-template").selected_text(current).show_ui(ui, |ui| {
                     for (i, t) in self.templates.iter().enumerate() {
-                        if ui.selectable_value(&mut self.template, i, t).changed() && !self.name_edited {
-                            self.name = t.clone();
+                        ui.selectable_value(&mut self.template, i, t);
+                    }
+                });
+                ui.end_row();
+
+                ui.label("Name");
+                if ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(f32::INFINITY)).changed() {
+                    // Clearing the field hands the name back to the suggestion.
+                    self.name_edited = !self.name.trim().is_empty();
+                    if self.name_edited {
+                        self.follow_name();
+                    } else {
+                        self.suggest_name();
+                    }
+                }
+                ui.end_row();
+
+                ui.label("Location");
+                ui.horizontal(|ui| {
+                    let browse = ui.button("Browse…");
+                    ui.add(egui::TextEdit::singleline(&mut self.location).desired_width(f32::INFINITY));
+                    if browse.clicked() {
+                        let mut dialog = rfd::FileDialog::new().set_title("Location for the new solution");
+                        let start = expand_home(self.location.trim());
+                        if start.is_dir() {
+                            dialog = dialog.set_directory(start);
+                        }
+                        if let Some(dir) = dialog.pick_folder() {
+                            self.location = dir.display().to_string();
                         }
                     }
                 });
                 ui.end_row();
-                ui.label("Name");
-                if ui.text_edit_singleline(&mut self.name).changed() {
-                    self.name_edited = true;
+
+                ui.label("Folder name");
+                if ui.add(egui::TextEdit::singleline(&mut self.folder).desired_width(f32::INFINITY)).changed() {
+                    // Clearing it makes it follow the name again.
+                    self.folder_edited = !self.folder.trim().is_empty();
+                    self.follow_name();
                 }
                 ui.end_row();
+
                 ui.label("Year");
-                ui.add(egui::DragValue::new(&mut self.year).range(2015..=2100));
+                let mut changed = ui.add(egui::DragValue::new(&mut self.year).range(2015..=2100)).changed();
                 ui.end_row();
                 ui.label("Day");
-                ui.add(egui::DragValue::new(&mut self.day).range(1..=31));
+                changed |= ui.add(egui::DragValue::new(&mut self.day).range(1..=31)).changed();
                 ui.end_row();
                 ui.label("Parts");
                 ui.horizontal(|ui| {
                     for (i, on) in self.parts.iter_mut().enumerate() {
-                        ui.checkbox(on, format!("{}", i + 1));
+                        changed |= ui.checkbox(on, format!("{}", i + 1)).changed();
                     }
                 });
                 ui.end_row();
+                if changed {
+                    self.suggest_name();
+                }
             });
+            ui.add_space(4.0);
+            match self.target() {
+                Some(t) => ui.weak(format!("Creates {}", t.display())),
+                None => ui.weak("Choose a location."),
+            };
             if self.templates.is_empty() {
                 ui.colored_label(
                     ui.visuals().warn_fg_color,
@@ -279,23 +375,50 @@ mod tests {
 
     #[test]
     fn scaffold_defaults_and_validation() {
+        let tmp = tempfile::tempdir().unwrap();
         let id = PuzzleId::aoc(2025, 3);
-        let mut d = ScaffoldDialog::new(vec!["rust".into(), "go".into()], &id, Some(2), 2);
+        let defaults = NewSolutionDefaults { template: Some("go".into()), parent: Some(tmp.path().to_path_buf()) };
+        let mut d = ScaffoldDialog::new(vec!["rust".into(), "go".into()], &id, Some(2), 2, &defaults);
         assert_eq!(d.parts, vec![false, true]);
-        assert_eq!((d.year, d.day, d.name.as_str()), (2025, 3, "rust"));
+        assert_eq!(
+            (d.year, d.day, d.name.as_str(), d.folder.as_str()),
+            (2025, 3, "2025-day03part2", "2025-day03part2")
+        );
         let req = d.request().unwrap();
-        assert_eq!(req.template, "rust");
+        assert_eq!(req.template, "go", "the remembered template is preselected");
+        assert_eq!(req.dest, Some(tmp.path().join("2025-day03part2")));
         assert_eq!(req.parts, vec![2]);
         assert_eq!(req.event, "aoc");
+
+        // The folder follows the name until it is edited.
+        d.name = "fast".into();
+        d.name_edited = true;
+        d.follow_name();
+        assert_eq!(d.target(), Some(tmp.path().join("fast")));
+        d.folder = "fast-bfs".into();
+        d.folder_edited = true;
+        d.name = "faster".into();
+        d.follow_name();
+        assert_eq!(d.request().unwrap().dest, Some(tmp.path().join("fast-bfs")));
+
+        // A non-empty target folder is refused.
+        std::fs::create_dir_all(tmp.path().join("fast-bfs/x")).unwrap();
+        assert!(d.request().unwrap_err().contains("not empty"));
+        d.folder = "a/b".into();
+        assert!(d.request().unwrap_err().contains("folder name"));
+        d.folder = "ok".into();
         d.parts = vec![false, false];
         assert!(d.request().unwrap_err().contains("part"));
         d.parts = vec![true, true];
         d.name = "  ".into();
         assert!(d.request().is_err());
-        d.name = "a/b".into();
-        assert!(d.request().is_err());
-        let all = ScaffoldDialog::new(vec![], &id, None, 2);
+        d.name = "n".into();
+        d.location = String::new();
+        assert!(d.request().unwrap_err().contains("location"));
+
+        let all = ScaffoldDialog::new(vec![], &id, None, 2, &NewSolutionDefaults::default());
         assert_eq!(all.parts, vec![true, true]);
+        assert_eq!((all.template, all.name.as_str(), all.location.as_str()), (0, "2025-day03", ""));
         assert!(all.request().unwrap_err().contains("template"));
     }
 

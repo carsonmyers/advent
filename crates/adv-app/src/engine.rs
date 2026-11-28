@@ -4,6 +4,7 @@
 //! `Shared` UI locks (`tree`, `tabs`, `sessions`, `registry`, `events`). Nothing is held across
 //! an `.await`.
 
+use crate::NewSolutionDefaults;
 use crate::runs::{self, RunItem};
 use crate::tree::{self, TreeInputs};
 use crate::{
@@ -64,6 +65,8 @@ pub(crate) struct Shared {
     pub tabs: RwLock<Vec<PuzzleId>>,
     pub sessions: RwLock<HashMap<PuzzleId, Arc<Mutex<Slot>>>>,
     pub registry: RwLock<Arc<Registry>>,
+    /// Defaults for the next new-solution dialog (from the state).
+    pub new_solution: RwLock<NewSolutionDefaults>,
 }
 
 impl Shared {
@@ -136,6 +139,8 @@ pub(crate) struct Inner {
     pub runner: Runner,
     st: Mutex<EngineState>,
     watcher: Mutex<Option<Watcher>>,
+    /// Where watcher events go; kept so the watcher can be restarted with new roots.
+    watch_tx: Mutex<Option<mpsc::UnboundedSender<WatchEvent>>>,
     save_notify: Notify,
     /// Wakes the progress fetch worker.
     fetch_notify: Notify,
@@ -151,7 +156,8 @@ impl Inner {
             startup_events.push(Event::Error(format!("state: {e} (starting with an empty state)")));
             State::default()
         });
-        let registry = Registry::discover(&project.root, &project.solution_roots());
+        let registry = Registry::discover(&project.root, &project.discovery_roots(&state));
+        let new_solution = NewSolutionDefaults::from_state(&project, &state);
         // Known stars show immediately: the provider's local progress cache (no network, no TTL).
         let mut progress = HashMap::new();
         let mut fetched_at = HashMap::new();
@@ -174,6 +180,7 @@ impl Inner {
             tabs: RwLock::new(Vec::new()),
             sessions: RwLock::new(HashMap::new()),
             registry: RwLock::new(Arc::new(registry)),
+            new_solution: RwLock::new(new_solution),
         });
         let (tx, rx) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
@@ -203,6 +210,7 @@ impl Inner {
                 reported_manifest_errors: reported,
             }),
             watcher: Mutex::new(None),
+            watch_tx: Mutex::new(None),
             save_notify: Notify::new(),
             fetch_notify: Notify::new(),
         });
@@ -423,6 +431,10 @@ impl Inner {
             Command::Scaffold(req) => {
                 let me = self.clone();
                 tokio::spawn(async move { me.scaffold(req).await });
+            }
+            Command::AddSolutions(dir) => {
+                let me = self.clone();
+                tokio::spawn(async move { me.add_solutions(dir).await });
             }
             Command::Login { token } => {
                 let me = self.clone();
@@ -1075,14 +1087,58 @@ impl Inner {
 
     async fn scaffold(self: Arc<Self>, req: ScaffoldRequest) {
         let project = self.project.clone();
+        let template = req.template.clone();
         let res = tokio::task::spawn_blocking(move || adv_core::scaffold::scaffold(&project, &req)).await;
         match res {
             Ok(Ok(dir)) => {
+                self.with_state(|s| s.record_scaffold(&template, &dir));
                 self.emit(Event::Scaffolded { dir });
-                self.rediscover();
+                self.known_solutions_changed();
             }
             Ok(Err(e)) => self.emit(Event::Error(format!("scaffold: {e}"))),
             Err(e) => self.emit(Event::Error(format!("scaffold: {e}"))),
+        }
+    }
+
+    /// "Open folder": remember the solution in `dir`, or every solution below it.
+    async fn add_solutions(self: Arc<Self>, dir: PathBuf) {
+        let scan_dir = dir.clone();
+        let found = tokio::task::spawn_blocking(move || adv_core::registry::scan(&scan_dir)).await.unwrap_or_default();
+        if found.is_empty() {
+            return self.emit(Event::Error(format!("no solutions (adv.toml) found in {}", dir.display())));
+        }
+        let added = self.with_state(|s| found.iter().filter(|d| s.remember_solution(d)).count());
+        let msg = match (found.len(), added) {
+            (_, 0) => format!("{}: already known", dir.display()),
+            (1, _) => format!("added the solution in {}", found[0].display()),
+            (n, a) if a == n => format!("added {n} solutions from {}", dir.display()),
+            (n, a) => format!("added {a} new of {n} solutions in {}", dir.display()),
+        };
+        self.emit(Event::Notice(msg));
+        if added > 0 {
+            self.known_solutions_changed();
+        }
+    }
+
+    /// The remembered solutions or new-solution defaults changed: refresh the defaults, watch the
+    /// new directories and rediscover.
+    fn known_solutions_changed(&self) {
+        let defaults = NewSolutionDefaults::from_state(&self.project, &lock(&self.st).state);
+        *write(&self.shared.new_solution) = defaults;
+        self.start_watcher();
+        self.rediscover();
+    }
+
+    /// (Re)start the file watcher on [`Project::discovery_roots`].
+    fn start_watcher(&self) {
+        let Some(tx) = lock(&self.watch_tx).clone() else { return };
+        let roots = self.project.discovery_roots(&lock(&self.st).state);
+        let config = WatchConfig { roots, ..Default::default() };
+        // Drop the old watcher first so two never report the same change.
+        lock(&self.watcher).take();
+        match Watcher::start(config, (*self.registry()).clone(), tx) {
+            Ok(w) => *lock(&self.watcher) = Some(w),
+            Err(e) => self.emit(Event::Error(format!("watcher: {e} (live re-runs disabled)"))),
         }
     }
 
@@ -1127,7 +1183,8 @@ impl Inner {
     // ---------------------------------------------------------------- discovery & watcher
 
     fn rediscover(&self) {
-        let reg = Registry::discover(&self.project.root, &self.project.solution_roots());
+        let roots = self.project.discovery_roots(&lock(&self.st).state);
+        let reg = Registry::discover(&self.project.root, &roots);
         let new_errors: Vec<String> = {
             let mut st = lock(&self.st);
             let current: HashSet<String> = reg.errors.iter().map(|(p, e)| format!("{}: {e}", p.display())).collect();
@@ -1195,11 +1252,8 @@ impl TokenValidator for Capture {
 /// The engine's main loop (runs inside `block_on` on the background thread).
 pub(crate) async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Msg>) {
     let (wtx, mut wrx) = mpsc::unbounded_channel();
-    let config = WatchConfig { roots: inner.project.solution_roots(), ..Default::default() };
-    match Watcher::start(config, (*inner.registry()).clone(), wtx.clone()) {
-        Ok(w) => *lock(&inner.watcher) = Some(w),
-        Err(e) => inner.emit(Event::Error(format!("watcher: {e} (live re-runs disabled)"))),
-    }
+    *lock(&inner.watch_tx) = Some(wtx.clone());
+    inner.start_watcher();
     let saver = {
         let me = inner.clone();
         tokio::spawn(async move {
@@ -1229,6 +1283,7 @@ pub(crate) async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Msg>)
     fetcher.abort();
     inner.cancel_where(|_| true);
     lock(&inner.watcher).take();
+    lock(&inner.watch_tx).take();
     drop(wtx);
     inner.save_now();
 }

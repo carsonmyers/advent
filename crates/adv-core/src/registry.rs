@@ -43,34 +43,7 @@ impl Registry {
     /// Roots that do not exist are ignored. Manifests are processed in path order, so "later"
     /// (for duplicate names) means later in sorted path order.
     pub fn discover(project_root: &Path, roots: &[PathBuf]) -> Self {
-        let mut found: Vec<PathBuf> = Vec::new();
-        for root in roots {
-            let root = crate::util::absolute(&if root.is_absolute() { root.clone() } else { project_root.join(root) });
-            if !root.is_dir() {
-                continue;
-            }
-            let walker = ignore::WalkBuilder::new(&root)
-                .hidden(true)
-                .git_ignore(true)
-                .git_exclude(true)
-                .git_global(false)
-                .require_git(false)
-                .parents(true)
-                .follow_links(false)
-                .filter_entry(|e| {
-                    let is_dir = e.file_type().is_some_and(|t| t.is_dir());
-                    !(is_dir && e.depth() > 0 && SKIP_DIRS.iter().any(|s| e.file_name() == *s))
-                })
-                .build();
-            for entry in walker.flatten() {
-                if entry.file_type().is_some_and(|t| t.is_file()) && entry.file_name() == MANIFEST_FILE {
-                    found.push(crate::util::absolute(entry.path()));
-                }
-            }
-        }
-        found.sort();
-        found.dedup();
-        let items = found
+        let items = find_manifests(project_root, roots)
             .into_iter()
             .map(|p| {
                 let m = Manifest::load(&p);
@@ -170,6 +143,52 @@ impl Registry {
     }
 }
 
+/// Every `adv.toml` under `roots` (relative roots are relative to `project_root`), sorted and
+/// deduplicated. See [`Registry::discover`] for what is skipped.
+pub fn find_manifests(project_root: &Path, roots: &[PathBuf]) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        let root = crate::util::absolute(&if root.is_absolute() { root.clone() } else { project_root.join(root) });
+        if !root.is_dir() {
+            continue;
+        }
+        let walker = ignore::WalkBuilder::new(&root)
+            .hidden(true)
+            .git_ignore(true)
+            .git_exclude(true)
+            .git_global(false)
+            .require_git(false)
+            .parents(true)
+            .follow_links(false)
+            .filter_entry(|e| {
+                let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+                !(is_dir && e.depth() > 0 && SKIP_DIRS.iter().any(|s| e.file_name() == *s))
+            })
+            .build();
+        for entry in walker.flatten() {
+            if entry.file_type().is_some_and(|t| t.is_file()) && entry.file_name() == MANIFEST_FILE {
+                found.push(crate::util::absolute(entry.path()));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The solution directories in `dir` ("open folder"): `dir` itself when it holds an `adv.toml`,
+/// else every directory below it that does. Sorted.
+pub fn scan(dir: &Path) -> Vec<PathBuf> {
+    let dir = crate::util::absolute(dir);
+    if dir.join(MANIFEST_FILE).is_file() {
+        return vec![dir];
+    }
+    find_manifests(&dir, std::slice::from_ref(&dir))
+        .into_iter()
+        .filter_map(|m| m.parent().map(Path::to_path_buf))
+        .collect()
+}
+
 /// Directory names never descended into during discovery.
 pub const SKIP_DIRS: &[&str] = &["target", "node_modules", ".adv", ".git"];
 
@@ -233,6 +252,21 @@ mod tests {
         assert_eq!(owner.name(), "fast");
         assert_eq!(reg.owner_of(&root.join("solutions/deep/a/b/c/d")).unwrap().name(), "deep");
         assert!(reg.owner_of(&root.join("solutions/2025/other.txt")).is_none());
+    }
+
+    #[test]
+    fn scan_finds_one_or_many() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(root, "one/adv.toml", &manifest("one", 2025, 1, &[1]));
+        write(root, "one/sub/adv.toml", &manifest("sub", 2025, 1, &[2]));
+        write(root, "many/a/adv.toml", &manifest("a", 2025, 2, &[1]));
+        write(root, "many/x/b/adv.toml", &manifest("b", 2025, 2, &[1]));
+        write(root, "many/target/c/adv.toml", &manifest("c", 2025, 2, &[1]));
+        let abs = |r: &str| crate::util::absolute(&root.join(r));
+        assert_eq!(scan(&root.join("one")), vec![abs("one")]);
+        assert_eq!(scan(&root.join("many")), vec![abs("many/a"), abs("many/x/b")]);
+        assert!(scan(&root.join("missing")).is_empty());
     }
 
     #[test]

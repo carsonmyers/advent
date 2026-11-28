@@ -15,6 +15,22 @@ pub fn user_agent_with_contact(contact: &str) -> String {
     }
 }
 
+/// Explain and prompt for the User-Agent contact; returns whether `project.config` changed (the
+/// caller saves it).
+pub fn ask_contact(project: &mut Project) -> bool {
+    println!(
+        "Advent of Code asks automated tools to identify themselves, so adv adds a contact to its\n\
+         User-Agent (an email address or a repository URL). It is only sent to adventofcode.com."
+    );
+    let contact = inquire::Text::new("Contact for the User-Agent (empty to skip):").prompt().unwrap_or_default();
+    if contact.trim().is_empty() {
+        return false;
+    }
+    project.config.aoc.user_agent = user_agent_with_contact(&contact);
+    println!("User-Agent: {}", project.config.aoc.user_agent);
+    true
+}
+
 pub fn run() -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
     let existed = cwd.join(ADV_DIR).join(CONFIG_FILE).exists();
@@ -24,16 +40,8 @@ pub fn run() -> anyhow::Result<()> {
     } else {
         println!("{} {}", paint(Tone::Good, "created"), project.adv_dir().display());
         if interactive() {
-            println!(
-                "Advent of Code asks automated tools to identify themselves, so adv adds a contact to its\n\
-                 User-Agent (an email address or a repository URL). It is only sent to adventofcode.com."
-            );
-            let contact =
-                inquire::Text::new("Contact for the User-Agent (empty to skip):").prompt().unwrap_or_default();
-            if !contact.trim().is_empty() {
-                project.config.aoc.user_agent = user_agent_with_contact(&contact);
+            if ask_contact(&mut project) {
                 project.save_config()?;
-                println!("User-Agent: {}", project.config.aoc.user_agent);
             }
         } else {
             println!(

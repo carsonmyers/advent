@@ -92,6 +92,11 @@ pub(crate) fn rel_slash(p: &Path) -> String {
     if parts.is_empty() { ".".into() } else { parts.join("/") }
 }
 
+/// Same absolute path (lexical; case-insensitive on Windows).
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    starts_with(a, b) && starts_with(b, a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

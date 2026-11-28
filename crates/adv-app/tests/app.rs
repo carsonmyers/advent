@@ -635,11 +635,65 @@ fn scaffold_creates_solution_and_tree_updates() {
     let dir = evs.iter().find_map(|e| if let Event::Scaffolded { dir } = e { Some(dir.clone()) } else { None });
     let dir = dir.unwrap_or_else(|| panic!("{evs:?}"));
     assert!(dir.join("adv.toml").is_file());
-    assert!(dir.ends_with("solutions/2025/day02/scaf"));
+    assert!(dir.ends_with("solutions/scaf"));
     wait(&app, 10, |a, _| {
         let t = a.tree();
         t.sets[0].puzzles[1].parts[0].solutions.iter().any(|s| s.name == "scaf")
     });
+    let d = app.new_solution_defaults();
+    assert_eq!(d.template.as_deref(), Some("fake"));
+    assert_eq!(d.parent.as_deref(), dir.parent());
+}
+
+/// Solutions created outside the solution roots, or added with "open folder", are remembered
+/// and discovered; the parent folder used last becomes the next default.
+#[test]
+fn created_and_added_solutions_are_remembered() {
+    let fx = Fixture::new(true);
+    write(
+        &fx.root.join("templates/fake/adv.toml.tmpl"),
+        &format!(
+            "name = \"{{{{name}}}}\"\n[run]\ncommand = ['{FAKE}']\n[[solves]]\nyear = {{{{year}}}}\nday = {{{{day}}}}\nparts = {{{{parts}}}}\n"
+        ),
+    );
+    let elsewhere = fx.root.join("elsewhere");
+    let has = |a: &AppCore, day_index: usize, name: &str| {
+        a.tree().sets[0].puzzles[day_index].parts[0].solutions.iter().any(|s| s.name == name)
+    };
+    {
+        let app = fx.start();
+        app.send(Command::Scaffold(ScaffoldRequest {
+            template: "fake".into(),
+            name: "away".into(),
+            event: "aoc".into(),
+            year: YEAR,
+            day: 2,
+            parts: vec![1],
+            dest: Some(elsewhere.join("away")),
+            parse_hint: None,
+        }));
+        wait(&app, 10, |a, _| has(a, 1, "away"));
+        assert_eq!(app.new_solution_defaults().parent, Some(elsewhere.clone()));
+
+        // One folder holding two solutions, and a folder that is itself a solution.
+        write(&fx.root.join("other/a/adv.toml"), &manifest("other-a", 3, "[1]", ""));
+        write(&fx.root.join("other/b/adv.toml"), &manifest("other-b", 3, "[1]", ""));
+        write(&fx.root.join("single/adv.toml"), &manifest("single", 4, "[1]", ""));
+        app.send(Command::AddSolutions(fx.root.join("other")));
+        app.send(Command::AddSolutions(fx.root.join("single")));
+        app.send(Command::AddSolutions(fx.root.join("empty-folder")));
+        let evs = wait(&app, 10, |a, evs| {
+            has(a, 2, "other-a")
+                && has(a, 2, "other-b")
+                && has(a, 3, "single")
+                && evs.iter().any(|e| matches!(e, Event::Error(m) if m.contains("no solutions")))
+        });
+        assert!(evs.iter().any(|e| matches!(e, Event::Notice(m) if m.contains("added 2 solutions"))), "{evs:?}");
+    }
+    // Remembered across restarts (the state file).
+    let app = fx.start();
+    assert!(has(&app, 1, "away") && has(&app, 2, "other-a") && has(&app, 3, "single"));
+    assert_eq!(app.new_solution_defaults().template.as_deref(), Some("fake"));
 }
 
 #[test]

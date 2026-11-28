@@ -21,7 +21,8 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
 | [src/cli/new.rs](src/cli/new.rs) | `scaffold_flow` (shared with check/solve), `parse_parts` |
 | [src/cli/fetch.rs](src/cli/fetch.rs) | `samples_summary` |
 | [src/cli/auth.rs](src/cli/auth.rs) | `AocValidator` (the `TokenValidator` adapter), `map_validation_error`, login/status/logout |
-| [src/cli/init.rs](src/cli/init.rs) | `user_agent_with_contact` |
+| [src/cli/init.rs](src/cli/init.rs) | `adv init` (a local `.adv/` project), `user_agent_with_contact`, `ask_contact` |
+| [src/cli/config.rs](src/cli/config.rs) | `adv config` (show the config in use), `add-dir`, `remove-dir` |
 | [tests/e2e.rs](tests/e2e.rs), [tests/bin/echo.rs](tests/bin/echo.rs) | e2e tests and the `adv-e2e-echo` helper solution |
 
 ## Data flow & concurrency model
@@ -106,7 +107,7 @@ scaffold, shape), `adv-provider` (AoC), `adv-auth` (credentials), `adv-watch` (`
     contact, hints, and clap parsing.
   - **13 e2e tests** (`tests/e2e.rs`) that run the real binary in temp projects with `ADV_OFFLINE=1`,
     `NO_COLOR=1`, a null stdin (non-interactive), and `aoc.base_url = http://127.0.0.1:9`:
-    - `init` (idempotent), `list` (with a broken manifest), the "no project → `adv init`" hint;
+    - `init` (idempotent), `list` (with a broken manifest), the per-user config outside a project (`config add-dir`/`remove-dir`, isolated with `ADV_CONFIG_DIR`/`ADV_DATA_DIR`);
     - `check` pass/fail exit codes, the cursor saved and reused, `-vv` logs and the grid render, no samples
       (exit 2), several candidates (needs `-s`), no solution (`adv new` hint);
     - `solve` with no input, then from a cached input (no submit without a terminal), `submit` using the

@@ -58,7 +58,7 @@ pub fn resolve_run(ctx: &mut Ctx) -> anyhow::Result<Option<(PartRef, SolutionRef
             }
             let yes = inquire::Confirm::new("Scaffold a new solution now?").with_default(true).prompt()?;
             if yes {
-                super::new::scaffold_flow(ctx, None, None, Some(part.puzzle.clone()))?;
+                super::new::scaffold_flow(ctx, None, None, None, Some(part.puzzle.clone()))?;
             }
             Ok(None)
         }

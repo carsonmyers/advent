@@ -9,7 +9,7 @@ fn main() -> anyhow::Result<()> {
     match args.command {
         Some(_) => cli::run(args),
         None => {
-            let project = adv_core::Project::find(&std::env::current_dir()?)?;
+            let project = adv_core::Project::locate(&std::env::current_dir()?)?;
             let open = match (args.target.year, args.target.day) {
                 (Some(y), Some(d)) => Some(adv_core::PuzzleId::aoc(y, d)),
                 _ => None,

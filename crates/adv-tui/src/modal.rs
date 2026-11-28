@@ -3,7 +3,7 @@
 use crate::app::Effect;
 use adv_app::Command;
 use adv_core::samples::{Sample, SampleSource};
-use adv_core::scaffold::ScaffoldRequest;
+use adv_core::scaffold::{ScaffoldRequest, default_name};
 use adv_core::{PartRef, SolutionId};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -151,6 +151,17 @@ impl TextArea {
 }
 
 /// Single-line field editing (chars + backspace). Returns false for other keys.
+/// `"1,2"` / `"1 2"` → `[1, 2]`; empty or non-numeric is an error.
+fn parse_parts(s: &str) -> Result<Vec<u8>, String> {
+    let parts: Result<Vec<u8>, _> =
+        s.split([',', ' ']).filter(|s| !s.is_empty()).map(|s| s.trim().parse::<u8>()).collect();
+    let parts = parts.map_err(|_| "parts must be a list like 1,2")?;
+    if parts.is_empty() {
+        return Err("at least one part is required".into());
+    }
+    Ok(parts)
+}
+
 pub fn edit_line(s: &mut String, k: KeyEvent) -> bool {
     match k.code {
         KeyCode::Char(c) if !k.modifiers.contains(KeyModifiers::CONTROL) => s.push(c),
@@ -209,18 +220,52 @@ pub struct ScaffoldForm {
     pub templates: Vec<String>,
     pub template: usize,
     pub name: String,
+    /// Parent folder; the solution goes to `<location>/<name>`. Empty: the configured default.
+    pub location: String,
     pub event: String,
     pub year: String,
     pub day: String,
     pub parts: String,
-    /// 0 template, 1 name, 2 year, 3 day, 4 parts.
+    /// Parts a puzzle has (for the suggested name: all selected → `2025-day03`).
+    pub parts_per_puzzle: u8,
+    /// The name is the suggestion: it follows year/day/parts, and the first typed character
+    /// replaces it.
+    pub name_auto: bool,
+    /// Index into [`SCAFFOLD_FIELDS`].
     pub field: usize,
     pub error: Option<String>,
 }
 
-pub const SCAFFOLD_FIELDS: [&str; 5] = ["template", "name", "year", "day", "parts"];
+pub const SCAFFOLD_FIELDS: [&str; 6] = ["template", "name", "location", "year", "day", "parts"];
 
 impl ScaffoldForm {
+    /// The suggested name for the current year, day and parts ([`default_name`]), if they parse.
+    pub fn suggestion(&self) -> Option<String> {
+        let year: u32 = self.year.trim().parse().ok()?;
+        let day: u32 = self.day.trim().parse().ok()?;
+        let parts = parse_parts(&self.parts).ok()?;
+        Some(default_name(year, day, &parts, self.parts_per_puzzle))
+    }
+
+    /// The name to use: the typed one, else the suggestion.
+    fn effective_name(&self) -> String {
+        let typed = self.name.trim();
+        if typed.is_empty() { self.suggestion().unwrap_or_default() } else { typed.to_string() }
+    }
+
+    /// The folder the solution will be created in (`None`: the configured default + name).
+    pub fn target(&self) -> Option<std::path::PathBuf> {
+        let loc = self.location.trim();
+        (!loc.is_empty()).then(|| adv_core::config::expand_home(loc).join(self.effective_name()))
+    }
+
+    /// Refresh the name from the day and parts while it is still the suggestion.
+    pub fn suggest_name(&mut self) {
+        if self.name_auto {
+            self.name = self.suggestion().unwrap_or_default();
+        }
+    }
+
     pub fn key(&mut self, k: KeyEvent) -> ModalResult {
         match k.code {
             KeyCode::Esc => return ModalResult::Close(vec![]),
@@ -239,14 +284,28 @@ impl ScaffoldForm {
                 Err(e) => self.error = Some(e),
             },
             _ => {
+                if self.field == 1 && self.name_auto {
+                    // Typing over the suggestion replaces it; Backspace edits it.
+                    if matches!(k.code, KeyCode::Char(_)) && !k.modifiers.contains(KeyModifiers::CONTROL) {
+                        self.name.clear();
+                    }
+                }
                 let field = match self.field {
                     1 => &mut self.name,
-                    2 => &mut self.year,
-                    3 => &mut self.day,
-                    4 => &mut self.parts,
+                    2 => &mut self.location,
+                    3 => &mut self.year,
+                    4 => &mut self.day,
+                    5 => &mut self.parts,
                     _ => return ModalResult::Stay,
                 };
-                edit_line(field, k);
+                if edit_line(field, k) {
+                    match self.field {
+                        // An emptied name goes back to following the suggestion (on submit).
+                        1 => self.name_auto = self.name.is_empty(),
+                        3..=5 => self.suggest_name(),
+                        _ => {}
+                    }
+                }
             }
         }
         ModalResult::Stay
@@ -255,26 +314,24 @@ impl ScaffoldForm {
     /// Validate the form into a request.
     pub fn request(&self) -> Result<ScaffoldRequest, String> {
         let template = self.templates.get(self.template).ok_or("no templates available")?.clone();
-        let name = self.name.trim();
+        let name = self.effective_name();
         if name.is_empty() {
             return Err("name is required".into());
         }
+        if name.contains(['/', '\\']) {
+            return Err("the name must not contain path separators".into());
+        }
         let year: u32 = self.year.trim().parse().map_err(|_| "year must be a number")?;
         let day: u32 = self.day.trim().parse().map_err(|_| "day must be a number")?;
-        let parts: Result<Vec<u8>, _> =
-            self.parts.split([',', ' ']).filter(|s| !s.is_empty()).map(|s| s.trim().parse::<u8>()).collect();
-        let parts = parts.map_err(|_| "parts must be a list like 1,2")?;
-        if parts.is_empty() {
-            return Err("at least one part is required".into());
-        }
+        let parts = parse_parts(&self.parts)?;
         Ok(ScaffoldRequest {
             template,
-            name: name.to_string(),
+            dest: self.target(),
+            name,
             event: self.event.clone(),
             year,
             day,
             parts,
-            dest: None,
             parse_hint: None,
         })
     }
@@ -471,15 +528,40 @@ mod tests {
             templates: vec!["rust".into()],
             template: 0,
             name: String::new(),
+            location: String::new(),
             event: "aoc".into(),
             year: "2025".into(),
             day: "3".into(),
             parts: "1,2".into(),
+            parts_per_puzzle: 2,
+            name_auto: true,
             field: 1,
             error: None,
         };
+        // An empty name falls back to the suggestion.
+        let ModalResult::Close(effects) = f.key(key(KeyCode::Enter)) else { panic!() };
+        let [Effect::Send(Command::Scaffold(req))] = effects.as_slice() else { panic!("{effects:?}") };
+        assert_eq!((req.name.as_str(), req.dest.as_ref()), ("2025-day03", None));
+        // The suggestion follows the parts field.
+        f.field = 5;
+        f.key(key(KeyCode::Backspace));
+        f.key(key(KeyCode::Backspace));
+        assert_eq!(f.name, "2025-day03part1");
+        // A location puts the solution at <location>/<name>.
+        f.location = "/sols".into();
+        let ModalResult::Close(effects) = f.key(key(KeyCode::Enter)) else { panic!() };
+        let [Effect::Send(Command::Scaffold(req))] = effects.as_slice() else { panic!("{effects:?}") };
+        assert_eq!(req.dest, Some(std::path::Path::new("/sols").join("2025-day03part1")));
+        f.location.clear();
+        f.parts = String::new();
+        f.day = "x".into();
+        f.name_auto = false;
+        f.name.clear();
         assert!(matches!(f.key(key(KeyCode::Enter)), ModalResult::Stay));
-        assert!(f.error.as_deref().unwrap().contains("name"));
+        assert!(f.error.is_some());
+        f.parts = "1,2".into();
+        f.day = "3".into();
+        f.field = 1;
         f.key(key(KeyCode::Char('x')));
         let ModalResult::Close(effects) = f.key(key(KeyCode::Enter)) else { panic!() };
         let [Effect::Send(Command::Scaffold(req))] = effects.as_slice() else { panic!("{effects:?}") };
