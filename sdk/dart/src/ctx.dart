@@ -1,5 +1,6 @@
 import 'emit.dart';
 import 'invocation.dart';
+import 'views.dart';
 
 /// Layout tree helpers for [Ctx.layout]. `hsplit` = side by side, `vsplit` = stacked.
 /// Children are view ids (strings) or nodes.
@@ -24,10 +25,10 @@ abstract final class Layout {
       _split('v', children, weights);
 }
 
-/// Per-run context: logging, progress, watched values and frames.
+/// Per-run context: logging, progress, watched values, views and frames.
 ///
-/// Everything is gated on the verbosity: `log`/`progress`/`value` at >= 1, frames and layout at
-/// >= 2 (ndjson only). Below the level each call returns after one boolean check, so solutions
+/// Everything is gated on the verbosity: `log`/`progress`/`value` at >= 1, views (with every
+/// patch), frames and layout at >= 2 (ndjson only). Below the level each call returns after one boolean check, so solutions
 /// can call them unconditionally. Pass a closure to [log] to skip building expensive messages.
 class Ctx {
   final Invocation invocation;
@@ -48,6 +49,9 @@ class Ctx {
 
   /// True when views and frames are emitted (ndjson and verbosity >= 2).
   bool get viz => emitter.viewsOn;
+
+  /// True when every patch is emitted. This SDK is T2 lite (no shadows), so it equals [viz].
+  bool get vizPatches => emitter.patchesOn;
 
   static String _text(Object? msg) => msg is String Function() ? msg() : '$msg';
 
@@ -85,6 +89,94 @@ class Ctx {
 
   /// Writes the buffered output now.
   void flush() => emitter.flush();
+
+  // -- views
+  //
+  // Each constructor declares (or re-declares) view [id] with its first snapshot and returns a
+  // handle. Below verbosity 2 (or in plain format) the handle is disabled and every call on it
+  // is a no-op. The declaration is sent lazily, so chained builders (`.title()`, `.palette()`)
+  // cost nothing extra.
+
+  Slot? _declare(String id, String kind, Object? Function() data, Object? title) {
+    if (!viz) return null;
+    final s = emitter.declare(id, kind, data());
+    if (s != null && title != null) s.title = '$title';
+    return s;
+  }
+
+  /// A `grid` view. [rows]: a list of Strings (one char per cell), a list of cell lists, or a
+  /// String with newlines.
+  GridView grid(String id, Object? rows, {Object? title}) =>
+      GridView(emitter, _declare(id, 'grid', () => gridData(gridCells(rows)), title));
+
+  /// An `array` view.
+  ArrayView array(String id, Iterable<Object?> items, {Object? title}) =>
+      ArrayView(emitter, _declare(id, 'array', () => {'items': items.toList()}, title));
+
+  /// A `map` view (key/value pairs; good for registers). [entries]: a Map, or `(k, v)` records.
+  MapView map(String id, Object? entries, {Object? title}) =>
+      MapView(emitter, _declare(id, 'map', () => {'entries': mapEntries(entries)}, title));
+
+  /// A `tree` view. [nodes]: maps `{'id', 'label', 'parent'?}` or `(id, label[, parent])`.
+  TreeView tree(String id, Iterable<Object?>? nodes, {Object? title}) =>
+      TreeView(emitter, _declare(id, 'tree', () => {'nodes': treeNodes(nodes)}, title));
+
+  /// A `graph` view (starts empty; use `addNode`/`addEdge` or `snapshot`).
+  GraphView graph(String id, {Object? title}) =>
+      GraphView(emitter, _declare(id, 'graph', () => {'nodes': [], 'edges': []}, title));
+
+  /// A `code` view: a listing plus the current line.
+  CodeView code(String id, Iterable<Object?> lines, {int? pc, Object? title}) =>
+      CodeView(emitter, _declare(id, 'code', () => codeData(lines, pc), title));
+
+  /// A `memory` view: cells from address [base].
+  MemoryView memory(String id, Iterable<int> cells, {int base = 0, Object? title}) => MemoryView(
+    emitter,
+    _declare(id, 'memory', () => {'cells': cells.toList(), 'base': base}, title),
+  );
+
+  /// A `series` view (starts empty; use `push`).
+  SeriesView series(String id, {Object? title}) =>
+      SeriesView(emitter, _declare(id, 'series', () => {'series': {}}, title));
+
+  /// A `text` view.
+  TextView text(String id, Object? text, {Object? title}) =>
+      TextView(emitter, _declare(id, 'text', () => {'text': '$text'}, title));
+
+  /// A custom-kind view (see `adv-viz-custom`). [data], if given, is the first snapshot.
+  CustomView custom(
+    String kind,
+    String id, {
+    Map<String, Object?>? props,
+    Object? data,
+    Object? title,
+  }) {
+    if (!viz) return CustomView(emitter, null);
+    final s = emitter.declare(id, kind, data, hasData: data != null);
+    if (s != null) {
+      if (title != null) s.title = '$title';
+      if (props != null && props.isNotEmpty) s.props = {...props};
+    }
+    return CustomView(emitter, s);
+  }
+
+  /// The handle of a declared view [id] (typed by its kind), or null.
+  View? findView(String id) {
+    final s = emitter.slot(id);
+    if (s == null) return null;
+    return switch (s.kind) {
+      'grid' => GridView(emitter, s),
+      'array' => ArrayView(emitter, s),
+      'map' => MapView(emitter, s),
+      'tree' => TreeView(emitter, s),
+      'graph' => GraphView(emitter, s),
+      'code' => CodeView(emitter, s),
+      'memory' => MemoryView(emitter, s),
+      'series' => SeriesView(emitter, s),
+      'text' => TextView(emitter, s),
+      _ => CustomView(emitter, s),
+    };
+  }
 
   /// Writes a raw protocol message map (ndjson only, no gating).
   void send(Map<String, Object?> msg) => emitter.send(msg);

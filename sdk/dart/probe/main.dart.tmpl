@@ -11,6 +11,9 @@ Object? part1(Input inp, Ctx ctx) {
   ctx.log('lines=${lines.length}');
   ctx.value('lines', lines.length);
   ctx.log('lib=${sum([1, 2, 3])}');
+  final g = ctx.grid('probe', ['#..', '..#'], title: 'Probe');
+  g.set(1, 0, '@');
+  ctx.frame('f1');
   return lines.length;
 }
 

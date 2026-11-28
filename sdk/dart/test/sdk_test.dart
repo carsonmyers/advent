@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Point;
 
 import '../adv.dart';
 
@@ -178,6 +179,164 @@ Future<void> main() async {
       0,
       ['42'],
     ],
+  );
+
+  // -- views (T2 lite: every patch at verbosity >= 2)
+  final v2 = Invocation(verbosity: 2, format: 'ndjson');
+  (code, out, _) = await capture(v2, '', (inp, ctx) {
+    final g = ctx.grid('m', '#.\r\n.#\n', title: 'Map').palette({'#': 'dim'}).rulers();
+    g.set(1, 0, '@');
+    g.setAt((0, 1), 7);
+    g.highlight([
+      (1, 0),
+      Point(0, 1),
+      [1, 1],
+    ], 'path');
+    ctx.log('x');
+    g.marker(0, 0, 'S', style: 'good');
+    ctx.frame('f1');
+    return 1;
+  });
+  check('grid view', out.skip(1).take(7).toList(), [
+    '{"\$adv":"view","id":"m","kind":"grid","title":"Map","props":{"palette":{"#":"dim"},'
+        '"rulers":true}}',
+    '{"\$adv":"snapshot","id":"m","data":{"rows":["#.",".#"]}}',
+    '{"\$adv":"patch","id":"m","ops":[{"op":"set","x":1,"y":0,"v":"@"},'
+        '{"op":"set","x":0,"y":1,"v":"7"},'
+        '{"op":"highlight","cells":[[1,0],[0,1],[1,1]],"style":"path"}]}',
+    '{"\$adv":"log","level":"info","msg":"x"}',
+    '{"\$adv":"patch","id":"m","ops":[{"op":"marker","x":0,"y":0,"label":"S","style":"good"}]}',
+    '{"\$adv":"frame","label":"f1"}',
+    '{"\$adv":"answer","value":"1"}',
+  ]);
+  (code, out, _) = await capture(v2, '', (inp, ctx) {
+    final a = ctx.array('a', [1, 2]);
+    final b = ctx.text('t', 'hi');
+    for (var i = 0; i < maxOpsPerLine + 1; i++) {
+      a.push(i);
+    }
+    b.append('!');
+    a.pop();
+    return 1;
+  });
+  final patches = out.where((l) => l.contains('"patch"')).toList();
+  check(
+    'coalescing',
+    [for (final p in patches) RegExp('"op":').allMatches(p).length],
+    [maxOpsPerLine, 1, 1, 1],
+  );
+  check(
+    'declared together',
+    out.sublist(1, 5).map((l) => (jsonDecode(l) as Map)[r'$adv']).toList(),
+    ['view', 'snapshot', 'view', 'snapshot'],
+  );
+  (code, out, _) = await capture(v2, '', (inp, ctx) {
+    final g = ctx.grid('g', ['ab']);
+    g.set(0, 0, 'x');
+    g.title('G'); // after declaration: re-declared with the last explicit snapshot
+    g.snapshot([
+      ['10', 'b'],
+    ]);
+    ctx.frame();
+    return 1;
+  });
+  check('redeclare and snapshot', out.sublist(1, out.length - 1), [
+    '{"\$adv":"view","id":"g","kind":"grid"}',
+    '{"\$adv":"snapshot","id":"g","data":{"rows":["ab"]}}',
+    '{"\$adv":"patch","id":"g","ops":[{"op":"set","x":0,"y":0,"v":"x"}]}',
+    '{"\$adv":"view","id":"g","kind":"grid","title":"G"}',
+    '{"\$adv":"snapshot","id":"g","data":{"cells":[["10","b"]]}}',
+    '{"\$adv":"frame"}',
+  ]);
+  (code, out, _) = await capture(v2, '', (inp, ctx) {
+    ctx.map('r', {'a': 1}).sorted()
+      ..set('b', 2)
+      ..['c'] = [3]
+      ..delete('a')
+      ..highlight(['b'], 'current');
+    ctx.tree('t', [('r', 'root'), ('c', 'child', 'r')]).addNode(1, parent: 'r');
+    ctx.graph('g').directed()
+      ..addNode('a', x: 1)
+      ..addEdge('a', 'b', label: 5)
+      ..highlight(nodes: ['a'], edges: [('a', 'b')]);
+    ctx.code('c', ['nop', 'jmp'], pc: 0)
+      ..pc(1)
+      ..annotate(1, 'loop');
+    ctx.memory('mem', [1, 2], base: 16).radix(16)
+      ..[18] = 3
+      ..pointer('ip', null);
+    ctx.series('s').push('y', 2);
+    ctx.custom('heat', 'h', props: {'k': 1}, data: {'z': 0}).op({'op': 'bump'});
+    ctx.custom('heat', 'h2').patch({'op': 'x'});
+    ctx.layout(
+      Layout.hsplit(
+        [
+          'r',
+          Layout.vsplit(['t', 'g']),
+        ],
+        weights: [2, 1],
+      ),
+    );
+    check(
+      'findView',
+      [ctx.findView('g') is GraphView, ctx.findView('h') is CustomView],
+      [true, true],
+    );
+    return 1;
+  });
+  check('other kinds', out.sublist(1, out.length - 1), [
+    '{"\$adv":"view","id":"r","kind":"map","props":{"sorted":true}}',
+    '{"\$adv":"snapshot","id":"r","data":{"entries":[["a",1]]}}',
+    '{"\$adv":"patch","id":"r","ops":[{"op":"set","k":"b","v":2},{"op":"set","k":"c","v":[3]},'
+        '{"op":"del","k":"a"},{"op":"highlight","keys":["b"],"style":"current"}]}',
+    '{"\$adv":"view","id":"t","kind":"tree"}',
+    '{"\$adv":"snapshot","id":"t","data":{"nodes":[{"id":"r","label":"root"},'
+        '{"id":"c","label":"child","parent":"r"}]}}',
+    '{"\$adv":"patch","id":"t","ops":[{"op":"add_node","id":"1","label":"1","parent":"r"}]}',
+    '{"\$adv":"view","id":"g","kind":"graph","props":{"directed":true}}',
+    '{"\$adv":"snapshot","id":"g","data":{"nodes":[],"edges":[]}}',
+    '{"\$adv":"patch","id":"g","ops":[{"op":"add_node","node":{"id":"a","x":1.0}},'
+        '{"op":"add_edge","edge":{"from":"a","to":"b","label":"5"}},'
+        '{"op":"highlight","nodes":["a"],"edges":[["a","b"]],"style":"current"}]}',
+    '{"\$adv":"view","id":"c","kind":"code"}',
+    '{"\$adv":"snapshot","id":"c","data":{"lines":["nop","jmp"],"pc":0}}',
+    '{"\$adv":"patch","id":"c","ops":[{"op":"pc","line":1},'
+        '{"op":"annotate","line":1,"text":"loop"}]}',
+    '{"\$adv":"view","id":"mem","kind":"memory","props":{"radix":16}}',
+    '{"\$adv":"snapshot","id":"mem","data":{"cells":[1,2],"base":16}}',
+    '{"\$adv":"patch","id":"mem","ops":[{"op":"set","addr":18,"v":3},'
+        '{"op":"pointer","name":"ip","addr":null}]}',
+    '{"\$adv":"view","id":"s","kind":"series"}',
+    '{"\$adv":"snapshot","id":"s","data":{"series":{}}}',
+    '{"\$adv":"patch","id":"s","ops":[{"op":"push","name":"y","v":2.0}]}',
+    '{"\$adv":"view","id":"h","kind":"heat","props":{"k":1}}',
+    '{"\$adv":"snapshot","id":"h","data":{"z":0}}',
+    '{"\$adv":"patch","id":"h","ops":[{"op":"bump"}]}',
+    '{"\$adv":"view","id":"h2","kind":"heat"}',
+    '{"\$adv":"patch","id":"h2","ops":[{"op":"x"}]}',
+    '{"\$adv":"layout","root":{"split":"h","children":[{"view":"r"},{"split":"v",'
+        '"children":[{"view":"t"},{"view":"g"}]}],"weights":[2.0,1.0]}}',
+  ]);
+  for (final inv in [Invocation(verbosity: 1, format: 'ndjson'), Invocation(verbosity: 3)]) {
+    (code, out, _) = await capture(inv, '', (inp, ctx) {
+      final g = ctx.grid('g', ['ab']).title('x');
+      g.set(0, 0, 'y');
+      g.highlight([(9, 9)], 'bad');
+      ctx.array('a', []).push(1);
+      ctx.frame('f');
+      check('disabled', [g.enabled, g.id, ctx.findView('g')], [false, null, null]);
+      return 1;
+    });
+    check('no views (${inv.format} v${inv.verbosity})', out.any((l) => l.contains('view')), false);
+  }
+  (code, out, _) = await capture(v2, '', (inp, ctx) {
+    ctx.grid('g', ['a', 'bcd']);
+    return 1;
+  });
+  check(
+    'padded + declared at the end',
+    out[2],
+    '{"\$adv":"snapshot","id":"g","data":{"rows":["a  ","bcd"]}}',
   );
 
   stdout.writeln('${_checks - _failures}/$_checks checks passed');

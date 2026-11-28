@@ -22,7 +22,8 @@
 library;
 
 export 'src/ctx.dart';
-export 'src/emit.dart' show Emitter, encode, protocolVersion, sdkVersion;
+export 'src/emit.dart' show Emitter, Slot, encode, maxOpsPerLine, protocolVersion, sdkVersion;
 export 'src/input.dart';
 export 'src/invocation.dart';
 export 'src/run.dart';
+export 'src/views.dart';
