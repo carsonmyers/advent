@@ -6,18 +6,25 @@
 // (The `#:project` lines above wire in the adv SDK and your own lib/csharp; keep them first.)
 
 using Adv;
+using static Adv.Kit;  // Bfs, Dijkstra, AStar, FloodFill, Gcd, Lcm, Crt, Memoize, ... (sdk/spec/KIT.md)
 // using static User.Helpers;  // your own helpers in lib/csharp (Sum, ...)
 
-// The companion sniffed this input as: `{{parse_hint}}`. What the SDK offers so far (the full
-// kit of sdk/spec/KIT.md comes later; `input` is an Input, `(string)input` is the raw text):
-//   lines        string[] lines = input.Lines();       // no terminators, trailing blanks dropped
-//   raw text     string text = input.Text;             // exactly stdin (UTF-8, BOM removed)
+// The companion sniffed this input as: `{{parse_hint}}`. Matching kit calls (`input` is an Input,
+// `input.Text` the raw text):
+//   lines        string[] lines = input.Lines();             // no terminators, trailing blanks dropped
+//   grid         Grid<char> g = input.Grid();                // g[x, y], g.Find('S'), g.Neighbors4(p)
+//   digit_grid   Grid<int> g = input.DigitGrid();            // non-digits are -1
+//   int_rows     long[][] rows = input.IntRows();            // the ints of each line
+//   ints         long[] nums = input.Ints();                 // signs handled: "x=-3" -> -3
+//   sections     string[] secs = input.Sections();           // blank-line separated blocks
+//   parse_lines  var recs = input.ParseLines("{:w} {:d}");   // r.Str(0), r.Long(1); null if no match
+// Also Point, Dir, Counter<T>, DefaultMap<K, V>, Interval(Set), UnionFind, TopoSort, FindCycle.
 //
 // Visualize (sent at verbosity >= 1, free otherwise): ctx.Log(...), ctx.Debug(...),
 // ctx.Value(name, v), ctx.Progress(done, total). Console.WriteLine also shows up as a log.
-// Views (verbosity >= 2, inert below): var g = ctx.Grid("map", lines).Title("Map");
-// g.Set(x, y, '#'); g.Highlight([(x, y)], Style.Path); ctx.Frame("step"). Also ctx.Array/Map/
-// Tree/Graph/Code/Memory/Series/Text, and ctx.Layout(Layout.Row("map", "regs")).
+// Views (verbosity >= 2, inert below): g.Show(ctx, "map") then g[x, y] = '#' patches it;
+// Bfs(start, nbrs, goal, new Viz(ctx, "map")) draws the search; ctx.Frame("step").
+// Also ctx.Grid/Array/Map/Tree/Graph/Code/Memory/Series/Text and ctx.Layout(Layout.Row("map", "regs")).
 
 Solution.Run(Part1, Part2);
 
