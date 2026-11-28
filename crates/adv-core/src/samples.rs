@@ -61,7 +61,27 @@ pub enum SampleSource {
     #[default]
     Extracted,
     User,
+    /// Found by the LLM ("Find samples"), with answers stated in the puzzle text.
     Ai,
+    /// Found by the LLM, with at least one answer it worked out from the rules (the text does
+    /// not state it): worth a second look.
+    AiDerived,
+}
+
+impl SampleSource {
+    /// Short label for lists.
+    pub fn label(self) -> &'static str {
+        match self {
+            SampleSource::Extracted => "extracted",
+            SampleSource::User => "user",
+            SampleSource::Ai => "ai",
+            SampleSource::AiDerived => "ai, worked out",
+        }
+    }
+
+    pub fn is_ai(self) -> bool {
+        matches!(self, SampleSource::Ai | SampleSource::AiDerived)
+    }
 }
 
 /// A fetched sample (by [`input_hash`]) removed from one part.
@@ -336,12 +356,12 @@ impl SampleSet {
     /// Edit the **user** set: replace merged entry `index`, or add (`None`). Replacing a fetched
     /// sample hides it (for the parts it showed) and adds the edited copy with `replaces`, so it
     /// keeps its position. The sample must apply to at least one part; its `source` becomes
-    /// `user` (unless `ai`).
+    /// `user` (unless an `ai` source).
     pub fn set_sample(&mut self, extracted: &SampleSet, index: Option<usize>, sample: Sample) -> Result<Remap, String> {
         if sample.expected.is_empty() {
             return Err("a sample must apply to at least one part".into());
         }
-        let source = if sample.source == SampleSource::Ai { SampleSource::Ai } else { SampleSource::User };
+        let source = if sample.source.is_ai() { sample.source } else { SampleSource::User };
         let mut sample = Sample { source, replaces: None, ..sample };
         let merged = Self::merge(extracted, self);
         if index.is_some_and(|i| i >= merged.set.samples.len()) {

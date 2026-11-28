@@ -204,8 +204,12 @@ self-modifying VM shown with the custom `asm` view.
 - **Find samples (LLM):** "✨ Find samples" in the GUI (`A` in the TUI Runs view) has an LLM read
   the description and add the examples it finds. By default it runs the Claude Code CLI
   (`claude -p` with a small model and no tools), so it uses whatever Claude account `claude` is
-  signed in to. adv stores no keys. Only the description is sent, never your input. Suggestions
-  whose input or answer does not appear in the text are dropped. Use another tool by setting
+  signed in to. adv stores no keys. Only the description is sent, never your input. It always
+  aims for at least one check per part. Answers the text states are copied. When the text only
+  describes what an example does, the answer is worked out from the rules and the sample is
+  marked "ai, worked out" (`≈` in the GUI), so check those. A suggestion whose input is not made
+  of lines from the text is dropped, and a worked-out answer never replaces an answer that is
+  already there. Use another tool by setting
   `ai.command`: it reads the prompt on stdin and prints JSON, and `{schema}` is replaced by the
   answer's JSON schema.
 

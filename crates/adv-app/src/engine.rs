@@ -14,7 +14,7 @@ use crate::{
 use adv_auth::{AuthError, SaveTarget, TokenValidator};
 use adv_core::provider::{Provider, ProviderError, PuzzleDescription, SetProgress, SubmitOutcome};
 use adv_core::run::{RunOutcome, RunStatus, Runner};
-use adv_core::samples::{Merged, PartSample, Remap, SampleSet};
+use adv_core::samples::{Merged, PartSample, Remap, SampleSet, SampleSource};
 use adv_core::scaffold::ScaffoldRequest;
 use adv_core::state::{State, Submission, SubmissionResult};
 use adv_core::verdict::{Expected, Verdict, judge};
@@ -1153,19 +1153,31 @@ impl Inner {
             }
         };
         let (samples, dropped) = crate::ai::validate(found, &desc);
-        let (mut added, mut extended) = (0, 0);
-        for s in samples {
+        let (mut added, mut extended, mut derived) = (0, 0, 0);
+        for mut s in samples {
             // Decide against the current merged list; the edit looks the entry up again.
             let current = self.shared.slot(&id).map(|slot| lock(&slot).session.samples.clone()).unwrap_or_default();
             let hash = s.hash();
+            let existing = current.samples.iter().find(|m| m.hash() == hash);
+            // A worked-out answer never replaces one that is already there (stated, or yours).
+            if s.source == SampleSource::AiDerived
+                && let Some(e) = existing
+            {
+                s.expected.retain(|p, _| e.expected_for(*p).is_none());
+                if s.expected.is_empty() {
+                    continue;
+                }
+            }
             // An input that is already there only gets its answers updated (`set_sample` merges
             // by input); skip the save when that would change nothing.
-            let existing = current.samples.iter().find(|m| m.hash() == hash);
             let new = existing.is_none();
             if let Some(e) = existing
                 && !adv_core::samples::overlay(&mut e.clone(), &s)
             {
                 continue;
+            }
+            if s.source == SampleSource::AiDerived {
+                derived += 1;
             }
             self.edit_samples(&id, move |user, ex| user.set_sample(ex, None, s));
             if new { added += 1 } else { extended += 1 }
@@ -1176,6 +1188,11 @@ impl Inner {
             (0, e) => format!("{id}: added answers to {e} existing sample{}", plural(e)),
             (a, e) => format!("{id}: added {a} sample{}, answers to {e} more", plural(a)),
         };
+        if derived > 0 {
+            msg.push_str(&format!(
+                "; {derived} with answers worked out from the rules (not stated in the text, marked ≈): check them"
+            ));
+        }
         if dropped > 0 {
             msg.push_str(&format!(" ({dropped} suggestion{} not found in the text, skipped)", plural(dropped)));
         }

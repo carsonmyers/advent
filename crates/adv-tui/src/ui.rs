@@ -835,11 +835,7 @@ fn draw_runs(
         l
     };
     for (i, s) in samples.iter().enumerate() {
-        let source = match s.source {
-            adv_core::samples::SampleSource::Extracted => "extracted",
-            adv_core::samples::SampleSource::User => "user",
-            adv_core::samples::SampleSource::Ai => "ai",
-        };
+        let source = s.source.label();
         let y = area.y + lines.len() as u16;
         hits.runs_rows.push((Rect { y, height: 1, ..area }, i));
         lines.push(row_line(

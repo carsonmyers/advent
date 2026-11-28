@@ -2,9 +2,14 @@
 //!
 //! The command comes from `ai.command` (default: the Claude Code CLI, so it runs on the account
 //! `claude` is signed in to; adv holds no keys). Only the puzzle *description* is sent, never
-//! the puzzle input. The reply is checked against the page: an input whose text does not occur
-//! in the description is dropped, and so is an answer that does not occur there, so the model
-//! can reformat an example (`+1, -2` → one per line) but not invent one.
+//! the puzzle input.
+//!
+//! The model returns at least one test case: answers the text states, or, when it states none
+//! for an example, answers worked out from the rules (marked `derived`). The reply is checked
+//! against the page: every line of an input must occur in the description (so examples can be
+//! reformatted, `+1, -2` → one per line, or combined, but not invented), and an answer that is
+//! not on the page counts as worked out. Samples with a worked-out answer get the
+//! [`SampleSource::AiDerived`] source so the UIs can flag them.
 
 use adv_core::doc::{Block, Doc, Inline};
 use adv_core::provider::PuzzleDescription;
@@ -15,23 +20,30 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 /// JSON schema of the answer (substituted for `{schema}` in `ai.command`).
-pub const SCHEMA: &str = r#"{"type":"object","properties":{"samples":{"type":"array","items":{"type":"object","properties":{"input":{"type":"string"},"answers":{"type":"array","items":{"type":"object","properties":{"part":{"type":"integer"},"answer":{"type":"string"}},"required":["part","answer"]}}},"required":["input","answers"]}}},"required":["samples"]}"#;
+pub const SCHEMA: &str = r#"{"type":"object","properties":{"samples":{"type":"array","items":{"type":"object","properties":{"input":{"type":"string"},"answers":{"type":"array","items":{"type":"object","properties":{"part":{"type":"integer"},"answer":{"type":"string"},"derived":{"type":"boolean"}},"required":["part","answer","derived"]}}},"required":["input","answers"]}}},"required":["samples"]}"#;
 
 /// How long the command may take.
 const TIMEOUT: Duration = Duration::from_secs(180);
 
 const INSTRUCTIONS: &str = "\
-You read a programming puzzle and list its worked examples so they can be used as test cases.
+You read a programming puzzle and turn its examples into test cases: an input file and the answer a correct \
+solution prints for it. Always return at least one test case for every part shown.
 
-For each example where the text states the final answer to the puzzle's question for that example:
 - `input`: the example input exactly as a puzzle input file would contain it. Multi-line inputs keep their lines. \
-If the text gives a list inline (for example `+1, -2, +3`) but the real input has one item per line, put one item per line.
-- `answers`: one entry per part whose question the text answers for this input: the part number and the answer exactly as written.
+If the text gives a list inline (for example `+1, -2, +3`) but the real input has one item per line, put one item per \
+line. Only use example inputs from the text; you may combine example lines into one input when the real input is a \
+list of such lines (in the order the text gives them).
+- `answers`: one entry per part: the part number, the answer to that part's question for this input, and `derived`.
+  - When the text states the answer for this exact input, copy it as written: `derived: false`.
+  - When it does not (it only describes what each example does, or gives intermediate states), work the answer out \
+by applying the puzzle's rules exactly, from the stated starting state, and give `derived: true`. Do the arithmetic \
+carefully and give a plain value (digits, no separators or units).
 
-Skip examples whose answer is not stated, intermediate states and partial results, and examples that only work with \
-different settings than the real puzzle (fewer steps, a smaller grid, another target value).
-If part 2 reuses an earlier example with a new answer, give that input once with both answers.
-Reply with JSON only, in this shape: {\"samples\": [{\"input\": \"...\", \"answers\": [{\"part\": 1, \"answer\": \"...\"}]}]}
+Prefer examples with stated answers; add worked-out ones only for parts that have no stated answer. Skip examples \
+that only work with different settings than the real puzzle (fewer steps, a smaller grid, another target value) \
+unless nothing else exists. If part 2 reuses an earlier example with a new answer, give that input once with both answers.
+Reply with JSON only, in this shape: \
+{\"samples\": [{\"input\": \"...\", \"answers\": [{\"part\": 1, \"answer\": \"...\", \"derived\": false}]}]}
 ";
 
 /// The full prompt (written to the command's stdin).
@@ -95,6 +107,9 @@ pub struct FoundAnswer {
     pub part: u8,
     #[serde(deserialize_with = "string_or_number")]
     pub answer: String,
+    /// Worked out from the rules rather than stated in the text.
+    #[serde(default)]
+    pub derived: bool,
 }
 
 fn string_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -221,8 +236,10 @@ fn squeeze(s: &str) -> String {
     s.chars().filter(|c| !c.is_whitespace() && *c != ',').collect()
 }
 
-/// Keep what the page supports: inputs and answers whose text occurs in the description, for
-/// parts the description has. Returns the samples (source `ai`) and how many were dropped.
+/// Keep what the page supports: inputs whose every line occurs in the description, answers for
+/// parts the description has. A sample with an answer the model worked out (or one that is not
+/// on the page) gets [`SampleSource::AiDerived`], else `Ai`. Returns the samples and how many
+/// suggestions were dropped.
 pub fn validate(found: Vec<Found>, desc: &PuzzleDescription) -> (Vec<Sample>, usize) {
     let page = squeeze(&desc.parts.iter().map(|p| p.doc.plain_text()).collect::<Vec<_>>().join("\n"));
     let parts: Vec<u8> = desc.parts.iter().map(|p| p.part).collect();
@@ -230,17 +247,23 @@ pub fn validate(found: Vec<Found>, desc: &PuzzleDescription) -> (Vec<Sample>, us
     let mut dropped = 0;
     for f in found {
         let input = f.input.replace("\r\n", "\n");
-        let squeezed = squeeze(&input);
-        if squeezed.is_empty() || !page.contains(&squeezed) {
+        // Every line must come from the page: reformatted or combined examples pass, invented
+        // ones do not.
+        let lines: Vec<String> = input.lines().map(squeeze).filter(|l| !l.is_empty()).collect();
+        if lines.is_empty() || !lines.iter().all(|l| page.contains(l.as_str())) {
             dropped += 1;
             continue;
         }
         let mut sample = Sample::new(format!("{}\n", input.trim_end_matches('\n')), SampleSource::Ai);
         for a in f.answers {
             let answer = a.answer.trim();
-            if parts.contains(&a.part) && !answer.is_empty() && page.contains(&squeeze(answer)) {
-                sample = sample.with(a.part, answer);
+            if !parts.contains(&a.part) || answer.is_empty() {
+                continue;
             }
+            if a.derived || !page.contains(&squeeze(answer)) {
+                sample.source = SampleSource::AiDerived;
+            }
+            sample = sample.with(a.part, answer);
         }
         if sample.expected.is_empty() {
             dropped += 1;
@@ -250,6 +273,9 @@ pub fn validate(found: Vec<Found>, desc: &PuzzleDescription) -> (Vec<Sample>, us
         if let Some(prev) = out.iter_mut().find(|s| s.hash() == sample.hash()) {
             for (p, a) in sample.expected {
                 prev.expected.entry(p).or_insert(a);
+            }
+            if sample.source == SampleSource::AiDerived {
+                prev.source = SampleSource::AiDerived;
             }
             continue;
         }
@@ -317,31 +343,39 @@ mod tests {
 
     #[test]
     fn validate_keeps_only_what_the_page_says() {
+        let ans = |part: u8, answer: &str, derived: bool| FoundAnswer { part, answer: answer.into(), derived };
         let found = vec![
-            // Reformatted inline list: allowed.
-            Found { input: "+1\n-2\n+3".into(), answers: vec![FoundAnswer { part: 1, answer: "2".into() }] },
+            // Reformatted inline list, stated answer.
+            Found { input: "+1\n-2\n+3".into(), answers: vec![ans(1, "2", false)] },
             // Multi-line block, both parts; the part-3 answer is dropped.
             Found {
                 input: "ab\ncd".into(),
-                answers: vec![
-                    FoundAnswer { part: 1, answer: "17".into() },
-                    FoundAnswer { part: 2, answer: "40".into() },
-                    FoundAnswer { part: 3, answer: "40".into() },
-                ],
+                answers: vec![ans(1, "17", false), ans(2, "40", false), ans(3, "40", false)],
             },
-            // Invented input, and an answer that is not on the page.
-            Found { input: "zz".into(), answers: vec![FoundAnswer { part: 1, answer: "1".into() }] },
-            Found { input: "ab\ncd\n".into(), answers: vec![FoundAnswer { part: 1, answer: "999".into() }] },
+            // Invented input: dropped.
+            Found { input: "zz".into(), answers: vec![ans(1, "1", false)] },
+            // A worked-out answer for lines combined from the page.
+            Found { input: "cd\n+1, -2, +3".into(), answers: vec![ans(1, "5", true)] },
+            // "Stated" but not on the page: counted as worked out.
+            Found { input: "ab".into(), answers: vec![ans(2, "999", false)] },
+            // No usable answer: dropped.
+            Found { input: "cd".into(), answers: vec![ans(7, "1", false)] },
         ];
         let (samples, dropped) = validate(found, &desc());
         assert_eq!(dropped, 2);
-        assert_eq!(samples.len(), 2);
-        assert_eq!(samples[0].input, "+1\n-2\n+3\n");
-        assert_eq!(samples[0].expected_for(1), Some("2"));
-        assert_eq!(samples[1].input, "ab\ncd\n");
+        let got: Vec<(&str, SampleSource)> = samples.iter().map(|s| (s.input.as_str(), s.source)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("+1\n-2\n+3\n", SampleSource::Ai),
+                ("ab\ncd\n", SampleSource::Ai),
+                ("cd\n+1, -2, +3\n", SampleSource::AiDerived),
+                ("ab\n", SampleSource::AiDerived),
+            ]
+        );
         assert_eq!((samples[1].expected_for(1), samples[1].expected_for(2)), (Some("17"), Some("40")));
         assert!(!samples[1].applies(3));
-        assert!(samples.iter().all(|s| s.source == SampleSource::Ai));
+        assert_eq!(samples[2].expected_for(1), Some("5"));
     }
 }
 

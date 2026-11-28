@@ -6,7 +6,7 @@ use super::style::{Tone, enabled, paint, paint_with};
 use super::target::resolve_part;
 use super::{Ctx, puzzle_label};
 use adv_core::provider::{Provider, PuzzleDescription};
-use adv_core::samples::{SampleSet, SampleSource};
+use adv_core::samples::SampleSet;
 use std::io::IsTerminal;
 
 /// Wrap width: the terminal width (capped at 100 for readability) or 80 when not a terminal.
@@ -47,11 +47,7 @@ pub fn render_samples(set: &SampleSet, color: bool) -> String {
     let mut s = String::new();
     for part in 1..=2u8 {
         for (i, sample) in set.for_part(part).iter().enumerate() {
-            let src = match sample.source {
-                SampleSource::Extracted => "extracted",
-                SampleSource::User => "user",
-                SampleSource::Ai => "ai",
-            };
+            let src = sample.source.label();
             let exp =
                 sample.expected.as_deref().map(|e| paint_with(color, Tone::CodeEm, e)).unwrap_or_else(|| "?".into());
             s.push_str(&paint_with(color, Tone::Bold, &format!("Part {part} · sample {} ({src})", i + 1)));
@@ -136,7 +132,10 @@ mod tests {
 
     #[test]
     fn samples_text() {
-        let set = SampleSet { samples: vec![Sample::new("1\n2\n", SampleSource::User).with(1, "3")], hidden: vec![] };
+        let set = SampleSet {
+            samples: vec![Sample::new("1\n2\n", adv_core::samples::SampleSource::User).with(1, "3")],
+            hidden: vec![],
+        };
         assert_eq!(render_samples(&set, false), "Part 1 · sample 1 (user)  expected: 3\n  │ 1\n  │ 2\n\n");
     }
 }

@@ -157,7 +157,7 @@ impl RowsState {
 }
 
 fn user_source(s: SampleSource) -> SampleSource {
-    if s == SampleSource::Ai { SampleSource::Ai } else { SampleSource::User }
+    if s == SampleSource::Ai { SampleSource::Ai } else { SampleSource::User } // editing a worked-out answer makes it yours
 }
 
 /// The sample to store for a row edit (`SetSample` at the row's index), or `None` if nothing
@@ -429,7 +429,15 @@ pub fn rows_ui(
         let key = RowKey::Sample(r.index);
         let buf = st.rows.get_mut(&r.index).expect("synced");
         ui.horizontal(|ui| {
-            ui.add_sized([26.0, row_h], egui::Label::new(RichText::new(format!("#{}", n + 1)).weak()));
+            if r.sample.source == SampleSource::AiDerived {
+                ui.add_sized([26.0, row_h], egui::Label::new(RichText::new(format!("#{}≈", n + 1)).weak()))
+                    .on_hover_text(
+                        "found by Find samples, with an answer it worked out from the rules (the puzzle text \
+                         does not state it): worth checking. Editing the answer makes it yours.",
+                    );
+            } else {
+                ui.add_sized([26.0, row_h], egui::Label::new(RichText::new(format!("#{}", n + 1)).weak()));
+            }
             if single_line(&r.sample.input).is_some() {
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut buf.input.text)
