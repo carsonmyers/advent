@@ -18,6 +18,48 @@ public interface IJsonValue
 }
 
 /// <summary>
+/// Already-encoded JSON, written as is by <see cref="Json"/> (e.g. a custom view's op built by hand).
+/// The text must be one valid JSON value; it is not checked.
+/// </summary>
+public sealed class RawJson(string json)
+{
+    public string Text { get; } = json;
+    public override string ToString() => Text;
+}
+
+/// <summary>
+/// A small builder for one JSON object, written straight into a buffer (no intermediate
+/// dictionary): <c>new JsonBuilder().Str("op", "set").Int("x", 1).ToString()</c>. Used for view ops
+/// and snapshots; keys are written as given (they must be distinct).
+/// </summary>
+public sealed class JsonBuilder
+{
+    private readonly StringBuilder _sb = new("{");
+    private bool _first = true;
+
+    private StringBuilder Key(string key)
+    {
+        if (!_first) _sb.Append(',');
+        _first = false;
+        Json.WriteString(_sb, key);
+        return _sb.Append(':');
+    }
+
+    public JsonBuilder Str(string key, string value) { Json.WriteString(Key(key), value); return this; }
+    public JsonBuilder Int(string key, long value) { Key(key).Append(value.ToString(CultureInfo.InvariantCulture)); return this; }
+    public JsonBuilder Num(string key, double value) { Json.Write(Key(key), value); return this; }
+    public JsonBuilder Bool(string key, bool value) { Key(key).Append(value ? "true" : "false"); return this; }
+    /// <summary>Any value <see cref="Json.Encode"/> accepts.</summary>
+    public JsonBuilder Val(string key, object? value) { Json.Write(Key(key), value); return this; }
+    /// <summary>Already-encoded JSON.</summary>
+    public JsonBuilder Raw(string key, string json) { Key(key).Append(json); return this; }
+    /// <summary>Write the value with <paramref name="write"/> into the underlying buffer.</summary>
+    public JsonBuilder With(string key, Action<StringBuilder> write) { write(Key(key)); return this; }
+
+    public override string ToString() => _sb.ToString() + "}";
+}
+
+/// <summary>
 /// The compact JSON encoder used for every protocol message: one line, no whitespace, non-ASCII
 /// written as is (the output stream is UTF-8), only <c>"</c>, <c>\</c> and control characters
 /// escaped. Hand-rolled (no reflection), so it works under trimming/AOT.
@@ -95,6 +137,8 @@ public static class Json
         {
             case null: sb.Append("null"); return;
             case string s: WriteString(sb, s); return;
+            case RawJson r: sb.Append(r.Text); return;
+            case JsonBuilder o: sb.Append(o.ToString()); return;
             case char c: WriteString(sb, c.ToString()); return;
             case bool b: sb.Append(b ? "true" : "false"); return;
             case int or long or short or sbyte or byte or ushort or uint or ulong or nint or nuint
