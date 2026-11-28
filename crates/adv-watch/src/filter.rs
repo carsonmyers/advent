@@ -150,6 +150,32 @@ impl PathFilter {
         }
         Some(Hit::Solution(owner.id.clone()))
     }
+
+    /// Whether nothing below directory `dir` can ever classify as a hit: it is outside every root,
+    /// has an always-ignored component below the root, or its owner's `.gitignore` ignores it.
+    /// Used to prune the content-cache seeding walk (an optimization: `classify` stays the
+    /// authority for each file).
+    pub(crate) fn skip_dir(&self, dir: &Path) -> bool {
+        let p = NormPath::new(dir);
+        let Some(root) = self.roots.iter().filter(|r| p.starts_with(r)).max_by_key(|r| r.len()) else {
+            return true;
+        };
+        if p.keys[root.len()..].iter().any(|k| ALWAYS_IGNORED_DIRS.iter().any(|d| name_key(d) == *k)) {
+            return true;
+        }
+        match self.owner(&p) {
+            Some(owner) => {
+                let rel = p.rel_after(owner.dir.len());
+                owner.gitignore.matched_path_or_any_parents(Path::new(&rel), true).is_ignore()
+            }
+            None => false,
+        }
+    }
+
+    /// Canonical dirs of all solutions (as used for matching).
+    pub(crate) fn solution_dirs(&self) -> impl Iterator<Item = &Path> {
+        self.solutions.iter().map(|s| s.dir.path.as_path())
+    }
 }
 
 fn build_globs(id: &SolutionId, what: &str, pats: &[String], errors: &mut Vec<String>) -> GlobSet {

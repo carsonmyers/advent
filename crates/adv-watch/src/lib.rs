@@ -8,16 +8,21 @@
 //!   always-ignored dirs `target/`, `node_modules/`, `.git/`, `__pycache__/`, `.adv/`.
 //! * Any create/remove/rename of an `adv.toml` (or a change to one) emits `ManifestsChanged`
 //!   (the consumer re-runs discovery and then calls [`Watcher::set_registry`]).
+//! * Only real content changes count: metadata-only events are dropped, and a modified (or
+//!   re-created) watched file whose content hash matches the last known one is skipped, so an
+//!   editor saving unchanged files on focus change triggers nothing.
 //!
 //! The mapping logic lives in [`filter::PathFilter`] (pure, unit-tested); this module is the
 //! notify plumbing. See `GUIDE.md`.
 
+mod cache;
 pub mod filter;
 mod path;
 
 pub use filter::{ALWAYS_IGNORED_DIRS, ChangeKind, Hit, PathFilter};
 
 use adv_core::{Registry, SolutionId};
+use cache::ContentCache;
 use notify_debouncer_full::notify::event::{ModifyKind, RenameMode};
 use notify_debouncer_full::notify::{EventKind, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, DebouncedEvent, RecommendedCache};
@@ -68,6 +73,8 @@ struct Shared {
     tx: UnboundedSender<WatchEvent>,
     state: RwLock<State>,
     pending: Mutex<Vec<PendingRoot>>,
+    /// Last known content hashes of watched files. Locked briefly, never while reading files.
+    cache: Mutex<ContentCache>,
 }
 
 struct State {
@@ -121,8 +128,10 @@ impl Watcher {
                 filter: PathFilter::new(&[], &Registry::default()),
             }),
             pending: Mutex::new(Vec::new()),
+            cache: Mutex::new(ContentCache::default()),
         });
         let filter = shared.build_filter(&registry);
+        *shared.cache.lock().unwrap_or_else(|e| e.into_inner()) = ContentCache::seed(&filter);
         *shared.state.write().unwrap_or_else(|e| e.into_inner()) = State { registry, filter };
 
         let (poke_tx, poke_rx) = std::sync::mpsc::channel::<()>();
@@ -160,10 +169,13 @@ impl Watcher {
 
     /// Replace the registry used for path -> solution mapping. **WP 1b.**
     ///
-    /// Rebuilds the glob and `.gitignore` caches. Invalid globs are reported as
+    /// Rebuilds the glob and `.gitignore` caches and re-seeds the content-hash cache by walking
+    /// the solution dirs (synchronously, on the caller's thread). Invalid globs are reported as
     /// [`WatchEvent::Error`].
     pub fn set_registry(&self, registry: Registry) {
         let filter = self.shared.build_filter(&registry);
+        let cache = ContentCache::seed(&filter);
+        *self.shared.cache.lock().unwrap_or_else(|e| e.into_inner()) = cache;
         *self.shared.state.write().unwrap_or_else(|e| e.into_inner()) = State { registry, filter };
     }
 }
@@ -178,13 +190,14 @@ impl Drop for Watcher {
     }
 }
 
-/// Flatten a debounced event into `(path, kind)` pairs. `None` kind = skip.
+/// Flatten a debounced event into `(path, kind)` pairs. Access and metadata-only events are
+/// dropped.
 fn flatten(ev: &DebouncedEvent) -> Vec<(&Path, ChangeKind)> {
     let exists_kind = |p: &Path, present: ChangeKind| {
         if p.exists() { present } else { ChangeKind::Removed }
     };
     match ev.kind {
-        EventKind::Access(_) => vec![],
+        EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)) => vec![],
         EventKind::Create(_) => ev.paths.iter().map(|p| (p.as_path(), ChangeKind::Created)).collect(),
         EventKind::Remove(_) => ev.paths.iter().map(|p| (p.as_path(), ChangeKind::Removed)).collect(),
         EventKind::Modify(ModifyKind::Name(mode)) => ev
@@ -231,17 +244,51 @@ fn handle_batch(shared: &Shared, res: DebounceEventResult, poke: &std::sync::mps
         shared.state.write().unwrap_or_else(|e| e.into_inner()).filter = filter;
     }
 
-    let mut ids = BTreeSet::new();
+    // Classify under the state lock; content checks happen afterwards, in event order.
+    let mut ops: Vec<(&Path, Op)> = Vec::new();
     {
         let state = shared.state.read().unwrap_or_else(|e| e.into_inner());
         for (p, kind) in &flat {
-            let is_dir = *kind != ChangeKind::Removed && p.is_dir();
-            match state.filter.classify(p, *kind, is_dir) {
-                Some(Hit::Manifests) => manifests = true,
-                Some(Hit::Solution(id)) => {
-                    ids.insert(id);
+            // A removed path that is a file again (atomic save: replace via rename) is judged by
+            // its content, like a modify.
+            let kind = if *kind == ChangeKind::Removed && p.is_file() { ChangeKind::Modified } else { *kind };
+            let is_dir = kind != ChangeKind::Removed && p.is_dir();
+            if kind == ChangeKind::Modified && is_dir {
+                // A directory "modify" carries no content; its children report their own changes.
+                continue;
+            }
+            let hit = state.filter.classify(p, kind, is_dir);
+            let op = match (kind, is_dir, hit) {
+                (ChangeKind::Removed, _, hit) => Op::Forget(hit),
+                (_, true, Some(hit)) => Op::Count(hit),
+                (_, false, Some(hit)) => Op::Check(hit),
+                (_, _, None) => continue,
+            };
+            ops.push((p, op));
+        }
+    }
+
+    let mut ids = BTreeSet::new();
+    let mut count = |hit: Hit| match hit {
+        Hit::Manifests => manifests = true,
+        Hit::Solution(id) => {
+            ids.insert(id);
+        }
+    };
+    for (p, op) in ops {
+        match op {
+            Op::Forget(hit) => {
+                shared.cache.lock().unwrap_or_else(|e| e.into_inner()).forget_tree(p);
+                if let Some(hit) = hit {
+                    count(hit);
                 }
-                None => {}
+            }
+            Op::Count(hit) => count(hit),
+            Op::Check(hit) => {
+                let h = cache::hash_file(p); // read outside the lock
+                if shared.cache.lock().unwrap_or_else(|e| e.into_inner()).observe(p, h) {
+                    count(hit);
+                }
             }
         }
     }
@@ -254,6 +301,16 @@ fn handle_batch(shared: &Shared, res: DebounceEventResult, poke: &std::sync::mps
     if structural && shared.has_pending() {
         let _ = poke.send(());
     }
+}
+
+/// What to do with one classified path.
+enum Op {
+    /// Removed: drop it (and anything below it) from the content cache; counts if it was a hit.
+    Forget(Option<Hit>),
+    /// A directory created: counts as is.
+    Count(Hit),
+    /// A file created or modified: counts only if its content hash changed.
+    Check(Hit),
 }
 
 /// Runs on its own thread (never the notify thread): re-evaluates pending roots whenever a

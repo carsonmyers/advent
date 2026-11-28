@@ -8,8 +8,9 @@ and `ManifestsChanged` ("re-run discovery, then call `set_registry`"). `adv-app`
 ## Module map
 | file | key items |
 |---|---|
-| [src/lib.rs](src/lib.rs) | `WatchEvent`, `WatchConfig`, `WatchError` (contract); `Watcher::start` ([lib.rs:117](src/lib.rs#L117)), `Watcher::set_registry` ([lib.rs:183](src/lib.rs#L183)), `Drop`; notify plumbing: `flatten` ([lib.rs:204](src/lib.rs#L204)), `handle_batch` ([lib.rs:252](src/lib.rs#L252)), `pending_roots_loop` ([lib.rs:313](src/lib.rs#L313)) |
-| [src/filter.rs](src/filter.rs) | pure mapping: `PathFilter` ([filter.rs:47](src/filter.rs#L47)) with `new`, `classify` ([filter.rs:134](src/filter.rs#L134)), `owner_of`, `errors`; `ChangeKind`, `Hit`, `ALWAYS_IGNORED_DIRS`, `is_editor_temp` |
+| [src/lib.rs](src/lib.rs) | `WatchEvent`, `WatchConfig`, `WatchError` (contract); `Watcher::start` ([lib.rs:117](src/lib.rs#L117)), `Watcher::set_registry` ([lib.rs:175](src/lib.rs#L175)), `Drop`; notify plumbing: `flatten` ([lib.rs:195](src/lib.rs#L195)), `handle_batch` ([lib.rs:225](src/lib.rs#L225)), `pending_roots_loop` ([lib.rs:318](src/lib.rs#L318)) |
+| [src/filter.rs](src/filter.rs) | pure mapping: `PathFilter` ([filter.rs:47](src/filter.rs#L47)) with `new`, `classify` ([filter.rs:119](src/filter.rs#L119)), `owner_of`, `errors`, (crate) `skip_dir`; `ChangeKind`, `Hit`, `ALWAYS_IGNORED_DIRS`, `is_editor_temp` |
+| [src/cache.rs](src/cache.rs) | (private) `ContentCache` (`seed`, `observe`, `forget_tree`), `hash_file`, `MAX_HASH_BYTES` (1 MiB) |
 | [src/path.rs](src/path.rs) | (private) `NormPath` (per-component comparison keys), `strip_verbatim`, `canonicalize_lenient` ([path.rs:101](src/path.rs#L101)), `nearest_existing_ancestor` |
 | [tests/watch.rs](tests/watch.rs) | real-filesystem integration tests |
 
@@ -18,16 +19,37 @@ and `ManifestsChanged` ("re-run discovery, then call `set_registry`"). `adv-app`
 notify (OS thread) ─▶ notify-debouncer-full (its own thread, window = config.debounce, min 10 ms)
    └─▶ handle_batch  [debouncer thread]
          flatten: notify kinds → (path, Created|Modified|Removed); renames split into
-                  Removed(old) + Created(new); Access ignored; rescan flag → ManifestsChanged
+                  Removed(old) + Created(new); Access and Modify(Metadata) ignored;
+                  rescan flag → ManifestsChanged
          .gitignore touched? → rebuild PathFilter first
+         Removed but a file again (replace-by-rename) → treated as Modified
+         Modified directory → dropped (no content; children report themselves)
          PathFilter::classify(path, kind, is_dir) → Hit::Manifests | Hit::Solution(id) | None
+         content check (outside the state lock, in event order):
+           Removed → ContentCache::forget_tree(path), hit counts
+           created dir → hit counts
+           created/modified file → hash it; counts only if the hash differs from the cache
+                                   (or is unknown: > 1 MiB, unreadable, not cached yet)
          collect into BTreeSet → send ManifestsChanged (if any), then SolutionsChanged(sorted ids)
          on tokio UnboundedSender (never blocks)
 ```
 * **State.** `Arc<Shared>` holds the canonical roots, the `tx`, and `RwLock<State { registry,
   filter }>`. The handler takes a read lock; `set_registry` builds the new `PathFilter` (glob
   compile and `.gitignore` reads) *outside* the lock and swaps it in under a short write lock.
-* **classify rules** (see the doc comment at [filter.rs:134](src/filter.rs#L134)): outside
+* **Content-hash cache (why focus changes don't re-run samples).** Editors save or touch files
+  when the window loses/gains focus (VS Code `files.autoSave: onFocusChange`, JetBrains
+  save-on-deactivate), and on Windows notify reports every attribute/timestamp change as a plain
+  modify. So `Shared.cache` (`Mutex<ContentCache>`, keyed by normalized path) holds a 64-bit
+  hash (std `DefaultHasher`, fixed keys: in-process only) of every watched file — anything
+  `classify` maps to a hit, `adv.toml` included. `start` and `set_registry` seed it synchronously
+  by walking each solution dir (always-ignored and `.gitignore`d dirs pruned, nested solutions
+  walked once, symlinks not followed, at most 20 000 files, files > 1 MiB left out). A created
+  or modified file counts only if its hash differs from the cached one; files that are too big,
+  unreadable (e.g. locked mid-save) or not cached count conservatively. Files are read outside
+  every lock. Identical rewrites, atomic saves of unchanged content, `touch` and permission
+  toggles therefore produce nothing; a delete always counts (and forgets the subtree), so a
+  delete + recreate with the same bytes fires twice.
+* **classify rules** (see the doc comment at [filter.rs:119](src/filter.rs#L119)): outside
   roots / always-ignored dir component below the root → none; file named `adv.toml` → manifests;
   create/remove of a solution dir or an ancestor of one → manifests; unowned path → none, except a
   newly created directory (it may have been moved in with manifests inside) → manifests; inside
@@ -75,7 +97,12 @@ notify (OS thread) ─▶ notify-debouncer-full (its own thread, window = config
   atomic temp+rename save; ignored paths (target/, .gitignore, watch.exclude, unowned) produce no
   `SolutionsChanged`; new `adv.toml` in a new dir and edits to an existing one produce
   `ManifestsChanged`; one batch across two solutions gives sorted, unique ids; `set_registry` takes
-  effect; a root created after start is picked up; drop closes the channel.
+  effect; a root created after start is picked up; drop closes the channel; identical rewrites
+  (in place, via temp + rename, and of `adv.toml`) and metadata-only changes (mtime, readonly
+  toggle) produce nothing while real edits, new files, deletes and recreates do; `set_registry`
+  seeds the cache.
+* Unit (`src/cache.rs`): observe/forget semantics, big files and dirs aren't hashed, seeding
+  honors the filter (ignored dirs, `.gitignore`, `watch.exclude`).
 * Registries are built by hand (no `Registry::discover`), with `Manifest` literals.
 
 ## Known limitations / TODO
@@ -90,5 +117,8 @@ notify (OS thread) ─▶ notify-debouncer-full (its own thread, window = config
   behavior; notify may report an error).
 * `ManifestsChanged` is deliberately over-reported (every new directory outside solutions, rescans).
   Discovery is cheap, and missing a solution would be worse.
+* Files over 1 MiB are not deduplicated by content: every modify of them counts. Files beyond the
+  20 000-file seeding budget (or un-ignored by a `.gitignore` edit) count on their first event and
+  are cached from then on.
 * Glob and gitignore matching is case-sensitive even on Windows. Only the path→solution mapping
   is case-insensitive.
