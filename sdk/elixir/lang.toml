@@ -1,0 +1,11 @@
+# Language metadata, read by `cargo xtask sdk-test|lang-check|langs` (see docs/languages/AGENT-BRIEF.md).
+name = "elixir"
+display = "Elixir"
+tier = 1
+language_version = "1.20"          # Elixir 1.20.5 (precompiled for OTP 29)
+toolchain = "mise.elixir.toml"
+requires = ["elixir", "escript"]
+dependencies = []
+host = "erlang"
+host_version = "29.1"              # Erlang/OTP 29.1.3
+main = "main.exs"
