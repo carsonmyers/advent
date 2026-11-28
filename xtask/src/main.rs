@@ -11,6 +11,9 @@
 //!   which rustup puts on PATH), copy the SDK, Rust SDK crates, templates and (first time only)
 //!   `lib/` into the per-user data dir, and on Windows add an "Advent" Start-menu entry.
 //!   Re-run it to update.
+//! * `sample-survey [--fetch YEARS] [--cache DIR] [--verbose]` — run the AoC sample extractor over
+//!   every cached day page and print per-day samples plus totals; `--fetch 2015..2025` first
+//!   fetches missing pages (throttled, into the same cache). See `survey.rs`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,6 +23,7 @@ fn root() -> PathBuf {
 }
 
 mod lang;
+mod survey;
 
 /// Run every SDK's kit conformance runner (`[conformance]` of `sdk/<lang>/lang.toml`).
 /// Languages without a runner (tier < 3) or without their toolchain on PATH are skipped.
@@ -260,10 +264,12 @@ fn main() -> anyhow::Result<()> {
         }
         Some("langs") => lang::langs(&root(), args.iter().any(|a| a == "--all")),
         Some("install") => install(),
+        Some("sample-survey") => survey::run(&args[1..]),
         _ => {
             eprintln!(
                 "usage: cargo xtask sdk-test [<lang>]\n       cargo xtask lang-check <lang>... [--verbose]\n       \
-                 cargo xtask langs [--all]\n       cargo xtask install"
+                 cargo xtask langs [--all]\n       cargo xtask install\n       \
+                 cargo xtask sample-survey [--fetch YEARS] [--cache DIR] [--verbose]"
             );
             std::process::exit(2)
         }
