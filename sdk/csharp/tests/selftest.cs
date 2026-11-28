@@ -293,6 +293,71 @@ foreach (int vb in new[] { 1, 2, 3 })
     Check("disabled id", g.Id is null && !g.Enabled);
 }
 
+// ---------------------------------------------------------------- json: generic dictionaries
+// (F# Map / dict implement only IDictionary<K,V> / IReadOnlyDictionary<K,V>.)
+Eq("json readonly dict", Json.Encode(new RoDict(new() { [2] = "b", [1] = "a" })), "{\"2\":\"b\",\"1\":\"a\"}");
+Eq("json readonly dict nested", Json.Encode(new object[] { new RoDict(new() { [1] = "x" }) }), "[{\"1\":\"x\"}]");
+Eq("json kit values", Json.Encode(new object[] { new Point(1, -2), Dir.E, new Interval(3, 5), Kit.Parse("{a:d}-{b:w}", "7-x")! }), "[[1,-2],\"E\",[3,5],{\"a\":7,\"b\":\"x\"}]");
+
+// ---------------------------------------------------------------- kit: API shapes and instrumentation
+Eq("kit lcm params", Kit.Lcm(4, 6, 10), 60L);
+Eq("kit lcm list int", Kit.Lcm(new List<int> { 4, 6 }), 12L);
+Eq("kit shoelace points", Kit.Shoelace(new List<Point> { new(0, 0), new(2, 0), new(2, 2) }), 2.0);
+Eq("kit dijkstra double", Kit.Dijkstra(0, n => n < 3 ? new[] { (n + 1, 0.5) } : [], 3).GoalDist, 1.5);
+Eq("kit bfs not found", Kit.Bfs(0, n => n < 3 ? new[] { n + 1 } : [], n => n == 9).GoalDist, null);
+Eq("kit memoize", Kit.MemoizeRec<int, long>((f, n) => n < 2 ? n : f(n - 1) + f(n - 2))(90), 2880067194370816120L);
+Eq("kit grid get fallback", Kit.Grid("ab\n").Get(5, 5, '?'), '?');
+Eq("kit point ops", (new Point(1, 2) + Dir.N) * 2, new Point(2, 2));
+Eq("kit parse typed", Kit.Parse("{:d},{:w}", "-4,hi")!.Long(0) + Kit.Parse("{n:f}", "2.5")!.Double("n"), -1.5);
+{
+    var dm = new DefaultMap<string, List<int>>(() => []);
+    dm["a"].Add(1); dm["a"].Add(2);
+    Eq("kit defaultmap", dm["a"].Count, 2);
+}
+{
+    var (c, o) = V(3);
+    var g = Kit.Grid("ab\ncd\n");
+    g.Show(c, "m", "Map");
+    g[1, 0] = '#';
+    Lines("kit show v3", Out(c, o),
+        "{\"$adv\":\"view\",\"id\":\"m\",\"kind\":\"grid\",\"title\":\"Map\"}",
+        "{\"$adv\":\"snapshot\",\"id\":\"m\",\"data\":{\"rows\":[\"ab\",\"cd\"]}}",
+        "{\"$adv\":\"patch\",\"id\":\"m\",\"ops\":[{\"op\":\"set\",\"x\":1,\"y\":0,\"v\":\"#\"}]}");
+}
+{
+    var (c, o) = V(2);
+    var g = Kit.DigitGrid("12\n34\n");
+    g.Show(c, "d");
+    g.Set(0, 0, 9);
+    c.Frame("f");
+    var lines = Out(c, o);
+    Check("kit show v2 snapshot at frame", lines.Length == 4 && lines[2] == "{\"$adv\":\"snapshot\",\"id\":\"d\",\"data\":{\"rows\":[\"92\",\"34\"]}}" && lines[3] == "{\"$adv\":\"frame\",\"label\":\"f\"}", string.Join("\n", lines));
+}
+{
+    var (c, o) = V(1);
+    var g = Kit.Grid("ab\n");
+    Check("kit show v1 inert", !g.Show(c, "m").Enabled && g.View is null);
+    var viz = new Viz(c, "m");
+    Kit.Bfs(Point.Zero, p => g.Neighbors4(p), viz: viz);
+    Eq("kit viz v1 silent", o.ToString(), "");
+}
+{
+    var (c, o) = V(2);
+    var g = Kit.Grid("S..\n.#.\n..E\n");
+    g.Show(c, "m");
+    var r = Kit.Bfs(g.Find('S')!.Value, p => g.Neighbors4(p).Where(q => g[q] != '#'), g.Find('E')!.Value, new Viz(c, "m"));
+    var lines = Out(c, o);
+    var frames = lines.Where(l => l.Contains("\"$adv\":\"frame\"")).ToArray();
+    Eq("kit viz bfs dist", r.GoalDist, 4L);
+    Check("kit viz bfs frames", frames.Length == 6 && frames[0].Contains("bfs depth 0") && frames[^1].Contains("\"path\""), string.Join("\n", frames));
+    Check("kit viz path highlight", lines.Any(l => l.Contains("\"style\":\"path\"")), string.Join("\n", lines));
+}
+{
+    var (c, o) = V(2);
+    var viz = new Viz(c, "nope");
+    Check("kit viz missing view warns", !viz.Enabled && Out(c, o).Any(l => l.Contains("no grid view")));
+}
+
 Console.WriteLine($"{passed} passed, {failures} failed");
 return failures == 0 ? 0 : 1;
 
@@ -305,3 +370,16 @@ static object? HiddenPart(Input i, Ctx ctx)
     return Json.Encode(l);
 }
 #line default
+
+// A dictionary that implements only the generic read-only interface (like F#'s Map).
+sealed class RoDict(OrderedDictionary<int, string> d) : IReadOnlyDictionary<int, string>
+{
+    public string this[int key] => d[key];
+    public IEnumerable<int> Keys => d.Keys;
+    public IEnumerable<string> Values => d.Values;
+    public int Count => d.Count;
+    public bool ContainsKey(int key) => d.ContainsKey(key);
+    public bool TryGetValue(int key, out string value) => d.TryGetValue(key, out value!);
+    public IEnumerator<KeyValuePair<int, string>> GetEnumerator() => d.GetEnumerator();
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}

@@ -1,6 +1,8 @@
 using System;
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Reflection;
 using System.IO;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -167,6 +169,25 @@ public static class Json
                 sb.Append('}');
                 return;
             }
+            case IEnumerable gd when IsGenericDictionary(gd.GetType()):
+            {
+                // IDictionary<K,V> / IReadOnlyDictionary<K,V> without the non-generic IDictionary
+                // (F# Map and dict, ImmutableDictionary, ...): an object, in iteration order.
+                sb.Append('{');
+                bool first = true;
+                foreach (object? item in gd)
+                {
+                    if (item is null) continue;
+                    var kvp = KvpProps(item.GetType());
+                    if (!first) sb.Append(',');
+                    first = false;
+                    WriteString(sb, Convert.ToString(kvp.Key.GetValue(item), inv) ?? "");
+                    sb.Append(':');
+                    Write(sb, kvp.Value.GetValue(item), depth + 1);
+                }
+                sb.Append('}');
+                return;
+            }
             case ITuple t:
             {
                 sb.Append('[');
@@ -195,6 +216,30 @@ public static class Json
                 WriteString(sb, Convert.ToString(value, inv) ?? ""); return;
         }
     }
+
+    // Whether a type implements IDictionary<K,V> or IReadOnlyDictionary<K,V>; cached per type.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, bool> DictTypes = new();
+
+    // The Key/Value properties of a boxed KeyValuePair<K,V> item type; cached per type.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, (PropertyInfo Key, PropertyInfo Value)> KvpTypes = new();
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Only the interface list of a live object's type is read.")]
+    private static bool IsGenericDictionary(Type type) =>
+        DictTypes.GetOrAdd(type, static t =>
+        {
+            if (t == typeof(string) || t.IsArray) return false;
+            foreach (var i in t.GetInterfaces())
+            {
+                if (!i.IsGenericType) continue;
+                var def = i.GetGenericTypeDefinition();
+                if (def == typeof(System.Collections.Generic.IDictionary<,>) || def == typeof(System.Collections.Generic.IReadOnlyDictionary<,>)) return true;
+            }
+            return false;
+        });
+
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "KeyValuePair<,>.Key/Value are public properties of a type in use.")]
+    private static (PropertyInfo Key, PropertyInfo Value) KvpProps(Type t) =>
+        KvpTypes.GetOrAdd(t, static t => (t.GetProperty("Key")!, t.GetProperty("Value")!));
 
     private static void WriteDouble(StringBuilder sb, double d)
     {

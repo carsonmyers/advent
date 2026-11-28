@@ -19,8 +19,8 @@
     <DebugType>portable</DebugType>
   </PropertyGroup>
   <ItemGroup>
-    <!-- tests/ and probe/ hold file-based apps and templates, not library sources. -->
-    <Compile Remove="tests/**;probe/**" />
-    <None Remove="tests/**;probe/**" />
+    <!-- tests/, probe/ and conformance.cs are file-based apps and templates, not library sources. -->
+    <Compile Remove="tests/**;probe/**;conformance.cs" />
+    <None Remove="tests/**;probe/**;conformance.cs" />
   </ItemGroup>
 </Project>

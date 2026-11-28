@@ -3,8 +3,11 @@
     Build output of the C# SDK (and anything else under sdk/csharp) goes to the repo's gitignored
     .adv/csharp/artifacts instead of sdk/csharp/bin and obj. ArtifactsPath must be set here, before
     Microsoft.NET.Sdk is imported, which is why it is not in Adv.csproj itself.
+
+    It is keyed by project name: the file-based apps here (tests/selftest.cs, conformance.cs) would
+    otherwise share one bin/debug and obj/debug, and `dotnet run` of one could run the other's build.
   -->
   <PropertyGroup>
-    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/csharp/artifacts</ArtifactsPath>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/csharp/artifacts/$(MSBuildProjectName)</ArtifactsPath>
   </PropertyGroup>
 </Project>
