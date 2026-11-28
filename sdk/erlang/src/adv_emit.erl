@@ -91,11 +91,14 @@ setopts(Dev, Opts) ->
     end.
 
 %% @doc Compact one-line JSON for a protocol message (a map), as a binary.
-%% Terms JSON has no form for (tuples, pids, ...) are written as their `~p' text.
+%% Terms JSON has no form for (tuples, pids, ...) are written as their `~p' text. The atoms
+%% `null', `undefined' and `nil' (Elixir) are all written as `null'.
 -spec encode(term()) -> binary().
 encode(Term) ->
     iolist_to_binary(json:encode(Term, fun encode_value/2)).
 
+encode_value(undefined, _E) -> <<"null">>;
+encode_value(nil, _E) -> <<"null">>;
 encode_value(B, _E) when is_binary(B) ->
     json:encode_binary(utf8(B));
 encode_value(T, _E) when is_tuple(T); is_pid(T); is_reference(T); is_port(T);

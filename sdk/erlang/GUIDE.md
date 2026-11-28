@@ -6,9 +6,9 @@ OTP 27.3.4). **Minimum: OTP 27**, for the stdlib `json` module. Toolchain: `mise
 **Purpose / where it fits:** this is the Erlang SDK for adv puzzle solutions (modules `adv` and
 `adv_*`; standard library only). It speaks the solution protocol of
 [`crates/adv-protocol/GUIDE.md`](../../crates/adv-protocol/GUIDE.md): it parses flags and env,
-reads stdin, dispatches on the part and emits NDJSON. It is **tier 2, T2-lite**: protocol, logs,
-values, progress, `lines`, and every view kind with frames and layout, but no per-view mirrors
-(see "Views"). The kit (T3) comes later. It is also the **host** for the
+reads stdin, dispatches on the part and emits NDJSON. It is **tier 3, T2-lite**: protocol, logs,
+values, progress, every view kind with frames and layout but no per-view mirrors (see "Views"),
+and the full kit of [`sdk/spec/KIT.md`](../spec/KIT.md) (see "Kit"). It is also the **host** for the
 other BEAM languages (Elixir, Gleam), which load the same compiled modules (see "Beam cache").
 
 ## Using it
@@ -42,7 +42,7 @@ after the `[build]` step `escript <sdk_rel>/sdk/erlang/build.escript`.
 | `run_with(Inv, Input, Part1, Part2, Opts)` | the testable core: no argv/stdin/halt; returns the exit code |
 | `log(Ctx, Msg)`, `log(Ctx, Fmt, Args)` | info log. `Msg`: binary, string or any term (`~0tp`). `Fmt`/`Args` as `io_lib:format` (use `~ts` for UTF-8 binaries) |
 | `trace/2,3`, `debug/2,3`, `info/2,3`, `warn/2,3`, `error/2,3` | logs at that level |
-| `value(Ctx, Name, Value)` | watched value. `Value`: numbers, binaries (strings), `true`/`false`/`null`, atoms, lists, maps. Tuples/pids are sent as their `~p` text. A charlist is a list of integers: use binaries for text |
+| `value(Ctx, Name, Value)` | watched value. `Value`: numbers, binaries (strings), `true`/`false`, `null`/`undefined`/`nil` (all JSON `null`), other atoms (as strings), lists, maps. Tuples/pids are sent as their `~p` text. A charlist is a list of integers: use binaries for text |
 | `progress(Ctx, Done)`, `progress(Ctx, Done, Total)`, `progress(Ctx, Done, Total, Label)` | progress bar (throttled to one per 20 ms; `Done >= Total` always goes out) |
 | `send(Ctx, Map)` | raw protocol message (ndjson only, ungated) |
 | `verbosity(Ctx)`, `part(Ctx)`, `is_sample(Ctx)`, `invocation(Ctx)` | the invocation |
@@ -137,6 +137,74 @@ is a binary/charlist, or an integer: >= 32 and printable means that character (`
 `[{K, V}]`. Tree nodes: `#{id, label, parent}` or `{Id, Label [, Parent]}`. Graph nodes: an id,
 `{Id, Label}`, `{Id, Label, X, Y}` or a map; edges `{From, To [, Label]}` or a map.
 
+## Kit
+```erlang
+part1(Input, Ctx) ->
+    G0 = adv_kit:grid(Input),                                  % cells are <<"#">>-style binaries
+    G = adv_grid2d:show(G0, Ctx, map, <<"Maze">>),             % view + snapshot (verbosity >= 2)
+    Start = adv_grid2d:find(G, <<"S">>),
+    Goal = adv_grid2d:find(G, <<"E">>),
+    Open = fun(P) -> [Q || Q <- adv_grid2d:neighbors4(G, P), adv_grid2d:get(G, Q) =/= <<"#">>] end,
+    #{cost := Steps} = adv_search:bfs(Start, Open, Goal, #{viz => {Ctx, map}}),
+    Steps.
+```
+The kit is functional: data structures are immutable values, and every function that "changes"
+one returns the new value. Modules (all `adv_*`, distinct from the view modules: the Grid is
+**`adv_grid2d`** because `adv_grid` is the grid *view*):
+
+| module | KIT.md | functions |
+|---|---|---|
+| `adv_kit` | §1, §3 math | `lines/1`, `blocks/1` (= `sections/1`), `words/1`, `chars/1`, `ints/1`, `uints/1`, `floats/1`, `int_rows/1`, `grid/1`, `digit_grid/1`, `parse(Pattern, S)`, `parse_lines(Pattern, Text)`, `pattern/1` (precompile); `gcd/2`, `lcm/1` (list), `lcm/2`, `crt(Residues, Moduli)`, `shoelace/1`, `lattice_points/1`, `combinations(Items, K)`, `permutations/1`, `binary_search(Lo, Hi, Pred)`, `find_cycle(Start, Step)`, `nth_state(Start, Step, N)`, `memoize/1` |
+| `adv_grid2d` | Grid, §4 | `new(W, H, Fill)`, `from_rows/1,2`, `from_text/1,2`, `from_map/2,3`; `width/1`, `height/1`, `size/1`, `get(G, P)`/`get(G, X, Y)` (`undefined` outside), `at/2,3` (raises), `get_wrap/2,3`, `in_bounds/2,3`, `set(G, P, V)`/`set(G, X, Y, V)`, `update/3,4`, `fill/2`; `find(G, V)`, `find_all/2`, `count/2` (`V` a value or a `fun/1` predicate), `neighbors4/2,3`, `neighbors8/2,3`, `positions/1`, `to_list/1`, `to_map/1`, `fold(G, F(P, V, Acc), Acc0)`, `rows/1`, `cols/1`, `row/2`, `col/2`, `transpose/1`, `rotate_cw/1`, `rotate_ccw/1`, `flip_h/1`, `flip_v/1`, `map(G, F)` (`F(V)` or `F(P, V)`), `to_string/1`; `show(G, Ctx, Id [, Opts])`, `view/1`, `unlink/1`, `is_grid/1` |
+| `adv_point` | Point | `new/1,2`, `x/1`, `y/1`, `add/2`, `sub/2`, `mul/2`, `neg/1`, `manhattan/2`, `neighbors4/1`, `neighbors8/1`, `move(P, Dir [, N])`, `compare/2`, `le/2`, `sort/1` |
+| `adv_dir` | Dir | `all/0`, `from_char/1`, `to_char/1`, `arrow/1`, `delta/1`, `turn_left/1`, `turn_right/1`, `reverse/1` |
+| `adv_counter` | Counter | `new/0,1`, `add/2,3`, `get/2`, `most_common/1,2`, `total/1` |
+| `adv_interval` | Interval | `new/1,2`, `len/1`, `contains/2`, `intersect/2`, `overlaps/2`, `merge/1` |
+| `adv_interval_set` | IntervalSet | `new/0,1`, `add/2,3`, `remove/2,3`, `contains/2`, `total/1`, `intervals/1` |
+| `adv_union_find` | UnionFind | `new(N \| Elems)`, `find/2`, `union(UF, A, B) -> {Merged, UF}`, `join/3` (just the UF), `same/3`, `size/2`, `groups/1`, `group_sizes/1`, `members/1` |
+| `adv_search` | §3, §4 | `bfs(Start, Nbrs [, Goal [, Opts]])`, `dijkstra(Start, Nbrs [, Goal [, Opts]])`, `astar(Start, Nbrs, H, Goal [, Opts])`, `dfs(Start, Nbrs)`, `flood_fill(Grid, Start [, Opts])`, `regions/1`, `topo_sort(Nodes, Edges)`, `path_to(Result, Node)` |
+
+**Shapes (chosen for Erlang and for the Elixir `Adv.Kit` wrapper):**
+- **Data first.** The grid, counter, set, union-find, start node or text is always the first
+  argument, so Elixir pipes work (`input |> :adv_kit.grid() |> :adv_grid2d.find("S")`).
+- **Text** in: binaries or charlists; text out: binaries. `chars`, grid cells and `parse` strings
+  are binaries (`<<"#">>`, Elixir `"#"`).
+- **Points** `{X, Y}` tuples (input also `[X, Y]`); **intervals** `{Lo, Hi}` (input also
+  `[Lo, Hi]`); **directions** the atoms `n | e | s | w` (anything `from_char/1` accepts is also
+  accepted: `$^`, `<<"R">>`, `"w"`...). Erlang's term order compares `{X, Y}` by `X` first, so
+  use `adv_point:sort/1` / `le/2` for the kit's row-major order.
+- **"No result"** is `undefined` (`get` outside, `find` miss, `parse` mismatch, `crt` with no
+  solution, `astar`/`topo_sort` failure, `goal`/`path`/`cost` of a search without a goal).
+  Inputs treat `undefined` and Elixir's `nil` alike (`Goal = nil`, `viz => nil`), and both
+  encode as JSON `null` in values.
+- **Counter** is a plain map `#{Key => Count}`; **IntervalSet** is a plain sorted list of
+  `{Lo, Hi}`; **Grid** and **UnionFind** are opaque records (use the functions).
+  `most_common/1` returns `[{Key, Count}]`.
+- `parse`: unnamed placeholders give a list, named ones a map with **atom** keys
+  (`#{name := N, speed := S} = adv_kit:parse(<<"{name:w} can fly {speed:d} km/s">>, L)`); a
+  pattern is compiled once per process (cached in the process dictionary).
+- **Search results** (`bfs`, `dijkstra`): `#{dist, prev, goal, path, cost, start}`; `path` runs
+  start..goal. `astar`: `#{cost, path}` or `undefined`. `Nbrs` returns `[Node]` (bfs/dfs) or
+  `[{Node, Cost}]` (dijkstra/astar). `Goal` is a node, a `fun/1` predicate, or `undefined`/`nil`.
+- `memoize(fun(Self, Arg) -> ... Self(Sub) ... end)` returns a memoized `fun/1` (a `fun/1` also
+  works when it needn't recurse); use a tuple for several arguments. The cache is in the calling
+  process's dictionary and lasts until the process ends.
+- `DefaultMap` (KIT.md: "where the language lacks one") is not provided: use
+  `maps:get(K, M, Default)` and `maps:update_with(K, Fun, Init, M)`.
+
+**Instrumentation (§4).** `G1 = adv_grid2d:show(G, Ctx, Id [, Opts])` declares a grid view with
+`G`'s cells (as text: binaries as they are, integers in decimal) and returns `G` linked to it;
+`Opts` is a title or `#{title, props, palette => #{Cell => Style}}`. `set`/`fill` on a linked
+grid (and on grids derived from it by `set`/`fill`/`update`) also send a patch op; shape changes
+(`transpose`, `map`, ...) return unlinked grids. Below verbosity 2 `show` links nothing, so
+`set` costs one comparison. T2-lite: verbosity 2 gets every patch, like 3, rather than a
+snapshot per frame. Searches take `#{viz => {Ctx, ViewId}}` or `{Ctx, ViewId, Every}` (or
+`every => N`): `bfs`/`flood_fill` draw `frontier`/`visited` per layer and `dijkstra`/`astar`
+per pop, a `frame` every `Every` layers/pops, and finally the `path` (frame `"path"`, or
+`"done"`). `ViewId` may be an id, a view handle or a shown `adv_grid2d`. A node is drawn if it
+is `{X, Y}`/`[X, Y]` or a tuple whose first element is `{X, Y}` (e.g. `{Pos, Dir}`). An unknown
+view logs a warning and draws nothing.
+
 ## Import wiring, and why
 Erlang has no source-level imports: a call `adv:run(...)` loads module `adv` from the **code
 path** at run time. So the SDK only has to be compiled to `.beam` files somewhere and that
@@ -172,7 +240,8 @@ manifest's comment shows it).
 ```
 `<root>` is the repo (or installed `ADV_ROOT`): the directory two levels above
 `build.escript`. All SDK modules are named `adv` or `adv_*` (views: `adv_view`, `adv_grid`, ...,
-`adv_layout`); the kit will keep that prefix and land in `adv/ebin`.
+`adv_layout`; kit: `adv_kit`, `adv_grid2d`, `adv_point`, `adv_dir`, `adv_counter`,
+`adv_interval`, `adv_interval_set`, `adv_union_find`, `adv_search`), all in `adv/ebin`.
 
 A guest loads the SDK with `-pa <root>/.adv/erlang/lib/adv/ebin` (e.g.
 `elixir -pa ../../../.adv/erlang/lib/adv/ebin main.exs`, or `ERL_LIBS`), runs
@@ -190,6 +259,11 @@ binaries, so logs, values and answers need no conversion; `nil` counts as a miss
 | [`src/adv_view.erl`](src/adv_view.erl) | handles, `new/5`, `title`/`prop`/`clear_highlight`, `find/2`, argument helpers (`text`, `point`, `is_none`, ...) |
 | `src/adv_grid.erl`, `adv_array`, `adv_map`, `adv_tree`, `adv_graph`, `adv_code`, `adv_memory`, `adv_series`, `adv_text`, `adv_custom` | one module per view kind: constructor `new`, builders, one function per op of `views.rs` (grid `set` has a pre-encoded fast path) |
 | [`src/adv_layout.erl`](src/adv_layout.erl) | layout nodes: `row`/`column`/`hsplit`/`vsplit`/`view` |
+| [`src/adv_kit.erl`](src/adv_kit.erl) | kit: input shaping, `parse`, math, combinatorics, `binary_search`, cycles, `memoize` |
+| [`src/adv_grid2d.erl`](src/adv_grid2d.erl) | kit `Grid` (tuple of row tuples) with `show` (§4) |
+| `src/adv_point.erl`, `adv_dir`, `adv_counter`, `adv_interval`, `adv_interval_set`, `adv_union_find` | kit geometry and collections |
+| [`src/adv_search.erl`](src/adv_search.erl) | kit searches and their `viz` instrumentation |
+| [`conformance.escript`](conformance.escript) | the kit conformance runner (compiles `src/` in memory; adapters of `sdk/spec/GUIDE.md`) |
 | [`build.escript`](build.escript) | the incremental, atomic compiler for the beam cache |
 | [`probe/main.erl.tmpl`](probe/main.erl.tmpl) | the protocol probe ([`sdk/spec/PROBE.md`](../spec/PROBE.md)) |
 | [`../../templates/erlang`](../../templates/erlang) | `adv.toml.tmpl`, `main.erl.tmpl` |
@@ -208,6 +282,9 @@ binaries, so logs, values and answers need no conversion; `nil` counts as a miss
 ## Testing
 - `MISE_ENV=erlang mise exec -- cargo xtask lang-check erlang` (the probe, including the grid
   view cases, and the template stub).
+- `MISE_ENV=erlang mise exec -- cargo xtask sdk-test erlang`, i.e.
+  `escript sdk/erlang/conformance.escript [-q]` from the repo root (`ADV_SPEC_DIR` overrides the
+  case dir, `ADV_CONFORMANCE_TRACE=1` prints stacks).
 - By hand: `escript sdk/erlang/build.escript`, then from a scaffolded solution
   `printf 'a\nb\n' | escript main.erl --format ndjson --verbosity 2`.
 - Views were checked against the Python SDK: a scenario calling every kind and op (and 2500 ops
@@ -218,7 +295,12 @@ binaries, so logs, values and answers need no conversion; `nil` counts as a miss
 ## Known limitations
 - T2-lite: no per-view mirrors, so verbosity 2 sends every patch (like 3), and a title/props
   change after a view has been patched waits for its next `snapshot` (see "Views").
-- No kit yet (T3).
+- Kit deviations from KIT.md: structures are immutable (`set` returns the new grid,
+  `union` returns `{Merged, UF}`); no `DefaultMap` (maps with defaults cover it); `UnionFind`
+  has no path compression (union by size, so `find` is O(log n) and pure); Point ordering is
+  via `adv_point:sort/le/compare`, not Erlang's term order; the Grid's §4 "snapshot per frame
+  at verbosity 2" is replaced by T2-lite's every-patch stream.
+- `memoize` caches live in the process dictionary until the process ends (no eviction).
 - State is per process (process dictionary): view calls work only from the process running the
   part; logs/values/progress from other processes bypass the 50 ms buffer (they may appear up to
   50 ms early) and are throttled separately.
