@@ -13,71 +13,71 @@ One language id per line (= its `templates/<id>` / `sdk/<id>` directory name), i
 them. Everything after the id is a note. Languages with a host (→) need it at the same tier first.
 The skill adds the host to a run automatically, and the host counts toward the limit of 3.
 
-1. csharp — .NET 10 file-based apps; host for fsharp
-2. ruby
-3. cpp — header-only SDK
-4. java — host for kotlin, scala, groovy, clojure
-5. kotlin — → java
-6. javascript — → typescript (template-only guest)
-7. haskell
-8. ocaml
-9. fsharp — → csharp
-10. erlang — host for elixir, gleam
-11. elixir — → erlang
-12. julia
-13. lua
-14. zig
-15. nim
-16. c
-17. scala — → java
-18. clojure — → java (T1+T2 shared, own kit)
-19. dart
-20. swift
-21. racket
-22. uiua — array language; kit scoped down
-23. perl
-24. php
-25. gleam — → erlang
-26. bqn
-27. prolog
-28. crystal
-29. deno — → typescript (template-only)
-30. bun — → typescript (template-only)
-31. hy — → python (template-only)
-32. coconut — → python (template-only)
-33. groovy — → java
-34. d
-35. odin
-36. r
-37. raku
-38. janet
-39. fennel — → lua
-40. common-lisp
-41. scheme
-42. powershell
-43. fortran
-44. lean
-45. j
-46. apl
-47. k
-48. purescript
-49. koka
-50. tcl
-51. vbnet — → csharp
-52. awk
-53. bash
-54. haxe
-55. v
-56. ada
-57. pascal
-58. forth
-59. factor
-60. smalltalk
-61. elm
-62. roc
-63. unison
-64. cobol
-65. sql
+* javascript — → typescript (template-only guest)
+* csharp — .NET 10 file-based apps; host for fsharp
+* fsharp — → csharp
+* dart
+* ruby
+* erlang — host for elixir, gleam
+* elixir — → erlang
+* haskell
+* ocaml
+* java — host for kotlin, scala, groovy, clojure
+* kotlin — → java
+* cpp — header-only SDK
+* julia
+* lua
+* zig
+* nim
+* c
+* scala — → java
+* clojure — → java (T1+T2 shared, own kit)
+* swift
+* racket
+* uiua — array language; kit scoped down
+* perl
+* php
+* gleam — → erlang
+* bqn
+* prolog
+* crystal
+* deno — → typescript (template-only)
+* bun — → typescript (template-only)
+* hy — → python (template-only)
+* coconut — → python (template-only)
+* groovy — → java
+* d
+* odin
+* r
+* raku
+* janet
+* fennel — → lua
+* common-lisp
+* scheme
+* powershell
+* fortran
+* lean
+* j
+* apl
+* k
+* purescript
+* koka
+* tcl
+* vbnet — → csharp
+* awk
+* bash
+* haxe
+* v
+* ada
+* pascal
+* forth
+* factor
+* smalltalk
+* elm
+* roc
+* unison
+* cobol
+* sql
 
 ## How to read the catalog
 **Tiers** are the depth of support. Each is a separate phase in its own worktree, built by a
