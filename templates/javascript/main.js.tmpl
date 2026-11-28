@@ -5,19 +5,27 @@
 // (>= 23.6) strips its types on load, so there is nothing to build or install.
 
 import { run, todo } from "{{sdk_rel}}/sdk/typescript/adv.ts";
-// import { bfs, Point, HashMap, Counter, lcm } from "{{sdk_rel}}/sdk/typescript/kit.ts";  // see sdk/typescript/GUIDE.md
-// import * as user from "{{sdk_rel}}/lib/javascript/user.js";                           // your own helpers
+import {
+  Point, Dir, Grid, HashMap, HashSet, Counter, DefaultMap, Interval, IntervalSet, UnionFind, Heap,
+  bfs, dfs, dijkstra, astar, floodFill, regions, topoSort, findCycle, nthState, memoize,
+  gcd, lcm, crt, modPow, shoelace, latticePoints, combinations, permutations, binarySearch, manhattan,
+} from "{{sdk_rel}}/sdk/typescript/kit.ts";                                    // see sdk/typescript/GUIDE.md
+// import * as user from "{{sdk_rel}}/lib/javascript/user.js";               // your own helpers
 
 // Detected input shape: {{parse_hint}}
 //
-// Common ways to shape the input (see sdk/spec/KIT.md):
-//   lines        input.lines()                     string[]
-//   sections     input.blocks()                    blank-line separated blocks
-//   ints         input.ints()                      every integer, signs handled
-//   int_rows     input.intRows()                   number[] per line
-//   grid         input.grid()                      Grid<string>; g.show(ctx, "map") to visualize
-//   digit_grid   input.digitGrid()                 Grid<number>
-//   parse_lines  input.parseLines("{name:w} = {x:d}")
+// Matching kit calls (input is an Input: the kit's input functions as methods; see sdk/spec/KIT.md):
+//   lines        const lines = input.lines();               // string[]
+//   grid         const g = input.grid();                    // Grid<string>; g.show(ctx, "map") to visualize
+//   digit_grid   const g = input.digitGrid();               // Grid<number>
+//   int_rows     const rows = input.intRows();              // number[][]
+//   ints         const nums = input.ints();                 // number[], signs handled
+//   sections     const secs = input.blocks();               // string[], blank-line separated
+//   parse_lines  const recs = input.parseLines("{name:w} = {x:d}");  // ({ name, x } | null)[]
+//
+// Grids and searches: g.find("S"), g.neighbors4(p), g.get(p), new Point(x, y), Dir.fromChar("^"),
+//   bfs(start, (p) => g.neighbors4(p).filter((q) => g.get(q) !== "#"), (p) => p.equals(goal)).goalDist
+//   dijkstra(start, (p) => [[q, cost], ...], isGoal), memoize((n) => ...), new Counter(items).mostCommon()
 //
 // Visualize (shown at verbosity >= 2, free otherwise): ctx.log, ctx.value, ctx.frame("label"),
 // g.show(ctx, "map"), bfs(start, nbrs, isGoal, { viz: [ctx, "map"] }),
