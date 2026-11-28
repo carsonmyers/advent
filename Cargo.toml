@@ -15,6 +15,7 @@ members = [
     "crates/adv-sdk",
     "apps/adv",
     "apps/adv-gui",
+    "apps/adv-screens",
     "xtask",
 ]
 # Solutions and templates are independent projects (any language); never workspace members.

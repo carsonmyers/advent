@@ -11,6 +11,9 @@
 //!   which rustup puts on PATH), copy the SDK, Rust SDK crates, templates and (first time only)
 //!   `lib/` into the per-user data dir, and on Windows add an "Advent" Start-menu entry.
 //!   Re-run it to update.
+//! * `dist [--target TRIPLE] [--no-webview] [--no-build] [--out DIR]` — a release archive for
+//!   one platform (binaries + the bundle `adv setup` installs); see `dist.rs`.
+//! * `screenshots` — render the README images into `docs/images/` headlessly (`apps/adv-screens`).
 //! * `sample-survey [--fetch YEARS] [--cache DIR] [--verbose]` — run the AoC sample extractor over
 //!   every cached day page and print per-day samples plus totals; `--fetch 2015..2025` first
 //!   fetches missing pages (throttled, into the same cache). See `survey.rs`.
@@ -22,6 +25,7 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
 }
 
+mod dist;
 mod lang;
 mod survey;
 
@@ -83,36 +87,6 @@ fn home() -> Option<PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Directory names never copied into the data dir (build output, caches).
-const SKIP: &[&str] = &["target", "node_modules", "__pycache__", ".git", ".adv"];
-
-/// Copy `from` into `to` recursively, overwriting files; `SKIP` names are left out.
-fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        if SKIP.iter().any(|s| name == *s) {
-            continue;
-        }
-        let (src, dst) = (entry.path(), to.join(&name));
-        if entry.file_type()?.is_dir() {
-            copy_tree(&src, &dst)?;
-        } else {
-            std::fs::copy(&src, &dst)?;
-        }
-    }
-    Ok(())
-}
-
-/// Replace `to` with a fresh copy of `from` (files removed upstream disappear too).
-fn replace_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
-    if to.exists() {
-        std::fs::remove_dir_all(to)?;
-    }
-    copy_tree(from, to)
-}
-
 /// The Rust SDK crates inherit `version`/`edition`/dependencies from a workspace, so the data dir
 /// gets a minimal one: this repo's `[workspace.package]` and the `[workspace.dependencies]` that
 /// do not point at crates left behind.
@@ -139,7 +113,7 @@ fn sdk_workspace_manifest(members: &[&str]) -> anyhow::Result<String> {
     let mut top = toml::Table::new();
     top.insert("workspace".into(), out.into());
     Ok(format!(
-        "# Written by `cargo xtask install`: the workspace of the installed Rust SDK crates.\n{}",
+        "# Written by `cargo xtask install` / `cargo xtask dist`: the workspace of the installed Rust SDK crates.\n{}",
         toml::to_string_pretty(&top)?
     ))
 }
@@ -148,28 +122,10 @@ fn sdk_workspace_manifest(members: &[&str]) -> anyhow::Result<String> {
 /// shipped `templates/` (other templates there are kept) and `lib/<lang>/` (only languages not
 /// there yet, so your own helpers are never overwritten).
 fn install_data(data: &Path) -> anyhow::Result<()> {
-    let repo = root();
-    replace_tree(&repo.join("sdk"), &data.join("sdk"))?;
-    const CRATES: &[&str] = &["crates/adv-sdk", "crates/adv-protocol"];
-    for c in CRATES {
-        replace_tree(&repo.join(c), &data.join(c))?;
+    let manifest = sdk_workspace_manifest(adv_core::bundle::SDK_CRATES)?;
+    for line in adv_core::bundle::install_data(&root(), data, &manifest)? {
+        println!("[ ok ] {line}");
     }
-    std::fs::write(data.join("Cargo.toml"), sdk_workspace_manifest(CRATES)?)?;
-    for entry in std::fs::read_dir(repo.join("templates"))? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            replace_tree(&entry.path(), &data.join("templates").join(entry.file_name()))?;
-        }
-    }
-    for entry in std::fs::read_dir(repo.join("lib"))? {
-        let entry = entry?;
-        let dst = data.join("lib").join(entry.file_name());
-        if entry.file_type()?.is_dir() && !dst.exists() {
-            copy_tree(&entry.path(), &dst)?;
-            println!("[ ok ] lib/{} (yours to edit; never overwritten)", entry.file_name().to_string_lossy());
-        }
-    }
-    println!("[ ok ] sdk, Rust SDK crates and templates in {}", data.display());
     Ok(())
 }
 
@@ -186,22 +142,9 @@ fn on_path(dir: &Path) -> bool {
 /// Windows: `Advent.lnk` in the user's Start-menu programs, started in the home directory (so
 /// the per-user configuration applies, not a project the installer was run from).
 fn start_menu_shortcut(exe: &Path) -> anyhow::Result<()> {
-    let appdata = std::env::var_os("APPDATA").ok_or_else(|| anyhow::anyhow!("APPDATA is not set"))?;
-    let lnk = PathBuf::from(appdata).join("Microsoft/Windows/Start Menu/Programs/Advent.lnk");
-    // Paths go in through the environment, so no quoting is needed in the script.
-    let script = "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:ADV_LNK); \
-                  $s.TargetPath = $env:ADV_EXE; $s.WorkingDirectory = $env:ADV_DIR; \
-                  $s.Description = 'adv puzzle companion'; $s.Save()";
-    let status = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .env("ADV_LNK", &lnk)
-        .env("ADV_EXE", exe)
-        .env("ADV_DIR", home().unwrap_or_default())
-        .status()?;
-    if !status.success() {
-        anyhow::bail!("could not create the Start-menu shortcut {} ({status})", lnk.display());
+    if let Some(lnk) = adv_core::bundle::start_menu_shortcut(exe)? {
+        println!("[ ok ] Start-menu shortcut {}", lnk.display());
     }
-    println!("[ ok ] Start-menu shortcut {}", lnk.display());
     Ok(())
 }
 
@@ -241,6 +184,24 @@ fn install() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `cargo xtask screenshots`: build `adv-screens` (and its demo solution) and render the README
+/// images into `docs/images/` (GUI offscreen as PNG, TUI as SVG; nothing opens on screen).
+fn screenshots() -> anyhow::Result<()> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let root = root();
+    let status =
+        Command::new(&cargo).args(["build", "--release", "-p", "adv-screens", "--bins"]).current_dir(&root).status()?;
+    if !status.success() {
+        anyhow::bail!("building adv-screens failed ({status})");
+    }
+    let exe = root.join("target/release").join(format!("adv-screens{}", std::env::consts::EXE_SUFFIX));
+    let status = Command::new(exe).arg(root.join("docs/images")).current_dir(&root).status()?;
+    if !status.success() {
+        anyhow::bail!("adv-screens failed ({status})");
+    }
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(|s| s.as_str()) {
@@ -264,11 +225,15 @@ fn main() -> anyhow::Result<()> {
         }
         Some("langs") => lang::langs(&root(), args.iter().any(|a| a == "--all")),
         Some("install") => install(),
+        Some("screenshots") => screenshots(),
+        Some("dist") => dist::run(&root(), &args[1..], &sdk_workspace_manifest(adv_core::bundle::SDK_CRATES)?),
         Some("sample-survey") => survey::run(&args[1..]),
         _ => {
             eprintln!(
                 "usage: cargo xtask sdk-test [<lang>]\n       cargo xtask lang-check <lang>... [--verbose]\n       \
                  cargo xtask langs [--all]\n       cargo xtask install\n       \
+                 cargo xtask dist [--target TRIPLE] [--no-webview] [--no-build] [--out DIR]\n       \
+                 cargo xtask screenshots\n       \
                  cargo xtask sample-survey [--fetch YEARS] [--cache DIR] [--verbose]"
             );
             std::process::exit(2)

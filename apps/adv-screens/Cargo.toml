@@ -1,0 +1,37 @@
+[package]
+name = "adv-screens"
+description = "Renders the README screenshots headlessly (GUI offscreen, TUI to SVG) from an invented demo puzzle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# `cargo xtask screenshots` builds both and runs `adv-screens`. Not part of the product.
+[[bin]]
+name = "adv-screens"
+path = "src/main.rs"
+
+# The demo puzzle's solution (Rust SDK): BFS through a lantern maze, visualized.
+[[bin]]
+name = "adv-screens-demo"
+path = "src/demo_solution.rs"
+
+[dependencies]
+adv-app.workspace = true
+adv-auth.workspace = true
+adv-core.workspace = true
+adv-gui = { path = "../adv-gui" }
+adv-sdk.workspace = true
+adv-tui.workspace = true
+adv-viz.workspace = true
+adv-viz-custom = { workspace = true, features = ["egui"] }
+adv-viz-tui.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+chrono.workspace = true
+egui.workspace = true
+egui_kittest = { version = "0.37.0", features = ["wgpu", "snapshot"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+ratatui.workspace = true
+crossterm.workspace = true
+tempfile.workspace = true

@@ -1,5 +1,7 @@
 /target
 target/
+# `cargo xtask dist` output (release archives)
+/dist/
 node_modules/
 __pycache__/
 *.pyc

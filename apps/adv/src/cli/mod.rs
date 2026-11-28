@@ -18,6 +18,7 @@ mod new;
 mod output;
 mod progress;
 mod render;
+mod setup;
 mod solution;
 mod solve;
 mod style;
@@ -184,6 +185,15 @@ pub enum Verb {
     },
     /// Initialize a local adv project (`.adv/`) in the current directory.
     Init,
+    /// Install the SDKs and templates that came with this download (the install scripts run it).
+    Setup {
+        /// The bundle folder (default: `share/` next to the adv binary).
+        #[arg(long)]
+        from: Option<std::path::PathBuf>,
+        /// Don't add (or update) the Windows Start-menu entry.
+        #[arg(long)]
+        no_shortcut: bool,
+    },
     /// Show or edit the configuration (local, user and system levels).
     Config {
         #[command(subcommand)]
@@ -250,6 +260,7 @@ fn dispatch(cli: Cli) -> anyhow::Result<()> {
     let load = Ctx::load;
     match verb {
         Verb::Init => init::run(),
+        Verb::Setup { from, no_shortcut } => setup::run(from, !no_shortcut),
         Verb::Config { action } => config::run(action),
         Verb::Solution(args) => solution::run(args),
         Verb::Auth { action } => auth::run(action),

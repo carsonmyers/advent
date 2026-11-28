@@ -44,6 +44,8 @@ extension recipes; links are at the end.
 | engine | `adv-app` | `AppCore`: background tokio runtime driving everything for interactive UIs |
 | renderers | `adv-viz-tui`, `adv-viz-egui` | draw a `Scene` with ratatui or egui, sharing one style table |
 | front ends | `adv-tui`, `apps/adv` (CLI), `apps/adv-gui` | user interfaces |
+| tooling | `apps/adv-screens` (not shipped) | renders the README screenshots headlessly from an invented demo year (`cargo xtask screenshots`) |
+| | `xtask` | `install`, `dist` (release archives for `.github/workflows/release.yml`), `screenshots`, SDK and language checks |
 | SDKs | `adv-sdk`, `sdk/{go,python,typescript}` | protocol helpers plus the `kit` utility library, per language |
 | | `sdk/csharp` | .NET 10 class library `Adv.csproj`, wired into file-based apps by `#:project`; host for fsharp; static `Kit` + file-based conformance runner (tier 3) |
 | | `sdk/fsharp` | guest of csharp: `Adv.FSharp.fsproj` F# wrapper over `Adv.csproj`, per-solution `.fsproj`; curried kit facade + F# conformance runner (tier 3) |

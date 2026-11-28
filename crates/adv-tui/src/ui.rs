@@ -987,8 +987,11 @@ fn draw_leaderboards(frame: &mut Frame, area: Rect, app: &mut App) {
     let mut me_row = None;
     match view.as_ref().filter(|v| v.set == m.set) {
         None => head.push(Line::styled(format!("{spinner} loading…"), dim())),
+        // `Unknown` = the engine hasn't handled the view request yet: about to load.
         Some(v) if !v.listed => head.push(match &v.status {
-            ProgressStatus::Loading => Line::styled(format!("{spinner} loading the leaderboards you are on…"), dim()),
+            ProgressStatus::Loading | ProgressStatus::Unknown => {
+                Line::styled(format!("{spinner} loading the leaderboards you are on…"), dim())
+            }
             ProgressStatus::Failed(e) => Line::styled(format!("! {e}"), Style::new().fg(Color::Red)),
             _ => Line::styled("Not loaded yet: log in, then press u to refresh.", dim()),
         }),

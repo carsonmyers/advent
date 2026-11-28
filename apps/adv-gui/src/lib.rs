@@ -49,6 +49,35 @@ pub enum Action {
     OpenLeaderboards,
 }
 
+/// egui's bundled fonts lack many symbols the UI uses (★ ☆ ✔ …). Append a system symbol font, if
+/// one is installed, as the last fallback of both families. Missing fonts are silently skipped.
+pub fn install_symbol_fallback(ctx: &egui::Context) {
+    const CANDIDATES: &[&str] = &[
+        "C:/Windows/Fonts/seguisym.ttf",                     // Windows: Segoe UI Symbol
+        "C:/Windows/Fonts/seguiemj.ttf",                     // Windows: Segoe UI Emoji
+        "/System/Library/Fonts/Apple Symbols.ttf",           // macOS
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",   // Debian/Ubuntu
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", // Fedora
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",               // Arch
+        "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+    ];
+    let mut fonts = egui::FontDefinitions::default();
+    let mut added = false;
+    for (i, path) in CANDIDATES.iter().enumerate() {
+        if let Ok(bytes) = std::fs::read(path) {
+            let name = format!("adv-symbols-{i}");
+            fonts.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+                fonts.families.entry(family).or_default().push(name.clone());
+            }
+            added = true;
+        }
+    }
+    if added {
+        ctx.set_fonts(fonts);
+    }
+}
+
 /// The color of a [`Tone`] in the current theme.
 pub fn tone_color(ui: &egui::Ui, tone: Tone) -> egui::Color32 {
     let dark = ui.visuals().dark_mode;

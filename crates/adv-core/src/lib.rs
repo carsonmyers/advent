@@ -7,6 +7,7 @@
 //!
 //! Module map: see `GUIDE.md`.
 
+pub mod bundle;
 pub mod config;
 pub mod cursor;
 pub mod doc;
