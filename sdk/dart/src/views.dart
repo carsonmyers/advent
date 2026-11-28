@@ -8,16 +8,18 @@
 // Builders (`title`, `prop`, `palette`, `sorted`, `directed`, `radix`, ...) return the handle,
 // so they chain: `ctx.grid('map', rows).title('Map').palette({'#': '#666666'})`.
 //
-// Points are `(x, y)` records, `[x, y]` lists or `dart:math` `Point`s.
+// Points are kit `Point`s, `(x, y)` records, `[x, y]` lists or `dart:math` `Point`s.
 
-import 'dart:math' show Point;
+import 'dart:math' as math;
 
 import 'emit.dart';
+import 'kit/geom.dart';
 
 List<int> _xy(Object? p) => switch (p) {
+  Point(:final x, :final y) => [x, y],
   (int x, int y) => [x, y],
   [int x, int y] => [x, y],
-  Point(:final num x, :final num y) => [x.toInt(), y.toInt()],
+  math.Point(:final num x, :final num y) => [x.toInt(), y.toInt()],
   _ => throw ArgumentError.value(p, 'point', 'expected (x, y), [x, y] or Point'),
 };
 

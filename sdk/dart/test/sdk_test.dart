@@ -4,7 +4,7 @@
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' show Point;
+import 'dart:math' as math;
 
 import '../adv.dart';
 
@@ -189,7 +189,7 @@ Future<void> main() async {
     g.setAt((0, 1), 7);
     g.highlight([
       (1, 0),
-      Point(0, 1),
+      math.Point(0, 1),
       [1, 1],
     ], 'path');
     ctx.log('x');
@@ -338,6 +338,193 @@ Future<void> main() async {
     out[2],
     '{"\$adv":"snapshot","id":"g","data":{"rows":["a  ","bcd"]}}',
   );
+
+  // -- kit (the conformance runner covers the KIT.md cases; these cover the rest)
+  check(
+    'point',
+    [Point(1, 2) + Point(3, 4), Point(1, 2) * 3, -Point(1, 2)],
+    [
+      [4, 6],
+      [3, 6],
+      [-1, -2],
+    ],
+  );
+  check(
+    'point set',
+    {
+      Point(1, 2),
+      Point(1, 2),
+      Point.of((1, 2)),
+      Point.of([2, 1]),
+    }.length,
+    2,
+  );
+  check('point step', Point(0, 0).step(Dir.e, 3), [3, 0]);
+  check('dir try', [Dir.tryFromChar('x'), Dir.tryFromChar('u')?.toChar()], [null, 'N']);
+  throws<ArgumentError>('dir bad', () => Dir.fromChar('?'));
+  check('modInv', [modInv(3, 7), modInv(2, 4)], [5, null]);
+  check('egcd', egcd(240, 46).$1, 2);
+  check('permutations r', permutations([1, 2, 3], 2).length, 6);
+  check('combinations k>n', combinations([1], 2).toList(), []);
+  check('parse named', parse('{a:d}-{b:w}', '-3-x'), {'a': -3, 'b': 'x'});
+  throws<PatternError>('parse mixed', () => parse('{a:d} {:d}', '1 2'));
+  throws<PatternError>('parse type', () => parse('{:q}', '1'));
+  check('parse case', switch (parse('{:d},{:d}', '3,4')) {
+    [int x, int y] => x * y,
+    _ => -1,
+  }, 12);
+  check(
+    'input methods',
+    [
+      Input('1.5 x\n').floats(),
+      Input('12\n3.\n').digitGrid().rows(),
+      Input('a 1\nb 2\n').parseLines('{:w} {:d}'),
+      Input('7x8\n').parse('{:d}x{:d}'),
+    ],
+    [
+      [1.5],
+      [
+        [1, 2],
+        [3, -1],
+      ],
+      [
+        ['a', 1],
+        ['b', 2],
+      ],
+      [7, 8],
+    ],
+  );
+  final cnt = Counter('abracadabra'.split(''));
+  check(
+    'counter',
+    [
+      cnt['a'],
+      cnt['z'],
+      [
+        for (final (k, n) in cnt.mostCommon(2)) [k, n],
+      ],
+    ],
+    [
+      5,
+      0,
+      [
+        ['a', 5],
+        ['b', 2],
+      ],
+    ],
+  );
+  final dm = DefaultMap<String, List<int>>(() => []);
+  dm['x'].add(1);
+  dm['x'].add(2);
+  check(
+    'defaultmap',
+    [dm['x'], dm.length, dm.peek('y')],
+    [
+      [1, 2],
+      1,
+      null,
+    ],
+  );
+  final ivs = IntervalSet([Interval(1, 3)])..add(5, 9);
+  check(
+    'intervalset contains',
+    [ivs.contains(4), ivs.contains(5), ivs.contains(9)],
+    [false, true, true],
+  );
+  final heap = Heap<int>()
+    ..push(5)
+    ..push(1)
+    ..push(3);
+  check('heap', [heap.pop(), heap.pop(), heap.pop(), heap.isEmpty], [1, 3, 5, true]);
+  late final Memo<int, int> fib;
+  fib = memoize((int n) => n < 2 ? n : fib(n - 1) + fib(n - 2));
+  check('memoize', fib(90), 2880067194370816120);
+  final r = bfs(0, (int n) => n < 5 ? [n + 1] : <int>[]);
+  check(
+    'bfs pathTo',
+    [r.pathTo(3), r.pathTo(9), r.found],
+    [
+      [0, 1, 2, 3],
+      null,
+      false,
+    ],
+  );
+  final gg = Grid.parse('ab\ncd');
+  check(
+    'grid misc',
+    [
+      gg.flipH().toString(),
+      gg.flipV().toString(),
+      gg.map((c) => c.toUpperCase()).toString(),
+      gg.entries.map((e) => '${e.$1}${e.$2}').join(),
+      Grid.filled(2, 1, 0).toString(),
+    ],
+    ['ba\ndc', 'cd\nab', 'AB\nCD', '(0, 0)a(1, 0)b(0, 1)c(1, 1)d', '00'],
+  );
+  throws<RangeError>('grid set outside', () => gg.set(2, 0, 'x'));
+  final deep = [for (var i = 0; i < 200000; i++) i];
+  check(
+    'dfs is iterative',
+    dfs(0, (int n) => n + 1 < deep.length ? [n + 1] : <int>[]).length,
+    200000,
+  );
+
+  // -- kit instrumentation
+  (code, out, _) = await capture(v2, '', (inp, ctx) {
+    final g = Grid.parse('S.\n.E');
+    g.show(ctx, 'map', title: 'Map');
+    g.set(1, 0, '#');
+    final r = bfs(
+      g.find('S')!,
+      (p) => [
+        for (final q in g.neighbors4At(p))
+          if (g[q] != '#') q,
+      ],
+      isGoal: (p) => g[p] == 'E',
+      viz: Viz(ctx, 'map'),
+    );
+    return r.goalDist;
+  });
+  check('show + viz', out.sublist(1), [
+    '{"\$adv":"view","id":"map","kind":"grid","title":"Map"}',
+    '{"\$adv":"snapshot","id":"map","data":{"rows":["S.",".E"]}}',
+    '{"\$adv":"patch","id":"map","ops":[{"op":"set","x":1,"y":0,"v":"#"},'
+        '{"op":"highlight","cells":[[0,0]],"style":"frontier"}]}',
+    '{"\$adv":"frame","label":"bfs depth 0"}',
+    '{"\$adv":"patch","id":"map","ops":[{"op":"clear_highlight","style":"frontier"},'
+        '{"op":"highlight","cells":[[0,0]],"style":"visited"},'
+        '{"op":"highlight","cells":[[0,1]],"style":"frontier"}]}',
+    '{"\$adv":"frame","label":"bfs depth 1"}',
+    '{"\$adv":"patch","id":"map","ops":[{"op":"clear_highlight","style":"frontier"},'
+        '{"op":"highlight","cells":[[0,1]],"style":"visited"},'
+        '{"op":"highlight","cells":[[1,1]],"style":"frontier"}]}',
+    '{"\$adv":"frame","label":"bfs depth 2"}',
+    '{"\$adv":"patch","id":"map","ops":[{"op":"clear_highlight","style":"frontier"},'
+        '{"op":"highlight","cells":[[0,0],[0,1],[1,1]],"style":"path"}]}',
+    '{"\$adv":"frame","label":"path"}',
+    '{"\$adv":"answer","value":"2"}',
+  ]);
+  for (final inv in [Invocation(verbosity: 1, format: 'ndjson'), Invocation(verbosity: 3)]) {
+    (code, out, _) = await capture(inv, '', (inp, ctx) {
+      final g = Grid.parse('ab');
+      final v = g.show(ctx, 'map');
+      g.set(0, 0, 'z');
+      final viz = Viz(ctx, 'map');
+      floodFill(g, Point(0, 0), viz: viz);
+      check('kit viz disabled', [v.enabled, g.view, viz.enabled], [false, null, false]);
+      return 1;
+    });
+    check(
+      'kit no views (${inv.format} v${inv.verbosity})',
+      out.any((l) => l.contains('map')),
+      false,
+    );
+  }
+  (code, out, _) = await capture(v2, '', (inp, ctx) {
+    dijkstra(0, (int n) => n < 2 ? [(n + 1, 1)] : <(int, int)>[], viz: Viz(ctx, 'nope'));
+    return 1;
+  });
+  check('viz missing view warns', out.any((l) => l.contains("no grid view 'nope'")), true);
 
   stdout.writeln('${_checks - _failures}/$_checks checks passed');
   exitCode = _failures == 0 ? 0 : 1;

@@ -2,22 +2,27 @@
 //
 // Run by the companion, or by hand: dart main.dart --part 1 < input.txt
 
+// adv.dart also brings in the kit: Grid, Point, Dir, Counter, Interval, UnionFind, bfs,
+// dijkstra, astar, memoize, crt, ... (if you import dart:math too: `hide Point`).
 import '{{sdk_rel}}/sdk/dart/adv.dart';
 // import '{{sdk_rel}}/lib/dart/user.dart';  // your own helpers in lib/dart
 
-// The companion sniffed this input as: `{{parse_hint}}`. Ways to shape it (inp is an Input:
+// The companion sniffed this input as: `{{parse_hint}}`. Matching kit calls (inp is an Input:
 // the raw text as inp.text plus the kit's input functions as methods; see sdk/spec/KIT.md):
-//   lines        final lines = inp.lines();       // List<String>
-//   sections     final secs = inp.sections();     // List<String>, blank-line separated
-//   ints         final nums = inp.ints();         // List<int>, signs handled
-//   int_rows     final rows = inp.intRows();      // List<List<int>>
-//   grid         final g = [for (final l in inp.lines()) l.split('')];  // List<List<String>>
-//   words        final ws = inp.words();          // List<String>
+//   lines        final lines = inp.lines();           // List<String>
+//   grid         final g = inp.grid();                // Grid<String>; g.show(ctx, 'map') draws it
+//   digit_grid   final g = inp.digitGrid();           // Grid<int>
+//   int_rows     final rows = inp.intRows();          // List<List<int>>
+//   ints         final nums = inp.ints();             // List<int>, signs handled
+//   sections     final secs = inp.sections();         // List<String>, blank-line separated
+//   parse_lines  for (final r in inp.parseLines('{:w} {:d}')) {
+//                  if (r case [String d, int n]) ...  // a list, a map ({name:d}) or null
 //
 // Report (sent at verbosity >= 1, free otherwise): ctx.log('...'), ctx.log(() => expensive()),
 // ctx.value('name', v), ctx.progress(i, total: n).
-// Views (verbosity >= 2, free otherwise): final g = ctx.grid('map', inp.lines(), title: 'Map');
-//   g.set(x, y, '#'); g.highlight([(x, y)], 'current'); ctx.frame('step');
+// Visualize (verbosity >= 2, free otherwise): g.show(ctx, 'map'); g.set(x, y, '#');
+//   ctx.frame('step'); bfs(start, (p) => g.neighbors4At(p), isGoal: (p) => p == end,
+//   viz: Viz(ctx, 'map'));
 
 Object? part1(Input inp, Ctx ctx) {
   final lines = inp.lines();
