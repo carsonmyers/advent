@@ -16,6 +16,9 @@ static object Part1(Input input, Ctx ctx)
     ctx.Log($"lines={lines.Length}");
     ctx.Value("lines", lines.Length);
     ctx.Log($"lib={Sum(new[] { 1, 2, 3 })}");
+    var grid = ctx.Grid("probe", ["#..", "..#"]).Title("Probe");
+    grid.Set(1, 0, "@");
+    ctx.Frame("f1");
     return lines.Length;
 }
 

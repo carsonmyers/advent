@@ -15,6 +15,9 @@ using Adv;
 //
 // Visualize (sent at verbosity >= 1, free otherwise): ctx.Log(...), ctx.Debug(...),
 // ctx.Value(name, v), ctx.Progress(done, total). Console.WriteLine also shows up as a log.
+// Views (verbosity >= 2, inert below): var g = ctx.Grid("map", lines).Title("Map");
+// g.Set(x, y, '#'); g.Highlight([(x, y)], Style.Path); ctx.Frame("step"). Also ctx.Array/Map/
+// Tree/Graph/Code/Memory/Series/Text, and ctx.Layout(Layout.Row("map", "regs")).
 
 Solution.Run(Part1, Part2);
 

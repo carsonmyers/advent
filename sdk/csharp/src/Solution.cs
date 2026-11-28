@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 
@@ -190,7 +191,8 @@ public static class Solution
         }
     }
 
-    // " (at main.cs:12)": the innermost frame that has source information (the user's code).
+    // " (at main.cs:12)": the innermost frame that has source information and is not the SDK's own
+    // source (sdk/csharp/src), i.e. the user's code. No user frame: no location.
     private static string Where(Exception e)
     {
         try
@@ -199,11 +201,25 @@ public static class Solution
             {
                 string? file = f.GetFileName();
                 int line = f.GetFileLineNumber();
-                if (!string.IsNullOrEmpty(file) && line > 0)
+                if (!string.IsNullOrEmpty(file) && line > 0 && line != 0xFEEFEE && !IsSdkSource(file))
                     return $" (at {Path.GetFileName(file)}:{line})";
             }
         }
         catch (Exception) { }
         return "";
+    }
+
+    // The directory of this file as the compiler saw it, so it matches the PDB's paths.
+    private static readonly string SdkSourceDir = SourceDir();
+
+    private static string SourceDir([CallerFilePath] string path = "") =>
+        Path.GetDirectoryName(path) ?? "";
+
+    private static bool IsSdkSource(string file)
+    {
+        if (SdkSourceDir.Length == 0) return false;
+        string dir = Path.GetDirectoryName(file) ?? "";
+        return string.Equals(Path.TrimEndingDirectorySeparator(dir), Path.TrimEndingDirectorySeparator(SdkSourceDir),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
     }
 }
