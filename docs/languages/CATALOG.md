@@ -232,6 +232,8 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- erlang (B, 2026-11-28): effort M as estimated (full shadows would be L); output matches Python message-for-message at v3; 1M grid sets at v3 take 0.6 s. View state lives in the part process's dictionary, so view calls from other processes are ignored.
+- erlang (B, 2026-11-28): handle-first functions and builders returning the handle make the raw `:adv_*` API pipe-friendly in Elixir. Gotchas: `fun name/1` on an `-import`ed function doesn't compile (use `fun mod:name/1`); a local `node/1` clashes with the auto-imported BIF.
 - elixir (A, 2026-11-28): effort S as estimated; core:elixir 1.20.5-otp-29 installs in ~1 s (macOS arm64; Windows not yet verified). Pin the `-otp-NN` build matching the host's OTP.
 - elixir (A, 2026-11-28): `[build]` holds one command, so `build.exs` runs the host's `build.escript` itself (lock `erlang`, since it writes the Erlang cache). `import Adv.Input` fails at compile time when the cache is missing, before `Adv.run` can print its hint.
 - dart (B, 2026-11-28): effort S vs. M (records + patterns keep shape normalisation short); 1M grid sets: 974 ms at v2, 2 ms at v1. Dart can't mix optional positional and named params (initial data positional, `title:` named); chaining builders need self-typed `View<V extends View<V>>`.

@@ -14,6 +14,8 @@
 %%
 %% Report while solving (sent at verbosity >= 1, free otherwise):
 %%   adv:log(Ctx, "~b lines", [N]), adv:value(Ctx, best, N), adv:progress(Ctx, I, Total).
+%% Views (verbosity >= 2, free otherwise): G = adv:grid(Ctx, <<"map">>, Lines, <<"Map">>),
+%%   adv_grid:set(G, X, Y, $#), adv:frame(Ctx, <<"step">>).
 %% Use ~ts (not ~s) to format UTF-8 binaries. Recursion depth is not limited: Erlang
 %% process stacks grow on the heap.
 -module(main).

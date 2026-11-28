@@ -48,7 +48,7 @@ extension recipes; links are at the end.
 | | `sdk/csharp` | .NET 10 class library `Adv.csproj`, wired into file-based apps by `#:project`; host for fsharp; static `Kit` + file-based conformance runner (tier 3) |
 | | `sdk/fsharp` | guest of csharp: `Adv.FSharp.fsproj` F# wrapper over `Adv.csproj`, per-solution `.fsproj`; curried kit facade + F# conformance runner (tier 3) |
 | | `sdk/dart` | Dart 3.14 library `adv.dart` imported by relative path (no pubspec); invocation, emitter (UTF-8 bytes), Ctx, Input, views (tier 2 lite) |
-| | `sdk/erlang` | OTP 27+ modules `adv`, `adv_*` compiled by `build.escript` into the shared beam cache `.adv/erlang/lib`; escript solutions; host for elixir, gleam (tier 1) |
+| | `sdk/erlang` | OTP 27+ modules `adv`, `adv_*` compiled by `build.escript` into the shared beam cache `.adv/erlang/lib`; escript solutions; views via `adv_view` + one `adv_<kind>` module per kind; host for elixir, gleam (tier 2 lite) |
 | | `sdk/elixir` | guest of erlang: `Adv` / `Adv.Input` over `:adv`, compiled by `build.exs` into `.adv/elixir/{sdk,user}/ebin`; `.exs` solutions (tier 1) |
 | | `sdk/javascript` | guest of typescript: template + probe only, solutions import the TS SDK and kit; own plain-JS conformance runner (tier 3) |
 
