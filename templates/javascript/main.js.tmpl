@@ -20,7 +20,8 @@ import { run, todo } from "{{sdk_rel}}/sdk/typescript/adv.ts";
 //   parse_lines  input.parseLines("{name:w} = {x:d}")
 //
 // Visualize (shown at verbosity >= 2, free otherwise): ctx.log, ctx.value, ctx.frame("label"),
-// g.show(ctx, "map"), bfs(start, nbrs, isGoal, { viz: [ctx, "map"] }).
+// g.show(ctx, "map"), bfs(start, nbrs, isGoal, { viz: [ctx, "map"] }),
+// or by hand: ctx.grid("map", rows, { title: "Map" }).set(x, y, "@"), ctx.map, ctx.array, ...
 // Points are objects: key Maps/Sets with p.key() or use HashMap/HashSet from the kit.
 
 /**

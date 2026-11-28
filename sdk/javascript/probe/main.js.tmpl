@@ -1,5 +1,5 @@
 // Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check javascript`.
-// Tier 1 (no view step). Plain JavaScript over the TypeScript host SDK.
+// Tier 2 (includes the grid view step). Plain JavaScript over the TypeScript host SDK.
 
 import { run } from "{{sdk_rel}}/sdk/typescript/adv.ts";
 import { sum } from "{{sdk_rel}}/lib/javascript/user.js";
@@ -12,6 +12,9 @@ function part1(input, ctx) {
   ctx.log(`lines=${lines.length}`);
   ctx.value("lines", lines.length);
   ctx.log(`lib=${sum([1, 2, 3])}`);
+  const g = ctx.grid("probe", ["#..", "..#"], { title: "Probe" });
+  g.set(1, 0, "@");
+  ctx.frame("f1");
   return lines.length;
 }
 
