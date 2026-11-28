@@ -45,6 +45,7 @@ extension recipes; links are at the end.
 | renderers | `adv-viz-tui`, `adv-viz-egui` | draw a `Scene` with ratatui or egui, sharing one style table |
 | front ends | `adv-tui`, `apps/adv` (CLI), `apps/adv-gui` | user interfaces |
 | SDKs | `adv-sdk`, `sdk/{go,python,typescript}` | protocol helpers plus the `kit` utility library, per language |
+| | `sdk/csharp` | .NET 10 class library `Adv.csproj`, wired into file-based apps by `#:project`; host for fsharp (tier 1) |
 | | `sdk/javascript` | guest of typescript: template + probe only, solutions import the TS SDK (tier 2, full views) |
 
 ## The run lifecycle

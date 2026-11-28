@@ -116,7 +116,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 ### .NET
 | id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
 |---|---|---|---|---|---|---|---|---|
-| csharp | C# | .NET; **host** | ●●● | core:dotnet | .NET 10 file-based app: `dotnet run main.cs` with `#:project <sdk_rel>/sdk/csharp/Adv.csproj` | yes | S / M / M | System has .NET 8, so pin 10 in mise. The first run is a compile; later runs are cached. |
+| csharp | C# | .NET; **host** | ●●● | core:dotnet ✓ | .NET 10 file-based app: `dotnet run main.cs --` with `#:project <sdk_rel>/sdk/csharp/Adv.csproj` | yes | S / M / M | System has .NET 8, so pin 10 in mise. The first run is a compile; later cached runs take ~1.5–2 s. Library build output goes to `.adv/csharp/artifacts` via `Directory.Build.props`. |
 | fsharp | F# | .NET → csharp | ●● | core:dotnet | `dotnet fsi main.fsx` + `#r` on the built SDK dll, or a script-local `.fsproj` ProjectReference | yes | S / — / S | The kit is an F# module facade over the C# kit (pipelines, options). fsi startup is about 1 s. |
 | vbnet | VB.NET | .NET → csharp | ● | core:dotnet | `.vbproj` with ProjectReference; `dotnet run` | yes | M / — / S | No script mode, so it needs a tiny project file per solution. |
 
@@ -230,6 +230,12 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
 
+- csharp (A, 2026-11-28): effort S as estimated; .NET SDK 10.0.403 via core:dotnet installs cleanly on Windows (~50 s).
+- csharp (A, 2026-11-28): the manifest needs `dotnet run main.cs --`: without `--`, dotnet takes adv's `--verbosity` for itself.
+- csharp (A, 2026-11-28): `ArtifactsPath` only works in a `Directory.Build.props` next to each referenced .csproj, not in the .csproj.
+- csharp (A, 2026-11-28): part methods must return `object` (a method group returning `int` doesn't convert to `Func<…, object?>`); lambdas are fine.
+- csharp (A, 2026-11-28): the Windows console defaults to the OEM code page, so the SDK installs its own UTF-8 stdout/stderr writers.
+- csharp (A, 2026-11-28): a real StackOverflow kills the process without an `error` message (uncatchable in .NET); parts run on a 1 GiB-stack thread.
 - javascript (A, 2026-11-28): effort S as estimated; Node 25.9.0 via core:node installs cleanly on Windows.
 - javascript (A, 2026-11-28): a plain `.js` main can import the host's `.ts` SDK directly (Node ≥ 23.6 strips types); the solution dir needs `"type": "module"` (package.json) or a `.mjs` main.
 - javascript (A, 2026-11-28): the TS host has no way to override the `hello` SDK name, so guests report `typescript/0.1`. Harmless (nothing checks it); an optional `sdk` field in `RunOptions` would fix it.
