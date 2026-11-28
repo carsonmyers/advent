@@ -46,6 +46,31 @@ Every proposed addition is tagged with one of these:
    machine, toolchain version) or labelled as a guess. Where a convenience costs something (a
    type switch, boxing, a closure per element), the GUIDE says so with the measured number.
 
+## Cross-language design (the main question of this pass)
+The kit is one API in ten languages. This pass decides where it should be the *same* everywhere and
+where each SDK should *specialise* to use its language's strengths, instead of being held back to the
+common subset. Answer these per SDK; they feed `docs/sdk-review/CROSS-LANGUAGE.md`.
+
+9. **Convention vs. consistency.** List every place where following KIT.md's shape (names, argument
+   order, null vs. option/result, exceptions vs. return values, mutability, 0/1-based, coordinate
+   order, how results are returned) is at odds with this language's accepted practice. For each,
+   say which should win here and why. Distinguish *surface* (naming, argument order: idiom should
+   usually win) from *semantics* (what `ints` matches, what `lines` drops: consistency must win,
+   because conformance pins it).
+10. **Strengths left unused.** Which language features would make the kit markedly better and are
+    not used because the spec was written for the common subset? Examples to check: Rust traits
+    (`FromStr`, `TryFrom`, iterator adaptors, `?`), Python unpacking/generators/dataclasses/
+    `match`, TypeScript literal and tuple types, C# LINQ/pattern matching/`Span`/tuples,
+    F# active patterns/computation expressions/pipelines, Dart records/patterns/extensions,
+    Erlang binary pattern matching, Elixir `Stream`/pipes/sigils/protocols. Propose concrete
+    specialisations (code), with how much they would diverge from other SDKs.
+11. **Weaknesses accommodated.** Where does this SDK carry a shape that exists only because another
+    language needed it (e.g. separate index/name accessors for languages without overloading,
+    callback-style iteration, `bigint`/`number` splits)? Should it drop it?
+12. **What must stay uniform.** What would break or confuse if this SDK diverged: conformance
+    semantics, view/protocol messages, names users carry between languages, the docs. Name the
+    things you think must be identical everywhere.
+
 ## Findings doc format
 ```
 # <Language> SDK review
@@ -60,6 +85,12 @@ Today: <code>
 Proposed: <code>
 Why: <1–3 lines>
 Cost: <measured or "guess: ...">
+
+## Cross-language notes
+### Convention vs. consistency (9)
+### Strengths left unused (10)
+### Weaknesses accommodated (11)
+### Must stay uniform (12)
 
 ## Open questions
 ```
