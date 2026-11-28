@@ -1,13 +1,14 @@
 package kit
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
 
 func TestParsedGetters(t *testing.T) {
 	p, ok := Parse("{name:w} at {x:d},{y:f}", "bob at -3,2.5")
-	if !ok || p.StrOf("name") != "bob" || p.IntOf("x") != -3 || p.FloatOf("y") != 2.5 || !p.IsNamed() {
+	if !ok || p.Str("name") != "bob" || p.Int("x") != -3 || p.Float("y") != 2.5 || !p.IsNamed() {
 		t.Fatalf("%+v", p)
 	}
 	q, ok := Parse("{} = {:d}", "a b = 7")
@@ -131,5 +132,138 @@ func TestInstrumentationGating(t *testing.T) {
 	cells := FloodFill(g, P(1, 1), nil, WithViz(hi, "g"))
 	if len(cells) != 3 || hi.frames == 0 || hi.ops[0].Str("op") != "set" {
 		t.Fatalf("%d %d %v", len(cells), hi.frames, hi.ops)
+	}
+}
+
+func mustPanic(t *testing.T, name string, f func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("%s: expected a panic", name)
+		}
+	}()
+	f()
+}
+
+func TestParsedAnyKeyAndMulti(t *testing.T) {
+	p := MustParse("move {n:d} from {a:d} to {b:d}", "move 3 from 1 to 9000000000")
+	n, a, b := p.Int3("n", "a", "b")
+	if n != 3 || a != 1 || b != 9000000000 {
+		t.Fatal(n, a, b)
+	}
+	if x, y := p.Int2(0, 2); x != 3 || y != 9000000000 {
+		t.Fatal(x, y)
+	}
+	if _, ok := p.Any(0).(int64); !ok {
+		t.Fatalf("{:d} capture should be int64, got %T", p.Any(0))
+	}
+	if got := p.Ints(); !slices.Equal(got, []int64{3, 1, 9000000000}) {
+		t.Fatal(got)
+	}
+	q := MustParse("{:w}-{:w}", "ab-cd")
+	if l, r := q.Str2(0, 1); l != "ab" || r != "cd" {
+		t.Fatal(l, r)
+	}
+	mustPanic(t, "float key", func() { p.Int(1.5) })
+	mustPanic(t, "bad name", func() { p.Int("zz") })
+	mustPanic(t, "bad index", func() { p.Int(7) })
+	mustPanic(t, "non-numeric Ints", func() { q.Ints() })
+	mustPanic(t, "MustParse no match", func() { MustParse("{:d}", "x") })
+}
+
+func TestMustParseLinesAndSeq(t *testing.T) {
+	ps := MustParseLines("{:w} {:d}", "R 4\nU 12\n")
+	if len(ps) != 2 || ps[1].Str(0) != "U" || ps[1].Int(1) != 12 {
+		t.Fatal(ps)
+	}
+	defer func() {
+		r := recover()
+		if r == nil || !strings.Contains(r.(string), "line 2") {
+			t.Fatalf("want a panic naming line 2, got %v", r)
+		}
+	}()
+	for i, p := range ParseSeq("{:w} {:d}", "R 4\nbad\n") {
+		if i == 0 && p.Int(1) != 4 {
+			t.Fatal(p)
+		}
+	}
+}
+
+func TestSeqProducersMatchSlices(t *testing.T) {
+	texts := []string{"", "\n\n", "a\r\n\nb\n\n\n", "x=-3 5-8\n\n\n1 2\n3", "  p q  r\n"}
+	for _, tx := range texts {
+		if got, want := slices.Collect(LinesSeq(tx)), Lines(tx); !slices.Equal(got, want) {
+			t.Errorf("LinesSeq(%q) = %q, want %q", tx, got, want)
+		}
+		if got, want := slices.Collect(BlocksSeq(tx)), Blocks(tx); !slices.Equal(got, want) {
+			t.Errorf("BlocksSeq(%q) = %q, want %q", tx, got, want)
+		}
+		if got, want := slices.Collect(WordsSeq(tx)), Words(tx); !slices.Equal(got, want) && len(got)+len(want) > 0 {
+			t.Errorf("WordsSeq(%q) = %q, want %q", tx, got, want)
+		}
+		if got, want := slices.Collect(IntsSeq(tx)), Ints(tx); !slices.Equal(got, want) && len(got)+len(want) > 0 {
+			t.Errorf("IntsSeq(%q) = %v, want %v", tx, got, want)
+		}
+	}
+	// early stop
+	for n := range IntsSeq("1 2 3") {
+		if n != 1 {
+			t.Fatal(n)
+		}
+		break
+	}
+}
+
+func TestSmallHelpers(t *testing.T) {
+	if a, b := Two(Ints("3 4 5")); a != 3 || b != 4 {
+		t.Fatal(a, b)
+	}
+	if a, b := Two(Words("a b c d"), 0, 3); a != "a" || b != "d" {
+		t.Fatal(a, b)
+	}
+	if a, b, c := Three([]int{7, 8, 9}); a+b+c != 24 {
+		t.Fatal(a, b, c)
+	}
+	mustPanic(t, "Two short", func() { Two([]int{1}) })
+	mustPanic(t, "Two one index", func() { Two([]int{1, 2}, 1) })
+	if Atoi(" 42 ") != 42 || Sum([]int{1, 2, 3}) != 6 || Product([]int{2, 3, 4}) != 24 || Product([]int{}) != 1 {
+		t.Fatal("Atoi/Sum/Product")
+	}
+	if Abs(-3) != 3 || Sign(-7) != -1 || Sign(0.0) != 0 || Sign(uint(5)) != 1 {
+		t.Fatal("Abs/Sign")
+	}
+	mustPanic(t, "Atoi", func() { Atoi("x") })
+}
+
+func TestGridIterators(t *testing.T) {
+	g := ParseGrid("ab\ncd\n")
+	var got []string
+	for p, v := range g.All() {
+		got = append(got, p.String()+string(v))
+	}
+	if strings.Join(got, " ") != "(0,0)a (1,0)b (0,1)c (1,1)d" {
+		t.Fatal(got)
+	}
+	if !slices.Equal(slices.Collect(g.Points()), g.Positions()) {
+		t.Fatal("Points != Positions")
+	}
+}
+
+func TestCombinatoricsSeq(t *testing.T) {
+	var cs [][]int
+	for c := range CombinationsSeq([]int{1, 2, 3}, 2) {
+		cs = append(cs, slices.Clone(c))
+	}
+	if len(cs) != 3 || !slices.Equal(cs[2], []int{2, 3}) {
+		t.Fatal(cs)
+	}
+	n := 0
+	for range PermutationsSeq([]int{1, 2, 3, 4}) {
+		if n++; n == 5 {
+			break
+		}
+	}
+	if n != 5 || len(Permutations([]int{1, 2, 3})) != 6 {
+		t.Fatal(n)
 	}
 }

@@ -2,6 +2,7 @@ package kit
 
 import (
 	"fmt"
+	"iter"
 	"math"
 	"math/big"
 	"sort"
@@ -135,9 +136,13 @@ func Memoize[K comparable, V any](f func(K) V) func(K) V {
 	return Memo(func(_ func(K) V, k K) V { return f(k) })
 }
 
-// ForEachCombination calls f with every k-combination of items in itertools order. The slice
-// passed to f is reused between calls; copy it to keep it. Return false from f to stop.
-func ForEachCombination[T any](items []T, k int, f func([]T) bool) {
+// CombinationsSeq yields every k-combination of items in itertools order, lazily. The yielded
+// slice is reused between iterations; copy it (slices.Clone) to keep it.
+func CombinationsSeq[T any](items []T, k int) iter.Seq[[]T] {
+	return func(yield func([]T) bool) { forEachCombination(items, k, yield) }
+}
+
+func forEachCombination[T any](items []T, k int, f func([]T) bool) {
 	n := len(items)
 	if k < 0 || k > n {
 		return
@@ -171,16 +176,20 @@ func ForEachCombination[T any](items []T, k int, f func([]T) bool) {
 // Combinations returns every k-combination of items in itertools order.
 func Combinations[T any](items []T, k int) [][]T {
 	out := [][]T{}
-	ForEachCombination(items, k, func(c []T) bool {
+	forEachCombination(items, k, func(c []T) bool {
 		out = append(out, append([]T(nil), c...))
 		return true
 	})
 	return out
 }
 
-// ForEachPermutation calls f with every permutation of items in itertools (lexicographic by
-// position) order. The slice is reused between calls. Return false from f to stop.
-func ForEachPermutation[T any](items []T, f func([]T) bool) {
+// PermutationsSeq yields every permutation of items in itertools (lexicographic by position)
+// order, lazily. The yielded slice is reused between iterations; copy it to keep it.
+func PermutationsSeq[T any](items []T) iter.Seq[[]T] {
+	return func(yield func([]T) bool) { forEachPermutation(items, yield) }
+}
+
+func forEachPermutation[T any](items []T, f func([]T) bool) {
 	n := len(items)
 	used := make([]bool, n)
 	buf := make([]T, 0, n)
@@ -209,9 +218,53 @@ func ForEachPermutation[T any](items []T, f func([]T) bool) {
 // Permutations returns every permutation of items in itertools order.
 func Permutations[T any](items []T) [][]T {
 	out := [][]T{}
-	ForEachPermutation(items, func(p []T) bool {
+	forEachPermutation(items, func(p []T) bool {
 		out = append(out, append([]T(nil), p...))
 		return true
 	})
 	return out
+}
+
+// Number is the constraint for Sum, Product, Abs and Sign.
+type Number interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr |
+		~float32 | ~float64
+}
+
+// Sum returns the sum of xs (0 for none). For the largest/smallest use slices.Max/slices.Min.
+func Sum[T Number](xs []T) T {
+	var t T
+	for _, x := range xs {
+		t += x
+	}
+	return t
+}
+
+// Product returns the product of xs (1 for none).
+func Product[T Number](xs []T) T {
+	t := T(1)
+	for _, x := range xs {
+		t *= x
+	}
+	return t
+}
+
+// Abs returns |x|.
+func Abs[T Number](x T) T {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
+// Sign returns -1, 0 or 1.
+func Sign[T Number](x T) T {
+	switch {
+	case x < 0:
+		return T(0) - 1
+	case x > 0:
+		return 1
+	}
+	return 0
 }

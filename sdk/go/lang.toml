@@ -2,8 +2,8 @@
 name = "go"
 display = "Go"
 tier = 3
-language_version = "1.22"
-min_version = "1.22"
+language_version = "1.27"
+min_version = "1.24"
 requires = ["go"]
 dependencies = []
 t2 = "full"

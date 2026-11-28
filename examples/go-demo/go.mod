@@ -1,6 +1,6 @@
 module adv.local/solutions/go_demo
 
-go 1.22
+go 1.24
 
 require adv.local/sdk v0.0.0
 

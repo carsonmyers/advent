@@ -19,7 +19,12 @@ import (
 //	rows := in.IntRows()                 // int_rows: one []int per line
 //	g := in.Grid()                       // grid: *kit.Grid[rune]; g.Show(ctx, "map") to visualize
 //	d := in.DigitGrid()                  // digit_grid: *kit.Grid[int]
-//	for _, p := range in.ParseLines("{name:w} = {x:d},{y:d}") { p.StrOf("name"); p.IntOf("x") }  // parse_lines
+//	for _, p := range in.MustParseLines("{name:w} = {x:d},{y:d}") {  // panics on a non-matching line
+//		name, x := p.Str("name"), p.Int("x")       // keys: index (0) or name; {:d} is int64
+//		x, y := p.Int2("x", "y")                   // also Int3, Str2, Str3, p.Ints()
+//	}
+//	a, b := kit.Two(kit.Ints(line))      // first two values (or kit.Two(xs, i, j)); also kit.Three
+//	for l := range in.LinesSeq() {}      // lazy: LinesSeq, IntsSeq, ParseSeq, g.All(); combinators in kit/seq
 //
 // Visualize (shown at verbosity >= 2, free otherwise): ctx.Log, ctx.Value, ctx.Frame("label"),
 // g.Show(ctx, "map"), kit.BFS(start, nbrs, goal, kit.WithViz(ctx, "map")).

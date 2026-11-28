@@ -15,6 +15,7 @@ package adv
 import (
 	"fmt"
 	"io"
+	"iter"
 	"os"
 	"runtime/debug"
 	"strings"
@@ -156,3 +157,34 @@ func (in *Input) Parse(pattern string) (kit.Parsed, bool) {
 
 // ParseLines applies a pattern to every line (kit.ParseLines).
 func (in *Input) ParseLines(pattern string) []*kit.Parsed { return kit.ParseLines(pattern, in.Text) }
+
+// MustParse is Parse that panics when the input doesn't match (kit.MustParse).
+func (in *Input) MustParse(pattern string) kit.Parsed {
+	return kit.MustParse(pattern, strings.TrimRight(in.Text, "\r\n"))
+}
+
+// MustParseLines applies a pattern to every line and panics on the first line that doesn't
+// match, with its line number (kit.MustParseLines).
+func (in *Input) MustParseLines(pattern string) []kit.Parsed {
+	return kit.MustParseLines(pattern, in.Text)
+}
+
+// Lazy versions (iter.Seq); see kit.LinesSeq for their cost.
+
+// LinesSeq yields the lines lazily (kit.LinesSeq).
+func (in *Input) LinesSeq() iter.Seq[string] { return kit.LinesSeq(in.Text) }
+
+// BlocksSeq yields the blank-line-separated blocks lazily (kit.BlocksSeq).
+func (in *Input) BlocksSeq() iter.Seq[string] { return kit.BlocksSeq(in.Text) }
+
+// WordsSeq yields the words lazily (kit.WordsSeq).
+func (in *Input) WordsSeq() iter.Seq[string] { return kit.WordsSeq(in.Text) }
+
+// IntsSeq yields the integers lazily (kit.IntsSeq).
+func (in *Input) IntsSeq() iter.Seq[int] { return kit.IntsSeq(in.Text) }
+
+// ParseSeq yields (line index, Parsed) for every line, panicking on a line that doesn't match
+// (kit.ParseSeq).
+func (in *Input) ParseSeq(pattern string) iter.Seq2[int, kit.Parsed] {
+	return kit.ParseSeq(pattern, in.Text)
+}

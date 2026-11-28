@@ -1,7 +1,7 @@
 # sdk/go — guide
 
 **Purpose / where it fits:** this is the Go SDK for adv puzzle solutions (module `adv.local/sdk`,
-Go 1.22, standard library only). Package **`adv`** speaks the solution protocol
+Go 1.24+, developed on 1.27, standard library only). Package **`adv`** speaks the solution protocol
 (`crates/adv-protocol/GUIDE.md`): it parses flags and env vars, reads stdin, dispatches on the part,
 and emits NDJSON messages. Package **`kit`** is the utility library defined in `sdk/spec/KIT.md`:
 input shaping, `Grid[T]`, geometry, collections, searches, math and combinatorics, plus
@@ -33,10 +33,8 @@ func part1(in *adv.Input, ctx *adv.Ctx) any {
 }
 
 func part2(in *adv.Input, ctx *adv.Ctx) any {
-	for _, p := range in.ParseLines("{name:w} can fly {speed:d} km/s") {
-		if p != nil {
-			ctx.Value(p.StrOf("name"), p.IntOf("speed"))
-		}
+	for _, p := range in.MustParseLines("{name:w} can fly {speed:d} km/s") {
+		ctx.Value(p.Str("name"), p.Int("speed"))
 	}
 	return kit.LCM(in.Ints()...)
 }
@@ -55,13 +53,14 @@ as `go run . --event aoc --year 2025 --day 3 --part 1 --verbosity 2 --format ndj
 | [`adv/ctx.go`](adv/ctx.go) | `Ctx` (`Verbosity`, `Log`/`Logf`/`Debugf`/`Warnf`/`Tracef`/`LogAt`, `Progress`, `Value`, `Frame`/`Framef`, `Layout` + `Leaf`/`HSplit`/`VSplit`), the view registry, `DeclareView`/`PatchView` (kit.Emitter), and the v2 decoration tracker |
 | [`adv/views.go`](adv/views.go) | view handles `TextView`, `GridView`, `ArrayView`, `MapView`, `TreeView`, `GraphView`, `CodeView`, `MemoryView`, `SeriesView`, `CustomView`, plus their shadow state; `ViewOpt` (`Title`, `Prop`, `Palette`, `Rulers`, `CellWidth`, `Directed`, `Sorted`, `Radix`, `RowWidth`) |
 | [`kit/emitter.go`](kit/emitter.go) | `Emitter` interface, `Obj` (an ordered JSON object), `EncodeJSON` |
-| [`kit/input.go`](kit/input.go) | `Lines`, `Blocks`/`Sections`, `Words`, `Chars`, `Ints`, `Uints`, `Floats`, `IntRows` |
-| [`kit/parse.go`](kit/parse.go) | `Parse` → `(Parsed, bool)`, `ParseLines` → `[]*Parsed`; `Parsed.Int/Float/Str/Any(i)`, `IntOf/FloatOf/StrOf/Get(name)`, `Map` |
-| [`kit/grid.go`](kit/grid.go) | `Grid[T comparable]`, `NewGrid`, `GridFromRows`, `ParseGrid` (`Grid[rune]`), `DigitGrid`, `ParseGridWith`, `MapGrid`, `Show`/`ShowWith`/`Highlight`/`Marker`, `GridSnapshot`, `HighlightOp` |
+| [`kit/input.go`](kit/input.go) | `Lines`, `Blocks`/`Sections`, `Words`, `Chars`, `Ints`, `Uints`, `Floats`, `IntRows`; lazy `LinesSeq`, `BlocksSeq`, `WordsSeq`, `IntsSeq`; `Atoi`, `Two`, `Three` |
+| [`kit/parse.go`](kit/parse.go) | `Parse` → `(Parsed, bool)`, `MustParse`, `ParseLines` → `[]*Parsed` (nil = no match), `MustParseLines` → `[]Parsed` (panics with the line number), `ParseSeq`; `Parsed.Int/Float/Str/Any(k)` with `k` an index or a name, `Int2/Int3/Str2/Str3`, `Ints`, `Get`, `Map` |
+| [`kit/grid.go`](kit/grid.go) | `Grid[T comparable]`, `NewGrid`, `GridFromRows`, `ParseGrid` (`Grid[rune]`), `DigitGrid`, `ParseGridWith`, `MapGrid`, `All`/`Points` (iterators), `Show`/`ShowWith`/`Highlight`/`Marker`, `GridSnapshot`, `HighlightOp` |
 | [`kit/geom.go`](kit/geom.go) | `Point` (`P`, `Add`, `Sub`, `Mul`, `Step`, `Move`, `Manhattan`, `Neighbors4/8`, `Less`, `Compare`; JSON `[x,y]`), `SortPoints`, `Manhattan`, `Dir` (`N E S W`, `Delta`, `TurnLeft/Right`, `Reverse`, `Char`, `Arrow`), `DirFromChar`, `MustDir` |
 | [`kit/collections.go`](kit/collections.go) | `Counter[K]`, `CompareAny`, `DefaultMap[K,V]`, `Interval`, `MergeIntervals`, `IntervalSet`, `UnionFind` |
 | [`kit/search.go`](kit/search.go) | `BFS`, `BFSOrder`, `DFS`, `Dijkstra`, `AStar`, `Edge[N]`, `SearchResult` (`PathTo`), `FloodFill`, `Regions`, `TopoSort`, `TopoSortFunc`, `FindCycle`, `NthState` |
-| [`kit/math.go`](kit/math.go) | `GCD`, `LCM`, `CRT`/`CRTBig` (math/big), `Shoelace`, `LatticePoints`, `BinarySearch`, `Memo`, `Memoize`, `Combinations`, `Permutations`, `ForEachCombination`, `ForEachPermutation` |
+| [`kit/math.go`](kit/math.go) | `GCD`, `LCM`, `CRT`/`CRTBig` (math/big), `Shoelace`, `LatticePoints`, `BinarySearch`, `Memo`, `Memoize`, `Combinations`, `Permutations`, `CombinationsSeq`, `PermutationsSeq`, `Number`, `Sum`, `Product`, `Abs`, `Sign` |
+| [`kit/seq/seq.go`](kit/seq/seq.go) | iterator combinators: `Map`, `Filter`, `Take`, `Skip`, `Enumerate`, `Chunk`, `Window`, `Zip`, `Sum`, `Count`, `CountFunc`, `Reduce` |
 | [`kit/viz.go`](kit/viz.go) | `SearchOption`, `WithViz`, `VizEvery`, `Positioned` |
 | [`kit/conformance_test.go`](kit/conformance_test.go) | the conformance runner and all adapters from `sdk/spec/GUIDE.md` |
 | [`examples/demo/main.go`](examples/demo/main.go) | a demo solution for the e2e tests (sum the ints, plus a grid shown over a few frames) |
@@ -126,4 +125,7 @@ as `go run . --event aoc --year 2025 --day 3 --part 1 --verbosity 2 --format ndj
 - **`Grid[rune]` / `Grid[byte]` cells render as characters**, and `rune` is `int32`, so a numeric `Grid[int32]` renders as characters too. Use `int` for numbers.
 - **`Counter.MostCommon` ties** are ordered by `CompareAny`: numbers, strings, bools and Points natively, types with `Compare(T) int`, and anything else by its `fmt.Sprint` string.
 - **`CRT` panics if the result overflows `int`.** Use `CRTBig` then.
-- **There are no iterators** (Go 1.22 has no range-over-func). Use `ForEachCombination`/`ForEachPermutation` (callback, return false to stop) for large inputs.
+- **Parsed keys are `any`.** `p.Int(0)` and `p.Int("x")` are the same method, so `p.Int(1.5)` compiles and panics at run time. Cost: about +0.5 ns per call over a typed index, no allocation.
+- **`{:d}` captures are `int64`**, so `p.Int` returns `int64` even though `kit.Ints` returns `[]int` (ints there are usually indices and lengths). On every platform Go supports here both are 64 bits; cast where you mix them.
+- **Iterators cost a little.** A chain of `LinesSeq`/`IntsSeq` and `kit/seq` combinators allocates nothing for the chain and runs about as fast as building slices, but about 20% slower than a hand-written loop (measured: docs/sdk-review/go.md). A sequence can be ranged again, but redoes its work each time. `seq.Zip` uses `iter.Pull` and is slower per element. `CombinationsSeq`, `PermutationsSeq` and `seq.Window` reuse the yielded slice: `slices.Clone` it to keep it.
+- **Use the standard library** for what it already does well: `slices.Max/Min/Sort/Index/Collect/Sorted`, `maps.Keys/Collect`, `strings.Cut`.

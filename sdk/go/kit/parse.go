@@ -2,15 +2,21 @@ package kit
 
 import (
 	"fmt"
+	"iter"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 )
 
-// Parsed holds the captures of a successful Parse. Values are string, int or float64
-// depending on the placeholder ({} / {:w} → string, {:d} → int, {:f} → float64).
+// Parsed holds the captures of a successful Parse. Values are string, int64 or float64
+// depending on the placeholder ({} / {:w} → string, {:d} → int64, {:f} → float64).
 // Names is nil for patterns with unnamed placeholders.
+//
+// The accessors take a key k of type any: an int is a capture index, a string is a capture
+// name. Any other key type panics. (Go methods can't have type parameters, so this is the
+// only way to have one accessor for both; it costs about 0.5 ns per call over a typed index
+// and does not allocate, see docs/sdk-review/go.md.)
 type Parsed struct {
 	Values []any
 	Names  []string
@@ -19,22 +25,10 @@ type Parsed struct {
 // Len is the number of captures.
 func (p Parsed) Len() int { return len(p.Values) }
 
-// Any returns capture i.
-func (p Parsed) Any(i int) any { return p.Values[i] }
-
-// Int returns capture i as an int (string captures are converted; panics if not numeric).
-func (p Parsed) Int(i int) int { return toInt(p.Values[i]) }
-
-// Float returns capture i as a float64.
-func (p Parsed) Float(i int) float64 { return toFloat(p.Values[i]) }
-
-// Str returns capture i as a string.
-func (p Parsed) Str(i int) string { return fmt.Sprint(p.Values[i]) }
-
 // IsNamed reports whether the pattern used named placeholders.
 func (p Parsed) IsNamed() bool { return p.Names != nil }
 
-// Get returns the named capture.
+// Get returns the named capture and whether it exists.
 func (p Parsed) Get(name string) (any, bool) {
 	for i, n := range p.Names {
 		if n == name {
@@ -44,22 +38,55 @@ func (p Parsed) Get(name string) (any, bool) {
 	return nil, false
 }
 
-func (p Parsed) must(name string) any {
-	v, ok := p.Get(name)
-	if !ok {
-		panic(fmt.Sprintf("kit.Parsed: no capture named %q", name))
+func (p Parsed) value(k any) any {
+	switch k := k.(type) {
+	case int:
+		if k < 0 || k >= len(p.Values) {
+			panic(fmt.Sprintf("kit.Parsed: index %d out of range (%d captures)", k, len(p.Values)))
+		}
+		return p.Values[k]
+	case string:
+		v, ok := p.Get(k)
+		if !ok {
+			panic(fmt.Sprintf("kit.Parsed: no capture named %q", k))
+		}
+		return v
 	}
-	return v
+	panic(fmt.Sprintf("kit.Parsed: key must be an int index or a string name, got %T", k))
 }
 
-// IntOf returns the named capture as an int.
-func (p Parsed) IntOf(name string) int { return toInt(p.must(name)) }
+// Any returns capture k (an int index or a string name).
+func (p Parsed) Any(k any) any { return p.value(k) }
 
-// FloatOf returns the named capture as a float64.
-func (p Parsed) FloatOf(name string) float64 { return toFloat(p.must(name)) }
+// Int returns capture k as an int64 (string captures are converted; panics if not numeric).
+func (p Parsed) Int(k any) int64 { return toInt64(p.value(k)) }
 
-// StrOf returns the named capture as a string.
-func (p Parsed) StrOf(name string) string { return fmt.Sprint(p.must(name)) }
+// Float returns capture k as a float64.
+func (p Parsed) Float(k any) float64 { return toFloat(p.value(k)) }
+
+// Str returns capture k as a string.
+func (p Parsed) Str(k any) string { return fmt.Sprint(p.value(k)) }
+
+// Int2 returns two captures as int64s: x, y := p.Int2(0, 1) or p.Int2("x", "y").
+func (p Parsed) Int2(a, b any) (int64, int64) { return p.Int(a), p.Int(b) }
+
+// Int3 returns three captures as int64s.
+func (p Parsed) Int3(a, b, c any) (int64, int64, int64) { return p.Int(a), p.Int(b), p.Int(c) }
+
+// Str2 returns two captures as strings.
+func (p Parsed) Str2(a, b any) (string, string) { return p.Str(a), p.Str(b) }
+
+// Str3 returns three captures as strings.
+func (p Parsed) Str3(a, b, c any) (string, string, string) { return p.Str(a), p.Str(b), p.Str(c) }
+
+// Ints returns every capture as an int64, in order (panics on a non-numeric capture).
+func (p Parsed) Ints() []int64 {
+	out := make([]int64, len(p.Values))
+	for i, v := range p.Values {
+		out[i] = toInt64(v)
+	}
+	return out
+}
 
 // Map returns the named captures as a map (empty for unnamed patterns).
 func (p Parsed) Map() map[string]any {
@@ -70,14 +97,16 @@ func (p Parsed) Map() map[string]any {
 	return m
 }
 
-func toInt(v any) int {
+func toInt64(v any) int64 {
 	switch x := v.(type) {
-	case int:
+	case int64:
 		return x
+	case int:
+		return int64(x)
 	case float64:
-		return int(x)
+		return int64(x)
 	case string:
-		n, err := strconv.Atoi(strings.TrimSpace(x))
+		n, err := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
 		if err != nil {
 			panic(fmt.Sprintf("kit.Parsed: %q is not an int", x))
 		}
@@ -88,6 +117,8 @@ func toInt(v any) int {
 
 func toFloat(v any) float64 {
 	switch x := v.(type) {
+	case int64:
+		return float64(x)
 	case int:
 		return float64(x)
 	case float64:
@@ -195,9 +226,9 @@ func Parse(pattern, s string) (Parsed, bool) {
 		raw := m[i+1]
 		switch t {
 		case 'd':
-			n, err := strconv.Atoi(raw)
+			n, err := strconv.ParseInt(raw, 10, 64)
 			if err != nil {
-				panic(fmt.Sprintf("kit.Parse: %q does not fit in an int", raw))
+				panic(fmt.Sprintf("kit.Parse: %q does not fit in an int64", raw))
 			}
 			vals[i] = n
 		case 'f':
@@ -208,6 +239,49 @@ func Parse(pattern, s string) (Parsed, bool) {
 		}
 	}
 	return Parsed{Values: vals, Names: p.names}, true
+}
+
+// MustParse is Parse that panics, with the pattern and the text, when s doesn't match.
+func MustParse(pattern, s string) Parsed {
+	p, ok := Parse(pattern, s)
+	if !ok {
+		panic(fmt.Sprintf("kit.MustParse: %q does not match %q", s, pattern))
+	}
+	return p
+}
+
+// MustParseLines applies Parse to each of Lines(text) and panics on the first line that
+// doesn't match, naming its 1-based line number and text. Use ParseLines to get nil for
+// non-matching lines instead.
+func MustParseLines(pattern, text string) []Parsed {
+	ls := Lines(text)
+	out := make([]Parsed, len(ls))
+	for i, l := range ls {
+		p, ok := Parse(pattern, l)
+		if !ok {
+			panic(fmt.Sprintf("kit.MustParseLines: line %d %q does not match %q", i+1, l, pattern))
+		}
+		out[i] = p
+	}
+	return out
+}
+
+// ParseSeq yields (line index, Parsed) for each of Lines(text), lazily, and panics like
+// MustParseLines on a line that doesn't match.
+func ParseSeq(pattern, text string) iter.Seq2[int, Parsed] {
+	return func(yield func(int, Parsed) bool) {
+		i := 0
+		for l := range LinesSeq(text) {
+			p, ok := Parse(pattern, l)
+			if !ok {
+				panic(fmt.Sprintf("kit.ParseSeq: line %d %q does not match %q", i+1, l, pattern))
+			}
+			if !yield(i, p) {
+				return
+			}
+			i++
+		}
+	}
 }
 
 // ParseLines applies Parse to each of Lines(text). Non-matching lines give nil.

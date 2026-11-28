@@ -24,7 +24,7 @@ When you're ready, it runs your real input and submits the answer (only after yo
 
 The tools you need:
 - **Required:** Rust 1.90+ (edition 2024).
-- **Per language you'll write solutions in:** Go 1.22+, Python 3.10+ or Node 23.6+ for TypeScript or JavaScript (Node runs `.ts` files directly), the .NET 10 SDK for C# and F#, Dart 3.14+, Erlang/OTP 27+, or Elixir 1.18+ (on OTP 27+).
+- **Per language you'll write solutions in:** Go 1.24+, Python 3.10+ or Node 23.6+ for TypeScript or JavaScript (Node runs `.ts` files directly), the .NET 10 SDK for C# and F#, Dart 3.14+, Erlang/OTP 27+, or Elixir 1.18+ (on OTP 27+).
 - **Linux only:** browser login needs the webkit2gtk/gtk development packages. Without them, build with `--no-default-features`.
 
 ```sh
