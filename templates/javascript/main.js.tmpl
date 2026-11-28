@@ -1,0 +1,44 @@
+// {{name}}: {{event}} {{year}} day {{day}}.
+//
+// Run by hand:  node main.js --part 1 < input.txt
+// Plain JavaScript (ES modules). The SDK is the TypeScript one, imported by relative path; Node
+// (>= 23.6) strips its types on load, so there is nothing to build or install.
+
+import { run, todo } from "{{sdk_rel}}/sdk/typescript/adv.ts";
+// import { bfs, Point, HashMap, Counter, lcm } from "{{sdk_rel}}/sdk/typescript/kit.ts";  // see sdk/typescript/GUIDE.md
+// import * as user from "{{sdk_rel}}/lib/javascript/user.js";                           // your own helpers
+
+// Detected input shape: {{parse_hint}}
+//
+// Common ways to shape the input (see sdk/spec/KIT.md):
+//   lines        input.lines()                     string[]
+//   sections     input.blocks()                    blank-line separated blocks
+//   ints         input.ints()                      every integer, signs handled
+//   int_rows     input.intRows()                   number[] per line
+//   grid         input.grid()                      Grid<string>; g.show(ctx, "map") to visualize
+//   digit_grid   input.digitGrid()                 Grid<number>
+//   parse_lines  input.parseLines("{name:w} = {x:d}")
+//
+// Visualize (shown at verbosity >= 2, free otherwise): ctx.log, ctx.value, ctx.frame("label"),
+// g.show(ctx, "map"), bfs(start, nbrs, isGoal, { viz: [ctx, "map"] }).
+// Points are objects: key Maps/Sets with p.key() or use HashMap/HashSet from the kit.
+
+/**
+ * @param {import("{{sdk_rel}}/sdk/typescript/adv.ts").Input} input
+ * @param {import("{{sdk_rel}}/sdk/typescript/adv.ts").Ctx} ctx
+ */
+function part1(input, ctx) {
+  const lines = input.lines();
+  ctx.log(`${lines.length} lines`);
+  return lines.length;
+}
+
+/**
+ * @param {import("{{sdk_rel}}/sdk/typescript/adv.ts").Input} input
+ * @param {import("{{sdk_rel}}/sdk/typescript/adv.ts").Ctx} ctx
+ */
+function part2(input, ctx) {
+  return todo();
+}
+
+run(part1, part2);

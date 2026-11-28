@@ -1,0 +1,18 @@
+# adv solution manifest (generated from templates/javascript).
+# Plain JavaScript (ES modules) on Node >= 23.6. There is no build step and no dependencies:
+# main.js imports the TypeScript SDK by relative path, and Node strips its types on load.
+name = "{{name}}"
+language = "javascript"
+
+[run]
+command = ["node", "main.js"]
+
+[watch]
+include = ["**/*.js", "**/*.mjs", "package.json"]
+exclude = ["node_modules/**"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}

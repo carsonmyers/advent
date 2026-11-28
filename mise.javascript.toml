@@ -1,0 +1,4 @@
+# MISE_ENV=javascript: toolchain for the JavaScript SDK (see sdk/javascript/lang.toml).
+# JavaScript is a guest of typescript: the same Node runs .js solutions and the .ts host SDK.
+[tools]
+node = "25.9.0"     # core:node
