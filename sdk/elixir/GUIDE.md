@@ -5,13 +5,14 @@ OTP 29, on Erlang/OTP 29.1.3). No minimum below 1.20 has been tested. Toolchain:
 
 **Purpose / where it fits:** this is the Elixir SDK for adv puzzle solutions: modules `Adv`
 (run, logging, values, progress, invocation, view constructors, frames, layout), `Adv.Input`
-(`lines`, `ints`, `int_rows`) and one module per view kind (`Adv.Grid`, `Adv.Array`, ...).
+(`lines`, `ints`, `int_rows`), one module per view kind (`Adv.Grid`, `Adv.Array`, ...) and the
+kit (`Adv.Kit`, `Adv.Grid2D`, `Adv.Search`, ...).
 Elixir is a **guest** of the Erlang SDK ([`sdk/erlang`](../erlang/GUIDE.md)): the protocol
 (flag/env parsing, stdin, NDJSON, exit codes) and the view emitter are done by the Erlang
 modules `:adv` and `:adv_*`, and this SDK is a thin layer that adds Elixir conventions (`nil`,
 `inspect/1`, `?`-predicates, defaults, keyword options) and makes `hello` say `elixir/0.1.0`.
-Standard library only. **Tier 2, T2-lite** (inherited from the host, see "Views"); the kit (T3)
-comes later.
+Standard library only. **Tier 3**, T2-lite (inherited from the host, see "Views"); the kit is
+a facade over the host's kit (see "Kit").
 
 ## Using it
 A solution is a script, `main.exs`:
@@ -139,6 +140,74 @@ progress is throttled to one message per 20 ms, all in the host.
 other processes (`Task.async`, ...) are ignored. Do the work in tasks, and the view calls in
 the part's process.
 
+## Kit
+```elixir
+defmodule Main do
+  use Adv.Kit            # imports Adv.Kit; aliases Grid2D, Point, Dir, Counter, Interval,
+                         # IntervalSet, UnionFind, Search (all Adv.*)
+  def part1(input, ctx) do
+    g = input |> grid() |> Grid2D.show(ctx, :map, title: "Maze", palette: %{"#" => :dim})
+    open = fn p -> Grid2D.neighbors4(g, p) |> Enum.reject(&(Grid2D.get(g, &1) == "#")) end
+    Search.bfs(Grid2D.find(g, "S"), open, Grid2D.find(g, "E"), viz: {ctx, g}).cost
+  end
+end
+```
+The kit ([`sdk/spec/KIT.md`](../spec/KIT.md)) is a thin, pipe-friendly facade over the host's
+kit modules (`:adv_kit`, `:adv_grid2d`, ...; see [`sdk/erlang/GUIDE.md`](../erlang/GUIDE.md)
+"Kit"). It adds Elixir conventions: `nil` for "no result" (the host's `undefined` is converted),
+`?`-predicates, default arguments, keyword options, any enumerable where a list is expected,
+and the text argument first for `parse`.
+
+| module | KIT.md | functions |
+|---|---|---|
+| `Adv.Kit` | §1, §3 math | `lines/1`, `blocks/1` (= `sections/1`), `words/1`, `chars/1`, `ints/1`, `uints/1`, `floats/1`, `int_rows/1`, `grid/1`, `digit_grid/1`, `parse(s, pattern)`, `parse_lines(text, pattern)`, `pattern/1`; `gcd/2`, `lcm/1` (enumerable), `lcm/2`, `crt(residues, moduli)`, `shoelace/1`, `lattice_points/1`, `combinations(items, k)`, `permutations/1`, `binary_search(lo, hi, pred)`, `find_cycle(start, step)`, `nth_state(start, step, n)`, `memoize/1`; `use Adv.Kit` |
+| `Adv.Grid2D` | Grid, §4 | `new(w, h, fill)`, `from_rows(rows, pad \\ " ")`, `from_text(text, fun \\ nil)`, `from_map(map, fill \\ ".", size \\ nil)`; `width/1`, `height/1`, `size/1`, `grid?/1`, `get(g, p)`/`get(g, x, y)` (`nil` outside), `at/2,3` (raises), `get_wrap/2,3`, `in_bounds?/2,3`, `set(g, p, v)`/`set(g, x, y, v)`, `update/3,4`, `fill/2`; `find/2`, `find_all/2`, `count/2` (a value or a 1-arity predicate), `neighbors4/2,3`, `neighbors8/2,3`, `positions/1`, `to_list/1`, `to_map/1`, `reduce(g, acc, fn p, v, acc -> ... end)`, `rows/1`, `cols/1`, `row/2`, `col/2`, `transpose/1`, `rotate_cw/1`, `rotate_ccw/1`, `flip_h/1`, `flip_v/1`, `map(g, fun)` (`fun.(v)` or `fun.(p, v)`), `to_string/1`; `show(g, ctx, id, opts \\ [])`, `view/1`, `unlink/1` |
+| `Adv.Point` | Point | `new/1,2`, `x/1`, `y/1`, `add/2`, `sub/2`, `mul/2`, `neg/1`, `manhattan/2`, `neighbors4/1`, `neighbors8/1`, `move(p, dir, n \\ 1)`, `compare/2` (row-major; `Enum.sort(points, Adv.Point)`), `le?/2`, `sort/1` |
+| `Adv.Dir` | Dir | `all/0`, `from_char/1`, `to_char/1`, `arrow/1`, `delta/1`, `turn_left/1`, `turn_right/1`, `reverse/1` |
+| `Adv.Counter` | Counter | `new(enum \\ [])`, `add(c, k, n \\ 1)`, `get/2`, `most_common(c, n \\ nil)`, `total/1` |
+| `Adv.Interval` | Interval | `new/1,2`, `len/1`, `contains?/2`, `intersect/2` (`nil` if disjoint), `overlaps?/2`, `merge/1` |
+| `Adv.IntervalSet` | IntervalSet | `new(enum \\ [])`, `add/2,3`, `remove/2,3`, `contains?/2`, `total/1`, `intervals/1` |
+| `Adv.UnionFind` | UnionFind | `new(n \| enum)`, `find/2`, `union(uf, a, b) -> {merged?, uf}`, `join/3` (just the uf), `same?/3`, `size/2`, `groups/1`, `group_sizes/1`, `members/1` |
+| `Adv.Search` | §3, §4 | `bfs(start, nbrs, goal \\ nil, opts \\ [])`, `dijkstra(start, nbrs, goal \\ nil, opts \\ [])`, `astar(start, nbrs, h, goal, opts \\ [])`, `dfs/2`, `flood_fill(grid, start, opts \\ [])`, `regions/1`, `topo_sort(nodes, edges)`, `path_to(result, node)` |
+
+**Shapes.**
+- **Data first**, so everything pipes: `input |> grid() |> Grid2D.find("S")`,
+  `line |> parse("{x:d},{y:d}")` (note: the host's `:adv_kit.parse/2` takes the pattern first).
+- **Text** is strings (charlists accepted). `chars`, grid cells and `parse` strings are UTF-8
+  strings: compare grid cells with `"#"`, not `?#` (`Grid2D.set(g, p, ?#)` stores the integer
+  35). The `palette:` of `Grid2D.show/4` accepts both, like `Adv.Grid`.
+- **Points** are `{x, y}` tuples (input also `[x, y]`), **intervals** `{lo, hi}` inclusive,
+  **directions** `:n | :e | :s | :w`. Elixir's term order compares `{x, y}` by `x` first: use
+  `Adv.Point.sort/1` or `Enum.sort(points, Adv.Point)` for the kit's row-major order.
+- **Counter** is a plain map, **IntervalSet** a sorted list of `{lo, hi}`, **Grid2D** and
+  **UnionFind** opaque host records (no `Enum`/`Inspect` protocols: use `to_list/1`, `members/1`).
+  Everything is immutable: `set`, `add`, `join`, ... return the new value.
+- `parse`: unnamed placeholders give a list, named ones a map with **atom** keys
+  (`%{name: n, speed: s} = parse(line, "{name:w} can fly {speed:d} km/s")`); `nil` on mismatch.
+- **Search results** (`bfs`, `dijkstra`): `%{dist:, prev:, goal:, path:, cost:, start:}`, with
+  `goal`/`path`/`cost` `nil` when no goal was reached; `astar` gives `%{cost:, path:}` or `nil`;
+  `topo_sort` `nil` on a cycle. A goal is a node, a 1-arity predicate, or `nil`. Options may be
+  given in the goal's place: `bfs(start, nbrs, viz: {ctx, :map})`.
+- `memoize(fn self, arg -> ... self.(sub) ... end)` returns a memoized 1-arity function (a
+  1-arity fun also works); use a tuple for several arguments. The cache lives in the calling
+  process (its dictionary) until it ends.
+- No `DefaultMap` (KIT.md: "where the language lacks one"): `Map.get(m, k, default)` and
+  `Map.update(m, k, init, fun)` cover it.
+- Names: `Adv.Grid2D` because `Adv.Grid` is the grid view. No kit module shadows an Elixir
+  standard module (unlike the view modules `Adv.Map` and `Adv.Code`), so `use Adv.Kit`'s aliases
+  are safe. `Adv.Input` and `Adv.Kit` both define `lines/1`, `ints/1`, `int_rows/1`: import one.
+
+**Instrumentation (§4).** `g = Grid2D.show(g, ctx, id, opts)` declares a grid view with `g`'s
+cells (strings as they are, integers in decimal) and returns `g` linked to it; `opts` is a title
+or `title:`, `props:`, `palette:`. `set`/`fill` on a linked grid (and on grids derived from it
+by `set`/`fill`/`update`) also send a patch op; shape changes return unlinked grids. Below
+verbosity 2 `show` links nothing. T2-lite: verbosity 2 gets every patch, like 3, rather than a
+snapshot per frame. Searches take `viz: {ctx, view}` or `{ctx, view, every}` (and/or
+`every: n`), `view` being an id, a view handle or a shown `Grid2D`: `bfs`/`flood_fill` draw
+`frontier`/`visited` per layer and `dijkstra`/`astar` per pop, a `frame` every `every`
+layers/pops, and finally the `path`. Nodes `{x, y}` or tuples starting with `{x, y}` (e.g.
+`{pos, dir}`) are drawn. An unknown view logs a warning and draws nothing.
+
 ## Import wiring, and why
 BEAM languages have no source-level imports: `Adv.run(...)` loads the module `Elixir.Adv` from
 the **code path** when it is first called. So the SDK only has to be compiled to `.beam` files
@@ -192,6 +261,11 @@ removed. A no-op build takes about 0.5 s (two VM starts: `elixir` and the host's
 | [`lib/adv/layout.ex`](lib/adv/layout.ex) | `Adv.Layout`: `row/1,2`, `column/1,2`, `view/1` over `:adv_layout` |
 | [`lib/adv/internal.ex`](lib/adv/internal.ex) | `Adv.Internal` (hidden): term -> text/JSON conversions, constructor option parsing (`Keyword.validate!`) |
 | [`lib/adv/input.ex`](lib/adv/input.ex) | `Adv.Input`: `lines/1` (delegates to `:adv.lines/1`), `ints/1`, `int_rows/1` |
+| [`lib/adv/kit.ex`](lib/adv/kit.ex) | `Adv.Kit` over `:adv_kit`: input shaping, `parse`, math, combinatorics, cycles, `memoize`, `use Adv.Kit` |
+| [`lib/adv/grid2d.ex`](lib/adv/grid2d.ex) | `Adv.Grid2D` over `:adv_grid2d` (the kit grid; `show/4`) |
+| `lib/adv/point.ex`, `dir.ex`, `counter.ex`, `interval.ex`, `interval_set.ex`, `union_find.ex` | `Adv.Point`, `Adv.Dir`, `Adv.Counter`, `Adv.Interval`, `Adv.IntervalSet`, `Adv.UnionFind` over the host modules of the same names |
+| [`lib/adv/search.ex`](lib/adv/search.ex) | `Adv.Search` over `:adv_search` (keyword options, `nil` results) |
+| [`conformance.exs`](conformance.exs) | the kit conformance runner (compiles `sdk/erlang/src` and `lib/` in memory, then runs `sdk/spec/kit/*.json` through the Elixir facade) |
 | [`build.exs`](build.exs) | the build step: host build, then the incremental, atomic Elixir compile |
 | [`probe/main.exs.tmpl`](probe/main.exs.tmpl) | the protocol probe ([`sdk/spec/PROBE.md`](../spec/PROBE.md)) |
 | [`../../templates/elixir`](../../templates/elixir) | `adv.toml.tmpl`, `main.exs.tmpl` |
@@ -211,15 +285,21 @@ removed. A no-op build takes about 0.5 s (two VM starts: `elixir` and the host's
 
 ## Testing
 - `MISE_ENV=elixir mise exec -- cargo xtask lang-check elixir` (the probe, including the three grid view cases, and the template stub).
+- `MISE_ENV=elixir mise exec -- cargo xtask sdk-test elixir`, or directly
+  `elixir sdk/elixir/conformance.exs [-q]` from the repo root (needs no build;
+  `ADV_CONFORMANCE_TRACE=1` prints stack traces). Every adapter calls the Elixir facade, so the
+  kit is tested as users see it.
 - Doctests (after a build, from the repo root):
-  `elixir -pa .adv/erlang/lib/adv/ebin -pa .adv/elixir/sdk/ebin -pa .adv/elixir/user/ebin -e 'ExUnit.start(); defmodule T do use ExUnit.Case; doctest Adv.Input; doctest User end'`
+  `elixir -pa .adv/erlang/lib/adv/ebin -pa .adv/elixir/sdk/ebin -pa .adv/elixir/user/ebin -e 'ExUnit.start(); defmodule T do use ExUnit.Case; doctest Adv.Input; doctest User; doctest Adv.Kit; doctest Adv.Point; doctest Adv.Dir; doctest Adv.Counter; doctest Adv.Interval; doctest Adv.IntervalSet; doctest Adv.UnionFind; doctest Adv.Search end'`
 - Views: a scratch solution calling every constructor and op (`solutions/lang-dev/elixir/views/`,
   not committed) was run at verbosity 3 and 1; every message was checked by eye against the
   protocol guide, and at verbosity 1 nothing but values and the answer came out.
 - By hand, from a scaffolded solution: `printf 'a\nb\n' | elixir -pa ... main.exs --format ndjson --verbosity 1`.
 
 ## Known limitations
-- No kit yet (`Adv.Kit` is phase C).
+- Kit: immutable API (`set` returns the grid, `union` returns `{merged?, uf}`); no `DefaultMap`;
+  `Grid2D`/`UnionFind` are host records without `Enum`/`Inspect` support; point ordering via
+  `Adv.Point`. The viz warning for an unknown view names the host function (`adv_grid2d:show/3`).
 - T2-lite (the host's): verbosity 2 sends every patch, like 3; a title/prop change after a
   view has been patched waits for its next `snapshot/2`.
 - View calls work only from the process running the part.

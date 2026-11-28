@@ -3,8 +3,8 @@ defmodule Adv.Input do
   Input helpers with the kit's semantics (`sdk/spec/KIT.md`, section 1). They take the raw input
   string a part receives. `import Adv.Input` in a solution to call them unqualified.
 
-  The full kit (grids, points, search, ...) comes at tier 3; until then this module holds the
-  basics.
+  The full kit is `Adv.Kit` (which has these three functions too, plus `blocks`, `grid`,
+  `parse`, ...): import one of the two modules, not both, or the shared names are ambiguous.
   """
 
   @doc """
