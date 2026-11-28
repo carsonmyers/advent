@@ -16,9 +16,6 @@ name), in the order to add them. Anything after the id (` — …`) is a note. L
 (→) need it at the same tier first. The skill adds the host to a run automatically, and the host
 counts toward the limit of 3. Every language here should have a row in the catalog below.
 
-* javascript — → typescript (template-only guest)
-* csharp — .NET 10 file-based apps; host for fsharp
-* fsharp — → csharp
 * dart
 * ruby
 * erlang — host for elixir, gleam
@@ -175,6 +172,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 | koka | Koka | native | ● | github:koka-lang/koka | `koka -i<sdk>` | no | M / L / L | |
 | roc | Roc | native | ● | none | platform-based I/O; the SDK would be a platform | — | XL | Pre-1.0 and breaking often. Not yet. |
 | unison | Unison | UCM | ● | github:unisonweb/unison | codebase manager, not files | — | XL | Doesn't fit the files-on-disk model. |
+| coconut | Coconut | Python → python | ● | pipx:coconut (not in the registry) | a Python superset, so `from adv import run` works with the Python template's `PYTHONPATH`; `[build]` `coconut main.coco <out dir>` then `[run]` `python <out>/main.py` (`coconut-run main.coco` recompiles every run) | — | S / — / — | Template only. Needs a pip/pipx install (network once). Keep the compiled `.py` out of the solution dir, or exclude it in `[watch]`. |
 | idris | Idris 2 | native | ● | none | `idris2 -p`, `--source-dir` | no | L / L / XL | |
 
 ### Lisps
@@ -196,6 +194,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 | raku | Raku | Rakudo | ● | none | `raku -I<sdk> main.raku` | no (JSON::Fast is a module) | M / M / M | Slow startup. |
 | php | PHP | php-cli | ●● | vfox:php | `require __DIR__ . '/<sdk_rel>/sdk/php/adv.php'` | yes | S / M / M | |
 | lua | Lua 5.4 | lua | ●● | vfox:lua | `LUA_PATH="${ADV_ROOT}/sdk/lua/?.lua;${ADV_ROOT}/lib/lua/?.lua;;"` (`;` on every OS) | no | M / M / M | Integer vs float subtype. Recursion is fine. |
+| dart | Dart | Dart VM (JIT) | ●● | http:dart / vfox:jdx/vfox-dart | relative `import '<sdk_rel>/sdk/dart/adv.dart';`; `dart main.dart` (no pubspec needed for path imports). Optional `[build]` `dart compile exe` into `.adv/dart/<key>` for faster runs | yes (dart:convert) | S / M / M | Typed, with generics, records and pattern matching, so the kit ports well. JIT startup is ~0.5 s. No big-stack thread (isolates can't set a stack size), so deep recursion may overflow. Check stdout encoding on Windows. |
 | julia | Julia | JIT | ●● | http:julia | `include("<sdk_rel>/sdk/julia/Adv.jl")` | no (JSON3 is a package) | M / M / M | 1–3 s JIT latency per run. Avoid Pkg entirely. |
 | r | R | Rscript | ● | none | `source()` relative to the script | no (jsonlite is a package) | M / M / L | |
 | tcl | Tcl | tclsh | ● | none | `source [file join [file dirname [info script]] …]` | no | M / M / L | |
