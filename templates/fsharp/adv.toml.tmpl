@@ -1,0 +1,23 @@
+# adv solution manifest (generated from templates/fsharp).
+name = "{{name}}"
+language = "fsharp"
+
+# `dotnet run` builds solution.fsproj (incrementally: an unchanged project is not recompiled) and
+# runs it. solution.fsproj references the adv SDK (sdk/fsharp/Adv.FSharp.fsproj, which wraps the
+# C# SDK in sdk/csharp) and your own library (lib/fsharp/User.fsproj) by paths relative to this
+# directory. Build output lives outside the solution dir, in ${ADV_ROOT}/.adv/fsharp/.
+#
+# The `--` matters: without it `dotnet run` would take adv's `--verbosity` flag for itself.
+# Needs the .NET 10 SDK on PATH (`MISE_ENV=fsharp mise exec -- adv ...`, or a system install).
+[run]
+command = ["dotnet", "run", "--project", "solution.fsproj", "--"]
+env = { DOTNET_NOLOGO = "1", DOTNET_CLI_TELEMETRY_OPTOUT = "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1" }
+
+[watch]
+include = ["**/*.fs", "*.fsproj"]
+
+[[solves]]
+event = "{{event}}"
+year = {{year}}
+day = {{day}}
+parts = {{parts}}

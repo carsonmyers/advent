@@ -1,0 +1,38 @@
+<Project>
+  <!--
+    {{name}}: the project file of this F# solution. `dotnet run` builds it incrementally, together
+    with the referenced adv SDK (sdk/fsharp, which pulls in sdk/csharp) and your own lib/fsharp,
+    so an edit to any of them is picked up on the next run.
+
+    Build output stays out of this directory: ArtifactsPath sends bin/ and obj/ to the repo's
+    gitignored .adv/fsharp/solutions/<key>. It must be set before Microsoft.NET.Sdk is imported,
+    hence the explicit Sdk.props / Sdk.targets imports instead of <Project Sdk="...">.
+  -->
+  <PropertyGroup>
+    <ArtifactsPath>$(MSBuildThisFileDirectory){{sdk_rel}}/.adv/fsharp/solutions/{{event}}_{{year}}_{{day2}}_{{name_snake}}</ArtifactsPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- `dotnet run` builds the Debug configuration; optimize anyway (puzzles are CPU-bound) and
+         emit tail calls, so deep tail recursion runs in constant stack as in Release. -->
+    <Optimize>true</Optimize>
+    <Tailcalls>true</Tailcalls>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- F# compiles files in order; add helper files above main.fs. -->
+    <Compile Include="main.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="{{sdk_rel}}/sdk/fsharp/Adv.FSharp.fsproj" />
+    <ProjectReference Include="{{sdk_rel}}/lib/fsharp/User.fsproj" />
+  </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

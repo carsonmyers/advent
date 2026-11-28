@@ -1,0 +1,6 @@
+<Project>
+  <!-- Build output goes to the repo's gitignored .adv/fsharp/artifacts, not lib/fsharp/bin and obj. -->
+  <PropertyGroup>
+    <ArtifactsPath>$(MSBuildThisFileDirectory)../../.adv/fsharp/artifacts</ArtifactsPath>
+  </PropertyGroup>
+</Project>

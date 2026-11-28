@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Your own helper library for F# solutions (assembly User.FSharp, namespace `User`). Every
+    solution made from templates/fsharp references it with a ProjectReference in its
+    solution.fsproj, so any public helper you add here is usable from every solution. F# compiles
+    files in order: list new .fs files below, before the files that use them.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>User.FSharp</AssemblyName>
+    <RootNamespace>User</RootNamespace>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Helpers.fs" />
+  </ItemGroup>
+</Project>

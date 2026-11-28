@@ -1,0 +1,21 @@
+// Protocol probe (sdk/spec/PROBE.md), scaffolded by `cargo xtask lang-check fsharp`.
+
+open Adv
+open User
+
+[<Literal>]
+let Escapes = "tab\there \"quoted\" back\\slash ✓ é"
+
+let part1 (input: Input) (ctx: Ctx) =
+    let ls = lines input
+    if ls.Length > 0 && ls.[0] = "FAIL" then failwith "probe failure"
+    ctx.Logf "lines=%d" ls.Length
+    ctx.Value("lines", ls.Length)
+    ctx.Logf "lib=%d" (Helpers.sum [ 1; 2; 3 ])
+    ls.Length
+
+let part2 (_: Input) (ctx: Ctx) =
+    ctx.Log Escapes
+    Escapes
+
+run part1 part2

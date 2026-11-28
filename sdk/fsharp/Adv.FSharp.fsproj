@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The adv SDK for F#: a thin idiomatic layer (assembly Adv.FSharp, AutoOpen module Adv.FSharp)
+    over the C# SDK in sdk/csharp/Adv.csproj, which speaks the protocol. Solutions reference this
+    project only; Adv.csproj comes along transitively. Standard library only: no PackageReference
+    besides the FSharp.Core that the .NET SDK adds (and ships offline in its library-packs).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>Adv.FSharp</AssemblyName>
+    <RootNamespace>Adv</RootNamespace>
+    <Version>0.1.0</Version>
+    <LangVersion>10.0</LangVersion>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- No PDB: "part 1 threw ... (at main.fs:12)" names the innermost frame with source info,
+         which must be the solution's code, not this wrapper. -->
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="src/Adv.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../csharp/Adv.csproj" />
+  </ItemGroup>
+</Project>
