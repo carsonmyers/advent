@@ -1160,3 +1160,6 @@ registration), the example solution `solutions/examples/vm-toggle`, and
 - `.claude/skills/add-language/SKILL.md` (versioned: `.gitignore` now ignores `/.claude/*` except `skills/`).
 - Deviation from the plan: phases B and C run in sequence per language, not in parallel. Kit instrumentation
   (KIT.md §4) needs views, and both phases edit lang.toml/GUIDE.md. Parallelism is across languages instead.
+
+## 2026-11-28 · main (language run: csharp, javascript, fsharp → T3)
+- Merged lang/javascript-A: template + lib + probe over the TS host SDK, Node 25.9.0; lang-check 13/13 (tier 1). Log: docs/log/lang-javascript-A.md.

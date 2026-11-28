@@ -132,7 +132,7 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 ### JS runtimes
 | id | language | runtime / host | pop | mise | import wiring | JSON | effort | notes |
 |---|---|---|---|---|---|---|---|---|
-| javascript | JavaScript | Node → typescript | ●●● | core:node | `import … from "<sdk_rel>/sdk/typescript/adv.ts"` (Node strips types in imported `.ts`) | yes | S / — / — | Template and probe only. |
+| javascript | JavaScript | Node → typescript | ●●● | core:node ✓ | `import … from "<sdk_rel>/sdk/typescript/adv.ts"` (Node strips types in imported `.ts`) | yes | S / — / — | Template and probe only. Needs `"type": "module"` in the solution's package.json. |
 | deno | TypeScript (Deno) | Deno → typescript | ●● | core:deno | the same relative imports; `deno run` | yes | S / — / — | Template variant. Check Deno's handling of the SDK's `node:` imports. |
 | bun | TypeScript (Bun) | Bun → typescript | ●● | core:bun | the same relative imports; `bun main.ts` | yes | S / — / — | Template variant. |
 | purescript | PureScript | JS → typescript (FFI) | ● | github:purescript/purescript | spago + FFI bindings to the TS SDK | yes | L / L / L | Typed FFI for every kit function. spago needs network on the first build. |
@@ -229,3 +229,8 @@ Original SDKs, for reference: Rust, Go, Python and TypeScript are all at T3 with
 ## Corrections log
 Agents report their real effort, gotchas and versions here, one line per finding, at merge time:
 `- <id> (<phase>, <date>): <finding>`.
+
+- javascript (A, 2026-11-28): effort S as estimated; Node 25.9.0 via core:node installs cleanly on Windows.
+- javascript (A, 2026-11-28): a plain `.js` main can import the host's `.ts` SDK directly (Node ≥ 23.6 strips types); the solution dir needs `"type": "module"` (package.json) or a `.mjs` main.
+- javascript (A, 2026-11-28): the TS host has no way to override the `hello` SDK name, so guests report `typescript/0.1`. Harmless (nothing checks it); an optional `sdk` field in `RunOptions` would fix it.
+- javascript (A, 2026-11-28): a `jsconfig.json` with `allowImportingTsExtensions` gives editor completions from the `.ts` SDK.
