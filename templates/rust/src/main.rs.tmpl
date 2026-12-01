@@ -5,8 +5,13 @@
 use adv_sdk::prelude::*;
 #[allow(unused_imports)]
 use adv_user::*;
+use std::fmt::Display;
 
-fn part1(inp: &Input, ctx: &mut Ctx) -> i64 {
+// A part returns anything printable: a number, a String, a char… (`impl Display`). The answer is
+// its printed text. `use<>` means it borrows nothing from `inp`/`ctx`: return owned values
+// (`s.to_string()`, not a `&str` slice of the input). For unit tests, a concrete type such as
+// `i64` or `String` is easier to compare; change the signature whenever you like.
+fn part1(inp: &Input, ctx: &mut Ctx) -> impl Display + use<> {
     // The companion sniffed this input as: `{{parse_hint}}`. Matching kit calls:
     //   lines        let lines = inp.lines();                  // Vec<&str>
     //   grid         let g = inp.grid();                       // Grid<char>
@@ -17,10 +22,10 @@ fn part1(inp: &Input, ctx: &mut Ctx) -> i64 {
     //   parse_lines  let recs = inp.parse_lines("{:w} {:d}");  // Vec<Option<Parsed>>
     let lines = inp.lines();
     ctx.log(format_args!("{} lines", lines.len()));
-    lines.len() as i64
+    lines.len()
 }
 
-fn part2(inp: &Input, ctx: &mut Ctx) -> i64 {
+fn part2(inp: &Input, ctx: &mut Ctx) -> impl Display + use<> {
     let _ = (inp, ctx);
     todo!()
 }

@@ -41,6 +41,13 @@ fn part2(inp: &Input, ctx: &mut Ctx) -> i64 {
 
 fn main() { run(part1, part2); }
 ```
+A part may return any `Display` type, and the two parts may differ: the answer is the printed text
+(compared trimmed). The template declares `-> impl Display + use<>`. The `use<>` is required:
+without it, edition 2024's `impl Trait` captures the `&Input`/`&mut Ctx` lifetimes, and the part
+no longer has the single return type `run` needs. It also means a part returns owned values
+(`String`, not a `&str` slice of the input). Concrete types (`i64`, `String`) work just as well
+and are easier to compare in unit tests. `Display` is in the prelude.
+
 Run by hand: `cargo run --release -- --part 2 < input.txt` (plain format, verbosity 0: prints only
 the answer; `--year`/`--day` default to 0). The companion runs
 `... --format ndjson --verbosity N`. See [`examples/demo.rs`](examples/demo.rs) for a runnable

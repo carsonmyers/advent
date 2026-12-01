@@ -52,6 +52,8 @@ pub use views::{
 pub mod prelude {
     pub use crate::kit::*;
     pub use crate::{Ctx, Input, layout, run};
+    /// A part may return any `Display` value (`-> impl Display + use<>` in the template).
+    pub use std::fmt::Display;
 }
 
 #[cfg(test)]
