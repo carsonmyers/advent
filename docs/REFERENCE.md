@@ -202,7 +202,9 @@ def part2(inp, ctx):
 run(part1, part2)
 ```
 
-The SDK guides cover each language's API. Rust is [adv-sdk](../crates/adv-sdk/GUIDE.md), plus
+The SDK guides cover each language's API. Rust has a step-by-step
+[tutorial](../crates/adv-sdk/TUTORIAL.md), including visualizations, and a reference guide,
+[adv-sdk](../crates/adv-sdk/GUIDE.md). There are also guides for
 [Go](../sdk/go/GUIDE.md), [Python](../sdk/python/GUIDE.md) and [TypeScript](../sdk/typescript/GUIDE.md).
 The kit API shared by all four is in [sdk/spec/KIT.md](../sdk/spec/KIT.md).
 

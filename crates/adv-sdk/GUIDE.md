@@ -1,4 +1,7 @@
 # adv-sdk — guide
+> **New to the Rust SDK?** Start with the [tutorial](TUTORIAL.md). It goes step by step from a
+> new solution to visualizations. This guide is the reference and covers the SDK's internals.
+
 **Purpose / where it fits:** the Rust SDK for puzzle solutions. A solution is a standalone binary
 crate that calls `adv_sdk::run(part1, part2)`. The SDK speaks the stdin/stdout protocol of
 [`adv-protocol`](../adv-protocol/GUIDE.md): it parses the invocation, reads the input, sends

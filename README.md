@@ -211,7 +211,9 @@ def part1(inp, ctx):
     return r.dist[goal]
 ```
 
-Every language's toolkit has the same functions. Visualization costs nothing when it's off. Real
+Every language's toolkit has the same functions. For Rust, the
+[tutorial](crates/adv-sdk/TUTORIAL.md) walks through every kind of view, step by step.
+Visualization costs nothing when it's off. Real
 inputs don't visualize unless you ask: set `real_verbosity = 2` in your configuration
 (`adv config set real_verbosity 2`).
 
